@@ -8,6 +8,9 @@
 (function () {
   "use strict";
 
+  // htmx history stores HTML, so restored nodes need fresh listeners.
+  var wiredControls = new WeakSet();
+
   function recordRecentFromHead(head) {
     if (!head) return;
     var type = head.getAttribute("data-recent-type");
@@ -40,7 +43,7 @@
   // correctly. Works purely on standards-track DOM APIs — no extra
   // framework, CSP-safe.
   function syncDatalistForm(input) {
-    if (!input) return;
+    if (wiredControls.has(input)) return;
     var form = input.closest("form");
     if (!form) return;
     var hidden = form.querySelector("[data-drawer-datalist-value]");
@@ -79,6 +82,7 @@
         input.removeAttribute("aria-invalid");
       }
     });
+    wiredControls.add(input);
   }
 
   function wireDatalistForms(root) {
@@ -87,12 +91,10 @@
     for (var i = 0; i < inputs.length; i++) syncDatalistForm(inputs[i]);
   }
 
-  wireDatalistForms(document);
-
   // Keep the full list available until the search and disclosure are ready.
   function wireGroupMemberships(root) {
-    var button = root.querySelector("[data-group-preview][hidden]");
-    if (!button) return;
+    var button = root.querySelector("[data-group-preview]");
+    if (!button || wiredControls.has(button)) return;
     var list = document.getElementById(button.getAttribute("aria-controls"));
     if (!list) return;
     var search = list.parentElement.querySelector("[data-group-search]");
@@ -100,8 +102,8 @@
     var count = search.querySelector('[role="status"]');
     var rows = Array.from(list.children);
     var previewSize = Number(button.dataset.groupPreview);
-    var showMoreLabel = button.textContent.trim();
-    var expanded = false;
+    var showMoreLabel = "Show more groups (" + (rows.length - previewSize) + ")";
+    var expanded = button.getAttribute("aria-expanded") === "true";
 
     function updateList() {
       var query = input.value.trim().toLowerCase();
@@ -128,16 +130,24 @@
     });
     updateList();
     search.hidden = false;
+    wiredControls.add(button);
   }
 
-  wireGroupMemberships(document);
+  function wireDrawerControls(root) {
+    wireDatalistForms(root);
+    wireGroupMemberships(root);
+  }
+
+  wireDrawerControls(document);
 
   // Wire up newly inserted drawer controls after an htmx swap.
   document.body.addEventListener("htmx:afterSwap", function (ev) {
     var target = ev.detail && ev.detail.target;
-    if (!target) return;
-    wireDatalistForms(target);
-    wireGroupMemberships(target);
+    if (target) wireDrawerControls(target);
+  });
+
+  document.body.addEventListener("htmx:historyRestore", function () {
+    wireDrawerControls(document);
   });
 
   // Any form carrying `data-confirm="Prompt text"` gets a native
