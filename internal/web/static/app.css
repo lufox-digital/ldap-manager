@@ -1668,6 +1668,19 @@ input[type="text"].list-page__search {
     margin: 0.5rem 0 0;
 }
 
+.drawer__group-search {
+    margin-bottom: 0.5rem;
+}
+
+.drawer__group-search-count {
+    margin: 0.25rem 0 0;
+    font-size: 0.875rem;
+}
+
+.drawer__group-search-count:empty {
+    margin: 0;
+}
+
 .drawer__tag-row[hidden],
 .drawer__more-groups[hidden] {
     display: none;
@@ -1863,9 +1876,13 @@ input[type="text"].list-page__search {
 
 /* Pico applies input padding + min-height that inflate a plain text
  * input above our 2 rem target. Double-class bump defeats that. */
-.drawer__add-input,
-input.drawer__add-input.drawer__add-input {
+.drawer__add-input {
     flex: 1 1 0;
+}
+
+.drawer__add-input,
+input.drawer__add-input.drawer__add-input,
+input[type="search"].drawer__group-search-input {
     width: 100%;
     min-width: 0;
     min-height: 2rem;
@@ -1880,7 +1897,14 @@ input.drawer__add-input.drawer__add-input {
     font-size: 0.875rem;
 }
 
-.drawer__add-input:focus-visible {
+/* Override Pico's search icon and its associated padding inside the drawer. */
+input[type="search"].drawer__group-search-input {
+    background-image: none !important;
+    padding: 0 0.625rem !important;
+}
+
+.drawer__add-input:focus-visible,
+.drawer__group-search-input:focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 2px;
 }

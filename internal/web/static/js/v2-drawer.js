@@ -89,39 +89,55 @@
 
   wireDatalistForms(document);
 
-  // Keep the full list available until the disclosure button is ready.
-  function wireGroupPreview(root) {
+  // Keep the full list available until the search and disclosure are ready.
+  function wireGroupMemberships(root) {
     var button = root.querySelector("[data-group-preview][hidden]");
     if (!button) return;
     var list = document.getElementById(button.getAttribute("aria-controls"));
     if (!list) return;
-    var extraRows = Array.from(list.children).slice(Number(button.dataset.groupPreview));
+    var search = list.parentElement.querySelector("[data-group-search]");
+    var input = search.querySelector("input");
+    var count = search.querySelector('[role="status"]');
+    var rows = Array.from(list.children);
+    var previewSize = Number(button.dataset.groupPreview);
     var showMoreLabel = button.textContent.trim();
+    var expanded = false;
 
-    function setExpanded(expanded) {
-      extraRows.forEach(function (row) { row.hidden = !expanded; });
+    function updateList() {
+      var query = input.value.trim().toLowerCase();
+      var visible = 0;
+      rows.forEach(function (row, index) {
+        var matches = query
+          ? row.querySelector("a").textContent.toLowerCase().includes(query)
+          : expanded || index < previewSize;
+        row.hidden = !matches;
+        if (matches) visible++;
+      });
+      count.textContent = query ? visible + " of " + rows.length + " groups" : "";
+      button.hidden = Boolean(query);
       button.setAttribute("aria-expanded", String(expanded));
       button.textContent = expanded ? "Show fewer groups" : showMoreLabel;
     }
 
+    input.addEventListener("input", updateList);
     button.addEventListener("click", function () {
-      var expanded = button.getAttribute("aria-expanded") === "false";
-      setExpanded(expanded);
+      expanded = !expanded;
+      updateList();
       // The new links precede the button in tab order.
-      if (expanded) extraRows[0].querySelector("a").focus();
+      if (expanded) rows[previewSize].querySelector("a").focus();
     });
-    setExpanded(false);
-    button.hidden = false;
+    updateList();
+    search.hidden = false;
   }
 
-  wireGroupPreview(document);
+  wireGroupMemberships(document);
 
   // Wire up newly inserted drawer controls after an htmx swap.
   document.body.addEventListener("htmx:afterSwap", function (ev) {
     var target = ev.detail && ev.detail.target;
     if (!target) return;
     wireDatalistForms(target);
-    wireGroupPreview(target);
+    wireGroupMemberships(target);
   });
 
   // Any form carrying `data-confirm="Prompt text"` gets a native

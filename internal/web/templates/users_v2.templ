@@ -388,6 +388,7 @@ templ userDrawerContentsCtx(vm UserDrawerVM, inDrawer bool) {
 		<h3 class="drawer__section-title">
 			{ fmt.Sprintf("Groups · %d", len(vm.User.Groups)) }
 		</h3>
+		@userGroupSearch(len(vm.User.Groups))
 		@userAddGroupForm(vm)
 		if len(vm.User.Groups) == 0 {
 			<p class="drawer__empty-inline">None.</p>
@@ -459,8 +460,26 @@ templ userDrawerContentsCtx(vm UserDrawerVM, inDrawer bool) {
 	</section>
 }
 
+const userGroupPreviewCount = 20
+
+templ userGroupSearch(groupCount int) {
+	if groupCount > userGroupPreviewCount {
+		<div class="drawer__group-search" data-group-search hidden>
+			<input
+				type="search"
+				class="drawer__group-search-input"
+				aria-label="Search group memberships"
+				aria-controls="user-group-memberships"
+				placeholder="Filter memberships…"
+				autocomplete="off"
+				spellcheck="false"
+			/>
+			<p class="drawer__group-search-count" role="status"></p>
+		</div>
+	}
+}
+
 templ userGroupList(vm UserDrawerVM) {
-	{{ const previewCount = 20 }}
 	<ul class="drawer__tags" id="user-group-memberships">
 		for _, group := range vm.User.Groups {
 			<li class="drawer__tag-row">
@@ -487,15 +506,15 @@ templ userGroupList(vm UserDrawerVM) {
 			</li>
 		}
 	</ul>
-	if len(vm.User.Groups) > previewCount {
+	if len(vm.User.Groups) > userGroupPreviewCount {
 		<button
 			type="button"
 			class="drawer__action drawer__more-groups"
 			aria-controls="user-group-memberships"
 			aria-expanded="false"
-			data-group-preview={ fmt.Sprint(previewCount) }
+			data-group-preview={ fmt.Sprint(userGroupPreviewCount) }
 			hidden
-		>{ fmt.Sprintf("Show more groups (%d)", len(vm.User.Groups)-previewCount) }</button>
+		>{ fmt.Sprintf("Show more groups (%d)", len(vm.User.Groups)-userGroupPreviewCount) }</button>
 	}
 }
 
