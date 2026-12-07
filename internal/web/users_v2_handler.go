@@ -34,6 +34,7 @@ func (a *App) buildUserDrawerVM(dir *ldap_cache.Manager, userDN, viewerDN string
 	}
 
 	fullUser := populateGroupsForUser(dir, &user)
+	sortGroupsByCN(fullUser.Groups)
 
 	ouFilter := immediateOU(userDN)
 

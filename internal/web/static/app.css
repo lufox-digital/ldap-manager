@@ -1664,6 +1664,15 @@ input[type="text"].list-page__search {
     gap: 0.25rem;
 }
 
+.drawer__more-groups {
+    margin: 0.5rem 0 0;
+}
+
+.drawer__tag-row[hidden],
+.drawer__more-groups[hidden] {
+    display: none;
+}
+
 /* Each tag row pairs the group link with a × remove button, so the
  * single-element equivalent of the bulk "remove from group" works from
  * inside the drawer. Button + link form one horizontal strip at the

@@ -89,9 +89,39 @@
 
   wireDatalistForms(document);
 
-  // Wire up the combobox again whenever htmx swaps a new drawer body.
+  // Keep the full list available until the disclosure button is ready.
+  function wireGroupPreview(root) {
+    var button = root.querySelector("[data-group-preview][hidden]");
+    if (!button) return;
+    var list = document.getElementById(button.getAttribute("aria-controls"));
+    if (!list) return;
+    var extraRows = Array.from(list.children).slice(Number(button.dataset.groupPreview));
+    var showMoreLabel = button.textContent.trim();
+
+    function setExpanded(expanded) {
+      extraRows.forEach(function (row) { row.hidden = !expanded; });
+      button.setAttribute("aria-expanded", String(expanded));
+      button.textContent = expanded ? "Show fewer groups" : showMoreLabel;
+    }
+
+    button.addEventListener("click", function () {
+      var expanded = button.getAttribute("aria-expanded") === "false";
+      setExpanded(expanded);
+      // The new links precede the button in tab order.
+      if (expanded) extraRows[0].querySelector("a").focus();
+    });
+    setExpanded(false);
+    button.hidden = false;
+  }
+
+  wireGroupPreview(document);
+
+  // Wire up newly inserted drawer controls after an htmx swap.
   document.body.addEventListener("htmx:afterSwap", function (ev) {
-    if (ev.detail && ev.detail.target) wireDatalistForms(ev.detail.target);
+    var target = ev.detail && ev.detail.target;
+    if (!target) return;
+    wireDatalistForms(target);
+    wireGroupPreview(target);
   });
 
   // Any form carrying `data-confirm="Prompt text"` gets a native
