@@ -220,12 +220,13 @@ func TestApplyDirectoryChange(t *testing.T) {
 	assert.Equal(t, 1, calls)
 }
 
-// A request whose directory read fails goes back to the login page; it never
-// renders a page from the service account's cache.
-func TestRequireAuth_DirectoryReadFailureRedirectsToLogin(t *testing.T) {
+// A request whose credentials the directory rejects goes back to the login
+// page; it never renders a page from the service account's cache.
+func TestRequireAuth_RejectedCredentialsRedirectToLogin(t *testing.T) {
 	app, store := setupFullTestApp(t)
 	app.directoryLoader = func(string, string) (*ldap_cache.Manager, error) {
-		return nil, errors.New("bind failed")
+		return nil, fmt.Errorf("failed to bind: %w",
+			goldap.NewError(goldap.LDAPResultInvalidCredentials, errors.New("")))
 	}
 	cookies := createAuthSession(t, app, store)
 
@@ -372,6 +373,134 @@ func TestRequireAuth_RejectedCredentialsEndTheSession(t *testing.T) {
 		assert.Equal(t, "/login", resp.Header.Get("Location"))
 	}
 	assert.Equal(t, 1, loads, "the second request finds no session and does not bind")
+}
+
+// Reloads after a change wait for each other: one user's parallel edits never
+// read the whole directory more than once at the same time, and a load that
+// started after a change serves that change.
+func TestViewerDirectories_ReloadsAfterAChangeRunOneAtATime(t *testing.T) {
+	s := newViewerDirectories(time.Minute)
+
+	var mu sync.Mutex
+	active, maxActive, loads := 0, 0, 0
+	load := func() (*ldap_cache.Manager, error) {
+		mu.Lock()
+		active++
+		loads++
+		maxActive = max(maxActive, active)
+		mu.Unlock()
+
+		time.Sleep(10 * time.Millisecond)
+
+		mu.Lock()
+		active--
+		mu.Unlock()
+
+		return emptyDirectory(), nil
+	}
+
+	var wg sync.WaitGroup
+	for range 10 {
+		wg.Go(func() {
+			_, err := s.getLoadedSince("cn=a", "pw", s.now(), load)
+			assert.NoError(t, err)
+		})
+	}
+	wg.Wait()
+
+	assert.Equal(t, 1, maxActive, "loads of one user never run side by side")
+	assert.LessOrEqual(t, loads, 10)
+}
+
+// Parallel requests that reload after a change, such as inline edits, do not
+// read the whole directory side by side.
+func TestReloadViewerDirectory_ParallelReloadsRunOneAtATime(t *testing.T) {
+	app, _ := newAppForCoverage(t)
+	app.viewerDirs = newViewerDirectories(time.Minute)
+
+	var mu sync.Mutex
+	active, maxActive := 0, 0
+	app.directoryLoader = func(string, string) (*ldap_cache.Manager, error) {
+		mu.Lock()
+		active++
+		maxActive = max(maxActive, active)
+		mu.Unlock()
+
+		time.Sleep(10 * time.Millisecond)
+
+		mu.Lock()
+		active--
+		mu.Unlock()
+
+		return emptyDirectory(), nil
+	}
+	cookies := sessionWith(t, app, "cn=editor,dc=example,dc=com", "pw")
+
+	helper := fiber.New()
+	helper.Get("/__reload", func(c fiber.Ctx) error {
+		return app.reloadViewerDirectory(c, "cn=editor,dc=example,dc=com")
+	})
+
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			req := httptest.NewRequest(http.MethodGet, "/__reload", nil)
+			for _, ck := range cookies {
+				req.AddCookie(ck)
+			}
+			resp, err := helper.Test(req)
+			if assert.NoError(t, err) {
+				_ = resp.Body.Close()
+				assert.Equal(t, http.StatusOK, resp.StatusCode)
+			}
+		})
+	}
+	wg.Wait()
+
+	assert.Equal(t, 1, maxActive)
+}
+
+// A snapshot loaded before a change is not reused for the request that made
+// the change.
+func TestViewerDirectories_LoadedBeforeSinceReadsAgain(t *testing.T) {
+	now := time.Unix(1000, 0)
+	s := newViewerDirectories(time.Minute)
+	s.now = func() time.Time { return now }
+
+	calls := 0
+	_, err := s.get("cn=a", "pw", countingLoader(&calls))
+	require.NoError(t, err)
+
+	now = now.Add(time.Second)
+	_, err = s.getLoadedSince("cn=a", "pw", now, countingLoader(&calls))
+	require.NoError(t, err)
+	assert.Equal(t, 2, calls, "the change came after the stored load")
+
+	_, err = s.getLoadedSince("cn=a", "pw", now, countingLoader(&calls))
+	require.NoError(t, err)
+	assert.Equal(t, 2, calls, "a load that started at the change serves it")
+}
+
+// A reload that fails after a change keeps the valid snapshot for the
+// user's next requests.
+func TestViewerDirectories_FailedReloadKeepsValidSnapshot(t *testing.T) {
+	now := time.Unix(1000, 0)
+	s := newViewerDirectories(time.Minute)
+	s.now = func() time.Time { return now }
+
+	calls := 0
+	first, err := s.get("cn=a", "pw", countingLoader(&calls))
+	require.NoError(t, err)
+
+	now = now.Add(time.Second)
+	failing := func() (*ldap_cache.Manager, error) { return nil, errors.New("search failed") }
+	_, err = s.getLoadedSince("cn=a", "pw", now, failing)
+	require.Error(t, err)
+
+	again, err := s.get("cn=a", "pw", countingLoader(&calls))
+	require.NoError(t, err)
+	assert.Same(t, first, again)
+	assert.Equal(t, 1, calls)
 }
 
 // sessionWith creates a session holding dn and password.

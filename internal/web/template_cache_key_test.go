@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"testing"
 
 	"github.com/gofiber/fiber/v3"
@@ -27,7 +28,8 @@ func cacheKeyFor(t *testing.T, cache *TemplateCache, target, dn, viewCookie stri
 
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, target, http.NoBody)
 	if viewCookie != "" {
-		req.AddCookie(&http.Cookie{Name: graphViewCookie, Value: viewCookie})
+		// A raw header: AddCookie would quote a value that holds a comma.
+		req.Header.Set("Cookie", graphViewCookie+"="+viewCookie)
 	}
 	resp, err := app.Test(req)
 	require.NoError(t, err)
@@ -40,17 +42,17 @@ func cacheKeyFor(t *testing.T, cache *TemplateCache, target, dn, viewCookie stri
 // A user must not be able to choose a query string and a view cookie that
 // give another user's cache key: the cached page holds what the other user's
 // bind reads. This pair produced the same key when the parts were hashed
-// without separators.
+// without tags and lengths.
 func TestGenerateCacheKey_UserCannotImitateAnotherUsersKey(t *testing.T) {
 	cache := NewTemplateCache(DefaultTemplateCacheConfig())
 	defer cache.Stop()
 
 	victim := cacheKeyFor(t, cache,
-		"/users?view=graph&user%3Acn%3Deve%2Cou%3Dpeople%2Cdc%3Dexample%2Cdc%3Dorg=&view%3Az=",
+		"/users?view=graph&"+url.QueryEscape("user:cn=eve,ou=people,dc=example,dc")+"="+url.QueryEscape("orgview:z"),
 		"cn=bob,ou=people,dc=example,dc=org", "")
 	attacker := cacheKeyFor(t, cache,
 		"/users?view=graph",
-		"cn=eve,ou=people,dc=example,dc=org", "z=user:cn=bob,ou=people,dc=example,dc=org")
+		"cn=eve,ou=people,dc=example,dc=org", "zuser:cn=bob,ou=people,dc=example,dc=org")
 
 	assert.NotEqual(t, victim, attacker)
 

@@ -433,7 +433,6 @@ User Credentials
 - LDAP permissions determine available operations
 - Web interface reflects actual LDAP capabilities
 - No additional permission layer in application
-- Service account only used for initial data caching
 
 ---
 

@@ -291,6 +291,14 @@ func TestViewerReadScope_Integration(t *testing.T) {
 		require.Equal(t, "/login", status.location)
 	})
 
+	t.Run("hidden group attribute is not shown", func(t *testing.T) {
+		// The viewer is a member of cn=staff, but the viewer's bind cannot
+		// read the group's member attribute, so no page may link the two.
+		_, body := scopeBody(t, app, "/api/graph.json?entity="+url.QueryEscape(scopeGroupDN), cookies)
+		require.Contains(t, body, scopeGroupDN, "the group itself must be in its graph")
+		require.NotContains(t, body, scopeViewerDN)
+	})
+
 	t.Run("hidden entry graph is not found", func(t *testing.T) {
 		status, _ := scopeBody(t, app, "/api/graph.json?entity="+url.QueryEscape(scopeHiddenDN), cookies)
 		require.Equal(t, http.StatusNotFound, status)

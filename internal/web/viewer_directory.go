@@ -68,6 +68,7 @@ type viewerDirectory struct {
 	fingerprint []byte
 	dir         *ldap_cache.Manager
 	err         error
+	loadedAt    time.Time // when the load of dir or err started
 	expires     time.Time
 }
 
@@ -103,6 +104,16 @@ func (s *viewerDirectories) fingerprintOf(password string) []byte {
 func (s *viewerDirectories) get(
 	dn, password string, load func() (*ldap_cache.Manager, error),
 ) (*ldap_cache.Manager, error) {
+	return s.getLoadedSince(dn, password, time.Time{}, load)
+}
+
+// getLoadedSince is get, but it also loads again when the stored snapshot was
+// loaded before since. A request that changed the directory passes the time
+// after its change, so it sees the change. Loads of one DN run one at a time,
+// and a load that started after since serves every request waiting for it.
+func (s *viewerDirectories) getLoadedSince(
+	dn, password string, since time.Time, load func() (*ldap_cache.Manager, error),
+) (*ldap_cache.Manager, error) {
 	if s == nil {
 		return load()
 	}
@@ -127,12 +138,20 @@ func (s *viewerDirectories) get(
 	defer entry.mu.Unlock()
 
 	fingerprint := s.fingerprintOf(password)
-	if hmac.Equal(entry.fingerprint, fingerprint) && s.now().Before(entry.expires) {
+	if hmac.Equal(entry.fingerprint, fingerprint) && s.now().Before(entry.expires) && !entry.loadedAt.Before(since) {
 		return entry.dir, entry.err
 	}
 
+	started := s.now()
 	dir, err := load()
 
+	// A failed reload after a change keeps the snapshot that is still valid,
+	// so the user's next requests use it instead of the stored failure.
+	if err != nil && entry.dir != nil && hmac.Equal(entry.fingerprint, fingerprint) && s.now().Before(entry.expires) {
+		return nil, err
+	}
+
+	entry.loadedAt = started
 	entry.fingerprint = fingerprint
 	entry.dir = dir
 	entry.err = err
@@ -222,12 +241,18 @@ func (a *App) effectiveDirectoryLoader() directoryLoader {
 // credentials return 401, which sends the user to the login page. An
 // unreachable directory or a failed search returns 503.
 func (a *App) attachViewerDirectory(c fiber.Ctx, dn, password string) error {
+	return a.attachViewerDirectorySince(c, dn, password, time.Time{})
+}
+
+// attachViewerDirectorySince is attachViewerDirectory with a snapshot that was
+// loaded at or after since.
+func (a *App) attachViewerDirectorySince(c fiber.Ctx, dn, password string, since time.Time) error {
 	if password == "" {
 		return fiber.NewError(fiber.StatusUnauthorized, "session has no credentials, please re-login")
 	}
 
 	load := a.effectiveDirectoryLoader()
-	dir, err := a.viewerDirs.get(dn, password, func() (*ldap_cache.Manager, error) {
+	dir, err := a.viewerDirs.getLoadedSince(dn, password, since, func() (*ldap_cache.Manager, error) {
 		return load(dn, password)
 	})
 	if errors.Is(err, errDirectoryUnavailable) {
@@ -242,9 +267,16 @@ func (a *App) attachViewerDirectory(c fiber.Ctx, dn, password string) error {
 	return nil
 }
 
-// reloadViewerDirectory reads the snapshot of the signed-in user again with
-// the session's credentials and replaces the one in c.Locals.
+// reloadViewerDirectory replaces the snapshot in c.Locals with one that was
+// loaded after this call, so it shows a change the request just made.
+// Concurrent reloads of one user wait for each other instead of each reading
+// the whole directory at the same time.
 func (a *App) reloadViewerDirectory(c fiber.Ctx, dn string) error {
+	since := time.Now()
+	if a.viewerDirs != nil {
+		since = a.viewerDirs.now()
+	}
+
 	sess, err := a.sessionStore.Get(c)
 	if err != nil {
 		return err
@@ -252,9 +284,7 @@ func (a *App) reloadViewerDirectory(c fiber.Ctx, dn string) error {
 	password, _ := sess.Get("password").(string)
 	sess.Release()
 
-	a.viewerDirs.invalidate(dn)
-
-	return a.attachViewerDirectory(c, dn, password)
+	return a.attachViewerDirectorySince(c, dn, password, since)
 }
 
 // viewerDirectoryFor returns the signed-in user's snapshot for this request.
