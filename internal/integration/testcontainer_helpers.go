@@ -41,6 +41,10 @@ type OpenLDAPConfig struct {
 // openLDAPImage is the osixia/openldap image the test containers run.
 const openLDAPImage = "osixia/openldap:2.6.15"
 
+// OpenLDAPImage exports openLDAPImage for tests that start a directory with
+// their own bootstrap settings.
+const OpenLDAPImage = openLDAPImage
+
 // openLDAPURLs makes slapd listen on the standard ports 389 and 636 instead
 // of the image's default 3890 and 6360. Docker lets the image's unprivileged
 // ldap user bind them.

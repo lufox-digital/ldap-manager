@@ -1,0 +1,250 @@
+//go:build integration
+
+package web
+
+// Reproduction for a read-scope defect: the interactive views must show a
+// signed-in user only what that user's own LDAP bind may read, even when a
+// service account with wider read access fills the background cache.
+//
+// The directory runs in its own container because the test needs access
+// rules (olcAccess) that differ from the shared integration directory:
+//   - cn=svc-reader may read every entry and attribute,
+//   - ordinary users may read the default public attributes of entries, but
+//     not the entry cn=hidden-marker and not the group attribute "member".
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	goldap "github.com/go-ldap/ldap/v3"
+	"github.com/gofiber/fiber/v3"
+	"github.com/gofiber/fiber/v3/middleware/session"
+	"github.com/stretchr/testify/require"
+	"github.com/testcontainers/testcontainers-go"
+	"github.com/testcontainers/testcontainers-go/wait"
+
+	"github.com/netresearch/ldap-manager/internal/integration"
+)
+
+const (
+	scopeBaseDN     = "dc=scope,dc=test"
+	scopeAdminPass  = "admin"
+	scopeReaderDN   = "cn=svc-reader," + scopeBaseDN
+	scopeReaderPass = "readerpass"
+	scopeViewerDN   = "cn=viewer,ou=users," + scopeBaseDN
+	scopeViewerPass = "viewerpass"
+	scopeHiddenCN   = "hidden-marker"
+	scopeHiddenDN   = "cn=" + scopeHiddenCN + ",ou=users," + scopeBaseDN
+	scopeGroupDN    = "cn=staff,ou=groups," + scopeBaseDN
+)
+
+// scopeHiddenACL is appended to the mdb database entry at bootstrap, before
+// the image's own rules (65-database-acl). It hides one entry from everybody
+// except the service reader.
+const scopeHiddenACL = "olcAccess: to dn.exact=\"" + scopeHiddenDN + "\"\n" +
+	"  by dn.exact=\"" + scopeReaderDN + "\" read\n" +
+	"  by * none\n"
+
+// startScopeDirectory starts an OpenLDAP container with a database readonly
+// account (the service reader) and the hidden-entry rule above.
+func startScopeDirectory(t *testing.T) *ldapIntegrationEnv {
+	t.Helper()
+
+	ctx := context.Background()
+	req := testcontainers.ContainerRequest{
+		Image:        integration.OpenLDAPImage,
+		ExposedPorts: []string{"389/tcp"},
+		Env: map[string]string{
+			"OPENLDAP_URLS":                                    "ldap://:389 ldapi:///",
+			"OPENLDAP_BOOTSTRAP_ORGANIZATION":                  "Scope Test",
+			"OPENLDAP_BOOTSTRAP_SUFFIX":                        scopeBaseDN,
+			"OPENLDAP_BOOTSTRAP_DATA_ROOT_PASSWORD_HASHED":     scopeAdminPass,
+			"OPENLDAP_BOOTSTRAP_DATA_READONLY":                 "true",
+			"OPENLDAP_BOOTSTRAP_DATA_READONLY_DN":              scopeReaderDN,
+			"OPENLDAP_BOOTSTRAP_DATA_READONLY_PASSWORD_HASHED": scopeReaderPass,
+		},
+		Files: []testcontainers.ContainerFile{{
+			Reader:            strings.NewReader(scopeHiddenACL),
+			ContainerFilePath: "/container/services/openldap-bootstrap/assets/ldif/config/custom/63-hidden-entry-acl.ldif",
+			FileMode:          0o644,
+		}},
+		WaitingFor: wait.ForLog("slapd starting").WithStartupTimeout(60 * time.Second),
+	}
+
+	c, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
+		ContainerRequest: req,
+		Started:          true,
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = c.Terminate(context.Background()) })
+
+	host, err := c.Host(ctx)
+	require.NoError(t, err)
+	if host == "localhost" {
+		host = "127.0.0.1"
+	}
+	mapped, err := c.MappedPort(ctx, "389")
+	require.NoError(t, err)
+	port, err := strconv.Atoi(mapped.Port())
+	require.NoError(t, err)
+
+	env := newLDAPIntegrationEnv(host, port)
+	env.baseDN = scopeBaseDN
+	env.config.BaseDN = scopeBaseDN
+	env.adminDN = "cn=admin," + scopeBaseDN
+	env.adminPass = scopeAdminPass
+
+	seedScopeDirectory(t, env)
+
+	// The app's service account is the reader, not the root DN.
+	env.adminDN = scopeReaderDN
+	env.adminPass = scopeReaderPass
+
+	return env
+}
+
+func seedScopeDirectory(t *testing.T, env *ldapIntegrationEnv) {
+	t.Helper()
+
+	l := dialScope(t, env)
+	require.NoError(t, l.Bind(env.adminDN, env.adminPass))
+
+	for _, ou := range []string{"users", "groups"} {
+		add := goldap.NewAddRequest(fmt.Sprintf("ou=%s,%s", ou, scopeBaseDN), nil)
+		add.Attribute("objectClass", []string{"organizationalUnit", "top"})
+		add.Attribute("ou", []string{ou})
+		require.NoError(t, l.Add(add))
+	}
+
+	for _, u := range []struct{ dn, cn, pass string }{
+		{scopeViewerDN, "viewer", scopeViewerPass},
+		{scopeHiddenDN, scopeHiddenCN, "hiddenpass"},
+	} {
+		add := goldap.NewAddRequest(u.dn, nil)
+		add.Attribute("objectClass", []string{"inetOrgPerson", "organizationalPerson", "person", "top"})
+		add.Attribute("cn", []string{u.cn})
+		add.Attribute("sn", []string{u.cn})
+		add.Attribute("uid", []string{u.cn})
+		add.Attribute("userPassword", []string{u.pass})
+		require.NoError(t, l.Add(add))
+	}
+
+	add := goldap.NewAddRequest(scopeGroupDN, nil)
+	add.Attribute("objectClass", []string{"groupOfNames", "top"})
+	add.Attribute("cn", []string{"staff"})
+	add.Attribute("member", []string{scopeViewerDN, scopeHiddenDN})
+	require.NoError(t, l.Add(add))
+}
+
+func dialScope(t *testing.T, env *ldapIntegrationEnv) *goldap.Conn {
+	t.Helper()
+
+	l, err := goldap.DialURL(fmt.Sprintf("ldap://%s:%d", env.host, env.port))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = l.Close() })
+
+	return l
+}
+
+// scopeSearch returns the entries a bind as dn/pass sees for filter, with the
+// requested attributes.
+func scopeSearch(t *testing.T, env *ldapIntegrationEnv, dn, pass, filter string, attrs ...string) []*goldap.Entry {
+	t.Helper()
+
+	l := dialScope(t, env)
+	require.NoError(t, l.Bind(dn, pass))
+
+	res, err := l.Search(goldap.NewSearchRequest(scopeBaseDN, goldap.ScopeWholeSubtree,
+		goldap.NeverDerefAliases, 0, 0, false, filter, attrs, nil))
+	require.NoError(t, err)
+
+	return res.Entries
+}
+
+func scopeViewerSession(t *testing.T, store *session.Store) []*http.Cookie {
+	t.Helper()
+
+	mini := fiber.New()
+	mini.Get("/set-session", func(c fiber.Ctx) error {
+		sess, err := store.Get(c)
+		if err != nil {
+			return err
+		}
+		sess.Set("dn", scopeViewerDN)
+		sess.Set("password", scopeViewerPass)
+		sess.Set("username", "viewer")
+
+		return sess.Save()
+	})
+
+	resp, err := mini.Test(httptest.NewRequestWithContext(context.Background(), "GET", "/set-session", http.NoBody))
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+	require.NotEmpty(t, resp.Cookies())
+
+	return resp.Cookies()
+}
+
+func scopeBody(t *testing.T, app *App, path string, cookies []*http.Cookie) (int, string) {
+	t.Helper()
+
+	resp := makeLDAPAuthRequest(t, app, path, cookies)
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+
+	return resp.StatusCode, string(body)
+}
+
+func TestViewerReadScope_Integration(t *testing.T) {
+	env := startScopeDirectory(t)
+
+	// Precondition: the directory enforces the intended rules on direct binds.
+	require.Len(t, scopeSearch(t, env, scopeReaderDN, scopeReaderPass, "(cn="+scopeHiddenCN+")", "cn"), 1,
+		"the service reader must see the hidden entry")
+	require.Empty(t, scopeSearch(t, env, scopeViewerDN, scopeViewerPass, "(cn="+scopeHiddenCN+")", "cn"),
+		"the viewer's own bind must not see the hidden entry")
+	viewerGroups := scopeSearch(t, env, scopeViewerDN, scopeViewerPass, "(cn=staff)", "member")
+	require.Len(t, viewerGroups, 1, "the viewer's own bind must see the group entry")
+	require.Empty(t, viewerGroups[0].GetAttributeValues("member"),
+		"the viewer's own bind must not read the group's member attribute")
+
+	app, store := setupLDAPTestApp(t, env)
+	cookies := scopeViewerSession(t, store)
+
+	// Routes that render directory data. None may show the hidden entry.
+	for _, path := range []string{
+		"/",
+		"/users",
+		"/users?show-disabled=1",
+		"/groups",
+		"/groups/" + url.PathEscape(scopeGroupDN),
+		"/api/search-index.json",
+		"/api/graph.json?entity=" + url.QueryEscape(scopeGroupDN),
+		"/api/graph.json?entity=" + url.QueryEscape(scopeViewerDN),
+	} {
+		t.Run("no hidden entry in "+path, func(t *testing.T) {
+			_, body := scopeBody(t, app, path, cookies)
+			require.NotContains(t, body, scopeHiddenCN)
+		})
+	}
+
+	t.Run("hidden entry detail is not found", func(t *testing.T) {
+		status, body := scopeBody(t, app, "/users/"+url.PathEscape(scopeHiddenDN), cookies)
+		require.NotContains(t, body, scopeHiddenCN)
+		require.NotEqual(t, http.StatusOK, status)
+	})
+
+	t.Run("hidden entry graph is not found", func(t *testing.T) {
+		status, _ := scopeBody(t, app, "/api/graph.json?entity="+url.QueryEscape(scopeHiddenDN), cookies)
+		require.Equal(t, http.StatusNotFound, status)
+	})
+}
