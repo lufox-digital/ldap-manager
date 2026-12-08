@@ -40,13 +40,15 @@ func (a *App) handleSearchIndex(c fiber.Ctx) error {
 	sum := sha256.Sum256(body)
 	etag := `"` + hex.EncodeToString(sum[:16]) + `"`
 
+	// Set before the 304 check, so a 304 carries the same validators.
+	c.Set("ETag", etag)
+	c.Set("Cache-Control", "private, must-revalidate")
+
 	if match := c.Get("If-None-Match"); match != "" && match == etag {
 		return c.SendStatus(fiber.StatusNotModified)
 	}
 
 	c.Set("Content-Type", "application/json; charset=utf-8")
-	c.Set("ETag", etag)
-	c.Set("Cache-Control", "private, must-revalidate")
 
 	return c.Send(body)
 }

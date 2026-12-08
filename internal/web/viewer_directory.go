@@ -165,8 +165,6 @@ func (s *viewerDirectories) getLoadedSince(
 		return nil, err
 	}
 
-	entry.reloadFailedAt = time.Time{}
-	entry.reloadErr = nil
 	entry.loadedAt = started
 	entry.fingerprint = fingerprint
 	entry.dir = dir

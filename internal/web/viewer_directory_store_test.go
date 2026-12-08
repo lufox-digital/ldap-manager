@@ -562,6 +562,40 @@ func TestRequireAuth_PagesAreNotStoredByCaches(t *testing.T) {
 	assert.Equal(t, "private, no-store", resp.Header.Get("Cache-Control"))
 }
 
+// A stored reload failure reaches only requests with the same credentials
+// while the snapshot is valid.
+func TestViewerDirectories_FailedReloadIsNotSharedBeyondItsSnapshot(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		password string
+		later    time.Duration
+	}{
+		{"other credentials", "pw2", 0},
+		{"after expiry", "pw", 2 * time.Minute},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now := time.Unix(1000, 0)
+			s := newViewerDirectories(time.Minute)
+			s.now = func() time.Time { return now }
+
+			_, err := s.get("cn=a", "pw", countingLoader(new(int)))
+			require.NoError(t, err)
+
+			now = now.Add(time.Second)
+			since := now
+			failing := func() (*ldap_cache.Manager, error) { return nil, errors.New("search failed") }
+			_, err = s.getLoadedSince("cn=a", "pw", since, failing)
+			require.Error(t, err)
+
+			now = now.Add(tc.later)
+			calls := 0
+			_, err = s.getLoadedSince("cn=a", tc.password, since, countingLoader(&calls))
+			require.NoError(t, err)
+			assert.Equal(t, 1, calls)
+		})
+	}
+}
+
 // sessionWith creates a session holding dn and password.
 func sessionWith(t *testing.T, app *App, dn, password string) []*http.Cookie {
 	t.Helper()
