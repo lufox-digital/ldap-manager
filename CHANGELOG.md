@@ -19,7 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   [@NoJokeFNA](https://github.com/NoJokeFNA)). With a service account configured (`LDAP_READONLY_USER`), the lists,
   detail pages, drawers, graph, search index and home page read the service account's background cache, so a user saw
   entries and attributes that the directory's access rules hide from that user. Every page now reads a per-user
-  snapshot loaded with the user's own credentials, reused for 30 seconds and dropped on logout. The password-expiry
+  snapshot loaded with the user's own credentials, reused for 30 seconds and dropped on logout. Graph pages are also
+  kept in a page cache per user for up to 30 seconds, which logout does not clear. The password-expiry
   roster reads with the admin's own bind, and `/health` no longer returns entity counts. The service account is still
   used for the login lookup, the admin check and the health checks.
 - **Authenticated pages send `Cache-Control: private, no-store`**, and the server-side page cache key can no longer be
@@ -29,7 +30,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **An unreachable directory answers 503 and keeps the session**; only rejected credentials send the user back to the
   login page, and they now end the session ([#767](https://github.com/lufox-digital/ldap-manager/pull/767)).
-- **Other signed-in users see a change made in the application within 30 seconds**, as they see changes made outside it.
+- **Other signed-in users see a change made in the application within 30 seconds**, and on graph pages within 60
+  seconds, as they see changes made outside it.
   The server holds one copy of the readable directory per active user
   ([#767](https://github.com/lufox-digital/ldap-manager/pull/767)).
 
