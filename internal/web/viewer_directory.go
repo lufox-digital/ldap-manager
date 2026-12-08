@@ -70,6 +70,12 @@ type viewerDirectory struct {
 	err         error
 	loadedAt    time.Time // when the load of dir or err started
 	expires     time.Time
+
+	// A reload that failed while dir stayed valid: when it started and its
+	// error. Waiters for a change made before that start get the error
+	// instead of running the failing load again.
+	reloadFailedAt time.Time
+	reloadErr      error
 }
 
 func newViewerDirectories(ttl time.Duration) *viewerDirectories {
@@ -109,8 +115,9 @@ func (s *viewerDirectories) get(
 
 // getLoadedSince is get, but it also loads again when the stored snapshot was
 // loaded before since. A request that changed the directory passes the time
-// after its change, so it sees the change. Loads of one DN run one at a time,
-// and a load that started after since serves every request waiting for it.
+// after its change, so it sees the change. Loads of one DN run one at a time.
+// A load that started at or after since serves every request waiting for it:
+// its snapshot when it succeeds, its error when it fails.
 func (s *viewerDirectories) getLoadedSince(
 	dn, password string, since time.Time, load func() (*ldap_cache.Manager, error),
 ) (*ldap_cache.Manager, error) {
@@ -138,8 +145,12 @@ func (s *viewerDirectories) getLoadedSince(
 	defer entry.mu.Unlock()
 
 	fingerprint := s.fingerprintOf(password)
-	if hmac.Equal(entry.fingerprint, fingerprint) && s.now().Before(entry.expires) && !entry.loadedAt.Before(since) {
+	valid := hmac.Equal(entry.fingerprint, fingerprint) && s.now().Before(entry.expires)
+	if valid && !entry.loadedAt.Before(since) {
 		return entry.dir, entry.err
+	}
+	if valid && entry.reloadErr != nil && !entry.reloadFailedAt.Before(since) {
+		return nil, entry.reloadErr
 	}
 
 	started := s.now()
@@ -147,10 +158,15 @@ func (s *viewerDirectories) getLoadedSince(
 
 	// A failed reload after a change keeps the snapshot that is still valid,
 	// so the user's next requests use it instead of the stored failure.
-	if err != nil && entry.dir != nil && hmac.Equal(entry.fingerprint, fingerprint) && s.now().Before(entry.expires) {
+	if err != nil && entry.dir != nil && valid {
+		entry.reloadFailedAt = started
+		entry.reloadErr = err
+
 		return nil, err
 	}
 
+	entry.reloadFailedAt = time.Time{}
+	entry.reloadErr = nil
 	entry.loadedAt = started
 	entry.fingerprint = fingerprint
 	entry.dir = dir

@@ -64,6 +64,10 @@ func (a *App) RequireAuth() fiber.Handler {
 			Str("path", c.Path()).
 			Msg("authenticated user accessing protected route")
 
+		// Each page holds what this user's bind reads, so no shared cache may
+		// store it. A handler can set its own private caching.
+		c.Set(fiber.HeaderCacheControl, "private, no-store")
+
 		return c.Next()
 	}
 }

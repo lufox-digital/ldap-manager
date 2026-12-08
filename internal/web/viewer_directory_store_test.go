@@ -376,8 +376,7 @@ func TestRequireAuth_RejectedCredentialsEndTheSession(t *testing.T) {
 }
 
 // Reloads after a change wait for each other: one user's parallel edits never
-// read the whole directory more than once at the same time, and a load that
-// started after a change serves that change.
+// read the whole directory more than once at the same time.
 func TestViewerDirectories_ReloadsAfterAChangeRunOneAtATime(t *testing.T) {
 	s := newViewerDirectories(time.Minute)
 
@@ -399,17 +398,18 @@ func TestViewerDirectories_ReloadsAfterAChangeRunOneAtATime(t *testing.T) {
 		return emptyDirectory(), nil
 	}
 
+	since := s.now() // every change ended before the first load starts
 	var wg sync.WaitGroup
 	for range 10 {
 		wg.Go(func() {
-			_, err := s.getLoadedSince("cn=a", "pw", s.now(), load)
+			_, err := s.getLoadedSince("cn=a", "pw", since, load)
 			assert.NoError(t, err)
 		})
 	}
 	wg.Wait()
 
 	assert.Equal(t, 1, maxActive, "loads of one user never run side by side")
-	assert.LessOrEqual(t, loads, 10)
+	assert.Equal(t, 1, loads, "the first load started after every change and serves all of them")
 }
 
 // Parallel requests that reload after a change, such as inline edits, do not
@@ -501,6 +501,65 @@ func TestViewerDirectories_FailedReloadKeepsValidSnapshot(t *testing.T) {
 	require.NoError(t, err)
 	assert.Same(t, first, again)
 	assert.Equal(t, 1, calls)
+}
+
+// A load that started before a change does not serve it, even when it ends
+// after the change.
+func TestViewerDirectories_LoadStartedBeforeSinceDoesNotServeIt(t *testing.T) {
+	now := time.Unix(1000, 0)
+	s := newViewerDirectories(time.Minute)
+	s.now = func() time.Time { return now }
+
+	slow := func() (*ldap_cache.Manager, error) {
+		now = now.Add(2 * time.Second) // the change happens during the load
+
+		return emptyDirectory(), nil
+	}
+	_, err := s.get("cn=a", "pw", slow)
+	require.NoError(t, err)
+
+	calls := 0
+	_, err = s.getLoadedSince("cn=a", "pw", time.Unix(1001, 0), countingLoader(&calls))
+	require.NoError(t, err)
+	assert.Equal(t, 1, calls)
+}
+
+// Parallel reloads that fail while a valid snapshot exists share the first
+// failure instead of each running the failing load.
+func TestViewerDirectories_FailedReloadIsShared(t *testing.T) {
+	now := time.Unix(1000, 0)
+	s := newViewerDirectories(time.Minute)
+	s.now = func() time.Time { return now }
+
+	_, err := s.get("cn=a", "pw", countingLoader(new(int)))
+	require.NoError(t, err)
+
+	now = now.Add(time.Second)
+	since := now
+	failures := 0
+	failing := func() (*ldap_cache.Manager, error) {
+		failures++
+
+		return nil, errors.New("search failed")
+	}
+	for range 3 {
+		_, err = s.getLoadedSince("cn=a", "pw", since, failing)
+		require.Error(t, err)
+	}
+	assert.Equal(t, 1, failures)
+}
+
+// An authenticated page holds what the viewer's own bind reads, so a shared
+// cache must not store it.
+func TestRequireAuth_PagesAreNotStoredByCaches(t *testing.T) {
+	app, _ := newAppForCoverage(t)
+	cookies := simulatedSession(t, app)
+
+	resp := makeAuthRequest(t, app, "/users", cookies)
+	defer func() { _ = resp.Body.Close() }()
+
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.Equal(t, "private, no-store", resp.Header.Get("Cache-Control"))
 }
 
 // sessionWith creates a session holding dn and password.
