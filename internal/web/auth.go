@@ -21,6 +21,10 @@ func (a *App) logoutHandler(c fiber.Ctx) error {
 	}
 	defer sess.Release()
 
+	if dn, ok := sess.Get("dn").(string); ok && dn != "" {
+		a.viewerDirs.invalidate(dn)
+	}
+
 	if err := sess.Destroy(); err != nil {
 		return handle500(c, err)
 	}

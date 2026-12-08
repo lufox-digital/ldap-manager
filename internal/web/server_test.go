@@ -95,6 +95,7 @@ func setupFullTestApp(t *testing.T) (*App, *session.Store) {
 		pinnedStore:   pinnedStore,
 		pinnedDB:      pinnedDB,
 	}
+	serveCacheAsViewerDirectory(app)
 
 	t.Cleanup(func() {
 		templateCache.Stop()
@@ -119,18 +120,23 @@ func setupFullTestApp(t *testing.T) (*App, *session.Store) {
 	// the shape/ETag tests can exercise the handler directly. Registered
 	// BEFORE the protected Group so the group's middleware is not inherited.
 	// Production wires the same handler inside the protected group (see server.go).
-	f.Get("/api/search-index.json", app.handleSearchIndex)
+	// attachCacheAsViewerDirectory stands in for the snapshot RequireAuth
+	// attaches in production.
+	f.Get("/api/search-index.json", attachCacheAsViewerDirectory(app), app.handleSearchIndex)
 
 	// Relationship graph JSON — registered without RequireAuth here for the
 	// same reason as search-index above; production wires it inside the
-	// protected group (see server.go). The handler reads only from
-	// app.ldapCache, so no session state is required.
-	f.Get("/api/graph.json", app.handleGraphJSON)
+	// protected group (see server.go). The handler reads only from the
+	// viewer's directory snapshot, so no session state is required.
+	f.Get("/api/graph.json", attachCacheAsViewerDirectory(app), app.handleGraphJSON)
 
 	// Graph view page — registered without RequireAuth here for the same
 	// reason as the JSON endpoint above; production wires it inside the
 	// protected group (see server.go).
-	f.Get("/graph", app.handleGraphV2)
+	f.Get("/graph", attachCacheAsViewerDirectory(app), app.handleGraphV2)
+
+	// Logout sits before the protected group, as in production.
+	f.Get("/logout", app.logoutHandler)
 
 	protected := f.Group("/", app.RequireAuth())
 	protected.Get("/", app.handleHomeV2)
@@ -155,7 +161,6 @@ func setupFullTestApp(t *testing.T) (*App, *session.Store) {
 	// protected + CSRF group (see server.go).
 	protected.Post("/pin", app.handlePin)
 	protected.Post("/unpin", app.handleUnpin)
-	protected.Get("/logout", app.logoutHandler)
 	f.Use(app.fourOhFourHandler)
 
 	return app, store
@@ -510,6 +515,7 @@ func TestGetUserLDAP_EmptyCredentials(t *testing.T) {
 		},
 		sessionStore: store,
 	}
+	serveCacheAsViewerDirectory(app)
 
 	f := fiber.New()
 	var getUserLDAPErr error

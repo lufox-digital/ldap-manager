@@ -296,24 +296,25 @@ func TestModifyHandlers_DirectNoCSRF(t *testing.T) {
 		}
 	})
 
-	t.Run("user addgroup triggers LDAP failure redirect", func(t *testing.T) {
+	t.Run("user addgroup triggers LDAP failure 503", func(t *testing.T) {
 		resp := postTo("/users/"+url.PathEscape(userDN),
 			"addgroup="+url.QueryEscape(groupDN))
 		defer func() { _ = resp.Body.Close() }()
 
-		// getUserLDAP can't connect → handle500 → /login redirect.
-		if resp.StatusCode != http.StatusSeeOther {
-			t.Errorf("expected 303 redirect, got %d", resp.StatusCode)
+		// getUserLDAP can't connect → 503; the session stays, because an
+		// unreachable directory is no reason to sign in again.
+		if resp.StatusCode != http.StatusServiceUnavailable {
+			t.Errorf("expected 503, got %d", resp.StatusCode)
 		}
 	})
 
-	t.Run("user removegroup triggers LDAP failure redirect", func(t *testing.T) {
+	t.Run("user removegroup triggers LDAP failure 503", func(t *testing.T) {
 		resp := postTo("/users/"+url.PathEscape(userDN),
 			"removegroup="+url.QueryEscape(groupDN))
 		defer func() { _ = resp.Body.Close() }()
 
-		if resp.StatusCode != http.StatusSeeOther {
-			t.Errorf("expected 303 redirect, got %d", resp.StatusCode)
+		if resp.StatusCode != http.StatusServiceUnavailable {
+			t.Errorf("expected 503, got %d", resp.StatusCode)
 		}
 	})
 
@@ -330,23 +331,23 @@ func TestModifyHandlers_DirectNoCSRF(t *testing.T) {
 		}
 	})
 
-	t.Run("group adduser triggers LDAP failure redirect", func(t *testing.T) {
+	t.Run("group adduser triggers LDAP failure 503", func(t *testing.T) {
 		resp := postTo("/groups/"+url.PathEscape(groupDN),
 			"adduser="+url.QueryEscape(userDN))
 		defer func() { _ = resp.Body.Close() }()
 
-		if resp.StatusCode != http.StatusSeeOther {
-			t.Errorf("expected 303 redirect, got %d", resp.StatusCode)
+		if resp.StatusCode != http.StatusServiceUnavailable {
+			t.Errorf("expected 503, got %d", resp.StatusCode)
 		}
 	})
 
-	t.Run("group removeuser triggers LDAP failure redirect", func(t *testing.T) {
+	t.Run("group removeuser triggers LDAP failure 503", func(t *testing.T) {
 		resp := postTo("/groups/"+url.PathEscape(groupDN),
 			"removeuser="+url.QueryEscape(userDN))
 		defer func() { _ = resp.Body.Close() }()
 
-		if resp.StatusCode != http.StatusSeeOther {
-			t.Errorf("expected 303 redirect, got %d", resp.StatusCode)
+		if resp.StatusCode != http.StatusServiceUnavailable {
+			t.Errorf("expected 503, got %d", resp.StatusCode)
 		}
 	})
 }

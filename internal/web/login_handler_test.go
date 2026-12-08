@@ -48,6 +48,7 @@ func buildLoginApp(t *testing.T) *App {
 		rateLimiter:   NewRateLimiter(DefaultRateLimiterConfig()),
 		stopCacheLog:  make(chan struct{}),
 	}
+	serveCacheAsViewerDirectory(app)
 
 	f.All("/login", app.loginHandler)
 

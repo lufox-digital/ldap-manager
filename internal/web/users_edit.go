@@ -65,7 +65,14 @@ func (a *App) handleUserV2Edit(c fiber.Ctx, userDN, field, value string) error {
 		}
 	}
 
-	vm, ok := a.buildUserDrawerVM(userDN, viewerDN)
+	// Read the editor's snapshot again for the same reason. Other users see
+	// the change when their snapshot expires. On failure the drawer and the
+	// editor's next requests use the snapshot loaded before the edit.
+	if reloadErr := a.reloadViewerDirectory(c, viewerDN); reloadErr != nil {
+		log.Warn().Err(reloadErr).Str("user", userDN).Msg("post-edit directory snapshot reload failed")
+	}
+
+	vm, ok := a.buildUserDrawerVM(viewerDirectoryFor(c), userDN, viewerDN)
 	if !ok {
 		return c.Status(fiber.StatusNotFound).SendString("user not found")
 	}

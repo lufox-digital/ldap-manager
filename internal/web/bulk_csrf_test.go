@@ -81,6 +81,7 @@ func setupCSRFBulkTestApp(t *testing.T) (*App, *session.Store) {
 		pinnedStore:   pinnedStore,
 		pinnedDB:      pinnedDB,
 	}
+	serveCacheAsViewerDirectory(app)
 
 	t.Cleanup(func() {
 		templateCache.Stop()

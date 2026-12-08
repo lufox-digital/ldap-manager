@@ -271,7 +271,7 @@ func TestBuildGroupDrawerVM(t *testing.T) {
 
 	const viewer = "cn=john.doe,ou=users,dc=test,dc=com"
 
-	vm, ok := app.buildGroupDrawerVM(fxMidDN, viewer)
+	vm, ok := app.buildGroupDrawerVM(app.ldapCache, fxMidDN, viewer)
 	require.True(t, ok)
 
 	assert.Equal(t, "grp-mid", vm.Group.CN())
@@ -288,32 +288,30 @@ func TestBuildGroupDrawerVM(t *testing.T) {
 	t.Run("pinned state comes from the viewer's store", func(t *testing.T) {
 		require.NoError(t, app.pinnedStore.Add(viewer, fxMidDN))
 
-		vm, ok := app.buildGroupDrawerVM(fxMidDN, viewer)
+		vm, ok := app.buildGroupDrawerVM(app.ldapCache, fxMidDN, viewer)
 		require.True(t, ok)
 		assert.True(t, vm.Pinned)
 
-		vm, ok = app.buildGroupDrawerVM(fxMidDN, "cn=someone-else,dc=test,dc=com")
+		vm, ok = app.buildGroupDrawerVM(app.ldapCache, fxMidDN, "cn=someone-else,dc=test,dc=com")
 		require.True(t, ok)
 		assert.False(t, vm.Pinned, "pins are per viewer")
 	})
 
 	t.Run("unknown DN is not found", func(t *testing.T) {
-		_, ok := app.buildGroupDrawerVM("cn=ghost,ou=groups,dc=test,dc=local", viewer)
+		_, ok := app.buildGroupDrawerVM(app.ldapCache, "cn=ghost,ou=groups,dc=test,dc=local", viewer)
 		assert.False(t, ok)
 	})
 
-	t.Run("cache-less app finds nothing", func(t *testing.T) {
-		app.ldapCache = nil
-		_, ok := app.buildGroupDrawerVM(fxMidDN, viewer)
+	t.Run("empty directory snapshot finds nothing", func(t *testing.T) {
+		_, ok := app.buildGroupDrawerVM(emptyDirectory(), fxMidDN, viewer)
 		assert.False(t, ok)
 	})
 }
 
-func TestPopulateMembersForGroup_NilCache(t *testing.T) {
-	app := &App{}
+func TestPopulateMembersForGroup_EmptyDirectory(t *testing.T) {
 	g := fixtureGroups()[1]
 
-	full := app.populateMembersForGroup(&g)
+	full := populateMembersForGroup(emptyDirectory(), &g)
 
 	require.NotNil(t, full)
 	assert.Equal(t, fxMidDN, full.DN())

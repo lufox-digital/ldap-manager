@@ -57,7 +57,7 @@ func (a *App) groupModifyHandler(c fiber.Ctx) error {
 	defer func() { _ = userLDAP.Close() }()
 
 	var flashErr string
-	if err := a.performGroupModification(userLDAP, &form, groupDN); err != nil {
+	if err := a.performGroupModification(c, userLDAP, &form, groupDN); err != nil {
 		log.Warn().Err(err).Str("groupDN", groupDN).Msg("failed to modify group")
 		flashErr = humaniseLDAPError(err)
 	} else {
@@ -67,7 +67,7 @@ func (a *App) groupModifyHandler(c fiber.Ctx) error {
 	if c.Get("HX-Request") == "true" {
 		viewerDN := GetUserDN(c)
 
-		vm, ok := a.buildGroupDrawerVM(groupDN, viewerDN)
+		vm, ok := a.buildGroupDrawerVM(viewerDirectoryFor(c), groupDN, viewerDN)
 		if !ok {
 			return c.Redirect().To(detailURL)
 		}
@@ -120,7 +120,7 @@ func findGroupByDN(groups []ldap.Group, dn string) *ldap.Group {
 // group's DN as the member, target group as the parent) links THIS group
 // UP the hierarchy.
 func (a *App) performGroupModification(
-	ldapClient *ldap.LDAP, form *groupModifyForm, groupDN string,
+	c fiber.Ctx, ldapClient *ldap.LDAP, form *groupModifyForm, groupDN string,
 ) error {
 	switch {
 	case form.AddUser != nil:
@@ -128,43 +128,33 @@ func (a *App) performGroupModification(
 			return err
 		}
 
-		if a.ldapCache != nil {
-			a.ldapCache.OnAddUserToGroup(*form.AddUser, groupDN)
-		}
+		a.applyDirectoryChange(c, func(m *ldap_cache.Manager) { m.OnAddUserToGroup(*form.AddUser, groupDN) })
 	case form.RemoveUser != nil:
 		if err := ldapClient.RemoveUserFromGroup(*form.RemoveUser, groupDN); err != nil {
 			return err
 		}
 
-		if a.ldapCache != nil {
-			a.ldapCache.OnRemoveUserFromGroup(*form.RemoveUser, groupDN)
-		}
+		a.applyDirectoryChange(c, func(m *ldap_cache.Manager) { m.OnRemoveUserFromGroup(*form.RemoveUser, groupDN) })
 	case form.AddChild != nil:
 		// Add the child group as a member of THIS group.
 		if err := ldapClient.AddUserToGroup(*form.AddChild, groupDN); err != nil {
 			return err
 		}
 
-		if a.ldapCache != nil {
-			a.ldapCache.OnAddUserToGroup(*form.AddChild, groupDN)
-		}
+		a.applyDirectoryChange(c, func(m *ldap_cache.Manager) { m.OnAddUserToGroup(*form.AddChild, groupDN) })
 	case form.RemoveChild != nil:
 		if err := ldapClient.RemoveUserFromGroup(*form.RemoveChild, groupDN); err != nil {
 			return err
 		}
 
-		if a.ldapCache != nil {
-			a.ldapCache.OnRemoveUserFromGroup(*form.RemoveChild, groupDN)
-		}
+		a.applyDirectoryChange(c, func(m *ldap_cache.Manager) { m.OnRemoveUserFromGroup(*form.RemoveChild, groupDN) })
 	case form.AddParent != nil:
 		// Add THIS group as a member of the target parent group.
 		if err := ldapClient.AddUserToGroup(groupDN, *form.AddParent); err != nil {
 			return err
 		}
 
-		if a.ldapCache != nil {
-			a.ldapCache.OnAddUserToGroup(groupDN, *form.AddParent)
-		}
+		a.applyDirectoryChange(c, func(m *ldap_cache.Manager) { m.OnAddUserToGroup(groupDN, *form.AddParent) })
 	}
 
 	return nil

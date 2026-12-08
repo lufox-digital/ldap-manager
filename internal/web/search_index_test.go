@@ -51,6 +51,8 @@ func TestSearchIndex_ETagRespected(t *testing.T) {
 	defer resp2.Body.Close()
 
 	assert.Equal(t, fiber.StatusNotModified, resp2.StatusCode)
+	assert.Equal(t, etag, resp2.Header.Get("ETag"), "a 304 repeats the validator")
+	assert.Equal(t, "private, must-revalidate", resp2.Header.Get("Cache-Control"))
 }
 
 // TestSearchIndex_ETagStableAcrossInvocations guards the

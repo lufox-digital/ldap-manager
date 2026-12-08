@@ -69,6 +69,7 @@ func newAppForCoverage(t *testing.T) (*App, string) {
 	}
 
 	registerAppShutdown(t, app)
+	serveCacheAsViewerDirectory(app)
 
 	return app, tmp
 }

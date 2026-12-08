@@ -38,7 +38,14 @@ type App struct {
 	ldapOpts     []ldap.Option       // LDAP client options (TLS, logging)
 	ldapReadonly *ldap.LDAP          // Service account client (nil when not configured)
 	ldapCache    *ldap_cache.Manager // Background cache (nil when no service account)
-	adminGroupDN string              // Group whose members may see the password-expiry roster (empty => adminCount only)
+
+	// viewerDirs holds the per-user directory snapshots every interactive
+	// page reads from; see viewer_directory.go. directoryLoader overrides how
+	// a snapshot is read. Nil in production; tests inject a loader that does
+	// not need a directory.
+	viewerDirs      *viewerDirectories
+	directoryLoader directoryLoader
+	adminGroupDN    string // Group whose members may see the password-expiry roster (empty => adminCount only)
 
 	// adminCheck resolves whether a viewer DN is an admin. Nil in production,
 	// where isAdmin is used. Tests inject it to exercise the admit path and
@@ -280,6 +287,7 @@ func NewApp(opts *options.Opts) (*App, error) {
 		ldapOpts:      ldapOpts,
 		ldapReadonly:  ldapReadonly,
 		ldapCache:     ldapCache,
+		viewerDirs:    newViewerDirectories(viewerDirectoryTTL),
 		adminGroupDN:  opts.AdminGroupDN,
 		templateCache: templateCache,
 		sessionStore:  sessionStore,
@@ -409,6 +417,11 @@ func (a *App) setupRoutes() {
 	// LDAP connection pool stats endpoint for monitoring (authenticated)
 	f.Get("/debug/ldap-pool", a.RequireAuth(), a.poolStatsHandler)
 
+	// Logout is registered before the protected group, so it works without a
+	// directory read: a user can sign out while the directory is unreachable.
+	// Without a session it only redirects to the login page.
+	f.Get("/logout", a.logoutHandler)
+
 	// Protected routes with template caching for GET requests
 	protected := f.Group("/", a.RequireAuth(), a.csrfHandler)
 
@@ -460,8 +473,6 @@ func (a *App) setupRoutes() {
 	// Pin / unpin (spec §6.5) — CSRF-protected via the `protected` group
 	protected.Post("/pin", a.handlePin)
 	protected.Post("/unpin", a.handleUnpin)
-
-	protected.Get("/logout", a.logoutHandler)
 
 	f.Use(a.fourOhFourHandler)
 
@@ -527,8 +538,10 @@ func (a *App) Shutdown(ctx context.Context) error {
 
 // getUserLDAP creates a user-bound LDAP client from session credentials.
 // The caller must close the returned client via defer client.Close().
-// Returns a fiber.StatusUnauthorized error if session has no credentials,
-// which handle500 will convert to a login redirect.
+// Returns a fiber.StatusUnauthorized error if the session has no credentials
+// or the directory rejects them, which handle500 converts to a login
+// redirect; rejected credentials also end the session. Any other bind failure
+// returns fiber.StatusServiceUnavailable and keeps the session.
 func (a *App) getUserLDAP(c fiber.Ctx) (*ldap.LDAP, error) {
 	sess, err := a.sessionStore.Get(c)
 	if err != nil {
@@ -545,8 +558,15 @@ func (a *App) getUserLDAP(c fiber.Ctx) (*ldap.LDAP, error) {
 
 	client, err := ldap.New(a.ldapConfig, dn, password, a.ldapOpts...)
 	if err != nil {
-		// LDAP bind failure likely means expired/changed password → redirect to login
-		return nil, fiber.NewError(fiber.StatusUnauthorized, "LDAP connection failed, please re-login")
+		if isRejectedCredentials(err) {
+			if destroyErr := sess.Destroy(); destroyErr != nil {
+				log.Error().Err(destroyErr).Msg("failed to end session after rejected credentials")
+			}
+
+			return nil, fiber.NewError(fiber.StatusUnauthorized, "LDAP credentials rejected, please re-login")
+		}
+
+		return nil, fiber.NewError(fiber.StatusServiceUnavailable, "LDAP server unavailable")
 	}
 
 	return client, nil

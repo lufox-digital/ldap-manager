@@ -61,7 +61,7 @@ func (a *App) togglePin(c fiber.Ctx, add bool) error {
 		// Home-page unpin clicks target #pinned-block and expect the whole
 		// nav back with the remaining pins.
 		if c.Query("context") == "home" {
-			pinned, _ := a.pinnedEntriesFor(userDN)
+			pinned, _ := a.pinnedEntriesFor(viewerDirectoryFor(c), userDN)
 
 			return templates.PinnedBlock(pinned, a.GetCSRFToken(c)).Render(c.Context(), c.Response().BodyWriter())
 		}

@@ -450,7 +450,11 @@ func (m *Manager) OnAddUserToGroup(userDN, groupDN string) {
 			return
 		}
 
-		user.Groups = append(user.Groups, groupDN)
+		// A snapshot can be older than the directory and already hold the
+		// membership, so the change is added only once.
+		if !slices.Contains(user.Groups, groupDN) {
+			user.Groups = append(user.Groups, groupDN)
+		}
 	})
 
 	m.Groups.update(func(group *ldap.Group) {
@@ -458,7 +462,9 @@ func (m *Manager) OnAddUserToGroup(userDN, groupDN string) {
 			return
 		}
 
-		group.Members = append(group.Members, userDN)
+		if !slices.Contains(group.Members, userDN) {
+			group.Members = append(group.Members, userDN)
+		}
 	})
 }
 

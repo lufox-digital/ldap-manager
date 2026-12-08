@@ -19,11 +19,11 @@ import (
 // Returns (vm, found). The result is safe to render in both drawer-fragment
 // and full-page contexts — the caller chooses the wrapper.
 //
-// Groups are resolved from the cache against the user's memberOf DN list so
-// the template can render them as tags with proper CN/DN. When the cache is
-// not available (no service account configured) the group slice is empty.
-func (a *App) buildUserDrawerVM(userDN, viewerDN string) (templates.UserDrawerVM, bool) {
-	user, ok := a.lookupUserByDN(userDN)
+// Groups are resolved from the viewer's directory snapshot dir against the
+// user's memberOf DN list so the template can render them as tags with proper
+// CN/DN. Groups the viewer may not read are left out.
+func (a *App) buildUserDrawerVM(dir *ldap_cache.Manager, userDN, viewerDN string) (templates.UserDrawerVM, bool) {
+	user, ok := lookupUserByDN(dir, userDN)
 	if !ok {
 		return templates.UserDrawerVM{}, false
 	}
@@ -33,15 +33,12 @@ func (a *App) buildUserDrawerVM(userDN, viewerDN string) (templates.UserDrawerVM
 		pinned, _ = a.pinnedStore.IsPinned(viewerDN, userDN)
 	}
 
-	fullUser := a.populateGroupsForUser(&user)
+	fullUser := populateGroupsForUser(dir, &user)
 
 	ouFilter := immediateOU(userDN)
 
-	var unassigned []ldap.Group
-	if a.ldapCache != nil {
-		unassigned = filterUnassignedGroups(a.ldapCache.FindGroups(), fullUser)
-		sortGroupsByCN(unassigned)
-	}
+	unassigned := filterUnassignedGroups(dir.FindGroups(), fullUser)
+	sortGroupsByCN(unassigned)
 
 	return templates.UserDrawerVM{
 		User:             fullUser,
@@ -54,15 +51,9 @@ func (a *App) buildUserDrawerVM(userDN, viewerDN string) (templates.UserDrawerVM
 }
 
 // populateGroupsForUser resolves the user's memberOf DN list into a
-// FullLDAPUser with []ldap.Group. When the cache is nil the result has an
-// empty group slice.
-func (a *App) populateGroupsForUser(user *ldap.User) *ldap_cache.FullLDAPUser {
-	var groups []ldap.Group
-	if a.ldapCache != nil {
-		groups = a.ldapCache.FindGroups()
-	}
-
-	return ldap_cache.PopulateGroupsForUserFromData(user, groups)
+// FullLDAPUser with []ldap.Group from the viewer's directory snapshot.
+func populateGroupsForUser(dir *ldap_cache.Manager, user *ldap.User) *ldap_cache.FullLDAPUser {
+	return ldap_cache.PopulateGroupsForUserFromData(user, dir.FindGroups())
 }
 
 // buildOUPivotHref returns a `/users?ou=…` pivot link. Empty string when
@@ -90,25 +81,16 @@ func (a *App) handleUsersV2(c fiber.Ctx) error {
 	lastLogon := c.Query("last-logon")
 	memberOf := c.Query("memberOf")
 
-	var all []ldap.User
-	if a.ldapCache != nil {
-		all = a.ldapCache.FindUsers(showDisabled)
-	}
+	dir := viewerDirectoryFor(c)
+	all := dir.FindUsers(showDisabled)
 
 	ous := distinctImmediateOUsFromUsers(all)
 
 	users := filterUsersByOU(all, ouFilter)
 	users = filterUsersByLastLogon(users, lastLogon)
-	users = filterUsersByMemberOf(users, memberOf, a.ldapCache)
+	users = filterUsersByMemberOf(users, memberOf, dir)
 
 	currentView := pickView(c)
-	if a.ldapCache == nil {
-		// Cache-less mode can't render graph or table — they need cache lookups
-		// for membership and the list filters. Force list view, but DON'T
-		// rewrite the cookie; if the user re-enables the service account,
-		// their previous preference returns.
-		currentView = "list"
-	}
 
 	// Pre-sort by CN for the views that don't sort themselves.
 	// Table view applies its own sortUsersTable() below; redoing this
@@ -120,7 +102,7 @@ func (a *App) handleUsersV2(c fiber.Ctx) error {
 	filterQS := templates.UsersFilterQS(showDisabled, ouFilter, lastLogon, memberOf)
 
 	if currentView == "graph" {
-		data := a.ldapCache.BuildListGraph(users, nil)
+		data := dir.BuildListGraph(users, nil)
 		vm := templates.GraphPageVM{Data: data, BackHref: "/users", FocusLabel: "Users", FilterQS: filterQS}
 
 		return a.templateCache.RenderWithCache(c, templates.GraphPageV2(vm))
@@ -133,19 +115,19 @@ func (a *App) handleUsersV2(c fiber.Ctx) error {
 
 		c.Set(fiber.HeaderContentType, fiber.MIMETextHTMLCharsetUTF8)
 
-		return templates.UsersListTableV2(users, currentView, filterQS, sortKey, sortDir, a.takeFlash(c), a.paletteContextFor(viewerDN)).
+		return templates.UsersListTableV2(users, currentView, filterQS, sortKey, sortDir, a.takeFlash(c), a.paletteContextFor(dir, viewerDN)).
 			Render(c.Context(), c.Response().BodyWriter())
 	}
 
-	memberOfCN := lookupGroupCN(memberOf, a.ldapCache)
-	adminDNs := adminUserDNs(a.ldapCache)
+	memberOfCN := lookupGroupCN(memberOf, dir)
+	adminDNs := adminUserDNs(dir)
 
 	c.Set(fiber.HeaderContentType, fiber.MIMETextHTMLCharsetUTF8)
 
 	page := templates.UsersListV2(
 		users, showDisabled, ouFilter, lastLogon,
 		memberOf, memberOfCN, ous,
-		a.takeFlash(c), a.paletteContextFor(viewerDN),
+		a.takeFlash(c), a.paletteContextFor(dir, viewerDN),
 		adminDNs, currentView, a.GetCSRFToken(c),
 	)
 
@@ -247,7 +229,8 @@ func (a *App) handleUserV2(c fiber.Ctx) error {
 		return templates.FourOhFour(c.Path()).Render(c.Context(), c.Response().BodyWriter())
 	}
 
-	vm, ok := a.buildUserDrawerVM(userDN, viewerDN)
+	dir := viewerDirectoryFor(c)
+	vm, ok := a.buildUserDrawerVM(dir, userDN, viewerDN)
 	if !ok {
 		c.Status(fiber.StatusNotFound)
 		c.Set(fiber.HeaderContentType, fiber.MIMETextHTMLCharsetUTF8)
@@ -267,7 +250,7 @@ func (a *App) handleUserV2(c fiber.Ctx) error {
 			Render(c.Context(), c.Response().BodyWriter())
 	}
 
-	return templates.UserFullV2(vm, a.paletteContextFor(viewerDN)).
+	return templates.UserFullV2(vm, a.paletteContextFor(dir, viewerDN)).
 		Render(c.Context(), c.Response().BodyWriter())
 }
 

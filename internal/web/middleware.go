@@ -1,6 +1,8 @@
 package web
 
 import (
+	"errors"
+
 	"github.com/gofiber/fiber/v3"
 	"github.com/rs/zerolog/log"
 )
@@ -38,10 +40,33 @@ func (a *App) RequireAuth() fiber.Handler {
 			c.Locals("username", username)
 		}
 
+		// Every page reads the directory with the signed-in user's own
+		// credentials; it never falls back to the service account. When the
+		// directory rejects the credentials, the session ends, so an old tab
+		// does not bind with a stale password on every request and lock the
+		// account out.
+		password, _ := sess.Get("password").(string)
+		if err := a.attachViewerDirectory(c, userDN, password); err != nil {
+			log.Warn().Err(err).Str("userDN", userDN).Str("path", c.Path()).Msg("directory read with the user's credentials failed")
+
+			var fiberErr *fiber.Error
+			if errors.As(err, &fiberErr) && fiberErr.Code == fiber.StatusUnauthorized {
+				if destroyErr := sess.Destroy(); destroyErr != nil {
+					log.Error().Err(destroyErr).Msg("failed to end session after rejected credentials")
+				}
+			}
+
+			return handle500(c, err)
+		}
+
 		log.Debug().
 			Str("userDN", userDN).
 			Str("path", c.Path()).
 			Msg("authenticated user accessing protected route")
+
+		// Each page holds what this user's bind reads, so no shared cache may
+		// store it. A handler can set its own private caching.
+		c.Set(fiber.HeaderCacheControl, "private, no-store")
 
 		return c.Next()
 	}

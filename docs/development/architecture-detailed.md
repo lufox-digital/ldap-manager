@@ -425,14 +425,14 @@ User Credentials
 - All LDAP operations use authenticated user's credentials
 - No privilege escalation or service account operations
 - User can only modify what they have LDAP permissions for
-- Read operations cached but still respect user permissions
+- Read operations use a per-user snapshot read with the user's own credentials, reused for 30 seconds, so they respect
+  user permissions; the service account's cache is used only for login lookup, the admin check and health checks
 
 **Permission Inheritance**:
 
 - LDAP permissions determine available operations
 - Web interface reflects actual LDAP capabilities
 - No additional permission layer in application
-- Service account only used for initial data caching
 
 ---
 

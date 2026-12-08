@@ -63,7 +63,7 @@ func (a *App) userModifyHandler(c fiber.Ctx) error {
 	defer func() { _ = userLDAP.Close() }()
 
 	var flashErr string
-	if err := a.performUserModification(userLDAP, &form, userDN); err != nil {
+	if err := a.performUserModification(c, userLDAP, &form, userDN); err != nil {
 		log.Warn().Err(err).Str("userDN", userDN).Msg("failed to modify user")
 		flashErr = humaniseLDAPError(err)
 	} else {
@@ -76,7 +76,7 @@ func (a *App) userModifyHandler(c fiber.Ctx) error {
 	if c.Get("HX-Request") == "true" {
 		viewerDN := GetUserDN(c)
 
-		vm, ok := a.buildUserDrawerVM(userDN, viewerDN)
+		vm, ok := a.buildUserDrawerVM(viewerDirectoryFor(c), userDN, viewerDN)
 		if !ok {
 			return c.Redirect().To(detailURL)
 		}
@@ -149,24 +149,20 @@ func findUserByDN(users []ldap.User, dn string) (*ldap.User, error) {
 
 // performUserModification handles the actual LDAP user modification operation.
 func (a *App) performUserModification(
-	ldapClient *ldap.LDAP, form *userModifyForm, userDN string,
+	c fiber.Ctx, ldapClient *ldap.LDAP, form *userModifyForm, userDN string,
 ) error {
 	if form.AddGroup != nil {
 		if err := ldapClient.AddUserToGroup(userDN, *form.AddGroup); err != nil {
 			return err
 		}
 
-		if a.ldapCache != nil {
-			a.ldapCache.OnAddUserToGroup(userDN, *form.AddGroup)
-		}
+		a.applyDirectoryChange(c, func(m *ldap_cache.Manager) { m.OnAddUserToGroup(userDN, *form.AddGroup) })
 	} else if form.RemoveGroup != nil {
 		if err := ldapClient.RemoveUserFromGroup(userDN, *form.RemoveGroup); err != nil {
 			return err
 		}
 
-		if a.ldapCache != nil {
-			a.ldapCache.OnRemoveUserFromGroup(userDN, *form.RemoveGroup)
-		}
+		a.applyDirectoryChange(c, func(m *ldap_cache.Manager) { m.OnRemoveUserFromGroup(userDN, *form.RemoveGroup) })
 	}
 
 	return nil

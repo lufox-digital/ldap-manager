@@ -3,6 +3,8 @@ package web
 import (
 	"github.com/gofiber/fiber/v3"
 	ldap "github.com/netresearch/simple-ldap-go"
+
+	"github.com/netresearch/ldap-manager/internal/ldap_cache"
 )
 
 // poolIsHealthy reports whether the service account's connection pool can
@@ -49,12 +51,30 @@ func (a *App) healthHandler(c fiber.Ctx) error {
 	c.Status(statusCode)
 
 	response := fiber.Map{
-		"cache":           cacheHealthStats,
+		"cache":           publicCacheHealth(cacheHealthStats),
 		"connection_pool": poolStats,
 		"overall_healthy": overallHealthy,
 	}
 
 	return c.JSON(response)
+}
+
+// publicCacheHealth returns the cache health fields that /health may show
+// without authentication. It leaves out the entity counts: they count what
+// the service account reads, which can include entries that a caller may not
+// read itself.
+func publicCacheHealth(s ldap_cache.SummaryStats) fiber.Map {
+	return fiber.Map{
+		"cache_hit_rate":   s.CacheHitRate,
+		"total_operations": s.TotalOperations,
+		"refresh_count":    s.RefreshCount,
+		"refresh_errors":   s.RefreshErrors,
+		"last_refresh_age": s.LastRefreshAge,
+		"refresh_duration": s.RefreshDuration,
+		"uptime":           s.Uptime,
+		"health_status":    s.HealthStatus,
+		"error_rate":       s.ErrorRate,
+	}
 }
 
 // getHealthStatusCode determines the appropriate HTTP status code based on health state

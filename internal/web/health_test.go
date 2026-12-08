@@ -48,6 +48,7 @@ func setupHealthTestApp() *App {
 		sessionStore: sessionStore,
 		fiber:        f,
 	}
+	serveCacheAsViewerDirectory(app)
 
 	// Populate cache - errors are expected in test environment with mock client
 	_ = app.ldapCache.RefreshUsers()     //nolint:errcheck
@@ -78,6 +79,7 @@ func setupHealthTestAppNoServiceAccount() *App {
 		sessionStore: sessionStore,
 		fiber:        f,
 	}
+	serveCacheAsViewerDirectory(app)
 
 	f.Get("/health", app.healthHandler)
 	f.Get("/ready", app.readinessHandler)
@@ -114,8 +116,17 @@ func TestHealthHandler(t *testing.T) {
 		}
 
 		// Check expected fields
-		if _, ok := response["cache"]; !ok {
-			t.Error("Response should contain 'cache' field")
+		cache, ok := response["cache"].(map[string]any)
+		if !ok {
+			t.Fatal("Response should contain a 'cache' object")
+		}
+		if _, ok := cache["health_status"]; !ok {
+			t.Error("cache should contain 'health_status'")
+		}
+		// /health needs no login, so it must not count what the service
+		// account reads.
+		if _, ok := cache["entity_counts"]; ok {
+			t.Error("cache must not contain 'entity_counts'")
 		}
 		if _, ok := response["connection_pool"]; !ok {
 			t.Error("Response should contain 'connection_pool' field")
