@@ -11,6 +11,8 @@ import (
 
 	goldap "github.com/go-ldap/ldap/v3"
 	"github.com/gofiber/fiber/v3"
+
+	"github.com/netresearch/ldap-manager/internal/ldap_cache"
 )
 
 // SearchIndexEntry is one record in the client-side search index.
@@ -27,10 +29,10 @@ type SearchIndexEntry struct {
 }
 
 // handleSearchIndex renders the JSON search index derived from the
-// in-memory ldap_cache. ETag is SHA-256 over the JSON body so clients
-// can skip re-downloads while anything is in the cache.
+// signed-in user's directory snapshot. ETag is SHA-256 over the JSON body so
+// clients can skip re-downloads while the snapshot is unchanged.
 func (a *App) handleSearchIndex(c fiber.Ctx) error {
-	entries := a.buildSearchIndex()
+	entries := buildSearchIndex(viewerDirectoryFor(c))
 	body, err := json.Marshal(entries)
 	if err != nil {
 		return fmt.Errorf("marshal search index: %w", err)
@@ -49,14 +51,11 @@ func (a *App) handleSearchIndex(c fiber.Ctx) error {
 	return c.Send(body)
 }
 
-// buildSearchIndex materialises the cache contents into entries.
-func (a *App) buildSearchIndex() []SearchIndexEntry {
-	if a.ldapCache == nil {
-		return []SearchIndexEntry{}
-	}
-	users := a.ldapCache.FindUsers(true)
-	groups := a.ldapCache.FindGroups()
-	computers := a.ldapCache.FindComputers(true)
+// buildSearchIndex materialises the viewer's directory snapshot into entries.
+func buildSearchIndex(dir *ldap_cache.Manager) []SearchIndexEntry {
+	users := dir.FindUsers(true)
+	groups := dir.FindGroups()
+	computers := dir.FindComputers(true)
 
 	out := make([]SearchIndexEntry, 0, len(users)+len(groups)+len(computers))
 

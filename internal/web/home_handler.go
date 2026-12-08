@@ -6,6 +6,7 @@ import (
 
 	ldap "github.com/netresearch/simple-ldap-go"
 
+	"github.com/netresearch/ldap-manager/internal/ldap_cache"
 	"github.com/netresearch/ldap-manager/internal/web/templates"
 )
 
@@ -29,19 +30,17 @@ func (a *App) handleHomeV2(c fiber.Ctx) error {
 		return c.Redirect().Status(fiber.StatusSeeOther).To("/login")
 	}
 
-	pinned, _ := a.pinnedEntriesFor(userDN)
+	dir := viewerDirectoryFor(c)
+	pinned, _ := a.pinnedEntriesFor(dir, userDN)
 
 	cn := username
-	if u, ok := a.lookupUserByDN(userDN); ok {
+	if u, ok := lookupUserByDN(dir, userDN); ok {
 		cn = u.CN()
 	}
 
-	var usersCount, groupsCount, computersCount int
-	if a.ldapCache != nil {
-		usersCount = len(a.ldapCache.FindUsers(true))
-		groupsCount = len(a.ldapCache.FindGroups())
-		computersCount = len(a.ldapCache.FindComputers(true))
-	}
+	usersCount := len(dir.FindUsers(true))
+	groupsCount := len(dir.FindGroups())
+	computersCount := len(dir.FindComputers(true))
 
 	vm := templates.HomeVM{
 		UserCN:         cn,
@@ -63,25 +62,26 @@ func (a *App) handleHomeV2(c fiber.Ctx) error {
 }
 
 // pinnedEntriesFor hydrates DN strings from PinnedStore into PinnedEntry
-// values via ldap_cache lookups. Missing targets are silently dropped.
-func (a *App) pinnedEntriesFor(userDN string) ([]templates.PinnedEntry, error) {
+// values via lookups in the viewer's directory snapshot. Missing targets,
+// including entries the viewer may not read, are silently dropped.
+func (a *App) pinnedEntriesFor(dir *ldap_cache.Manager, userDN string) ([]templates.PinnedEntry, error) {
 	dns, err := a.pinnedStore.List(userDN)
 	if err != nil {
 		return nil, err
 	}
 	out := make([]templates.PinnedEntry, 0, len(dns))
 	for _, dn := range dns {
-		if u, ok := a.lookupUserByDN(dn); ok {
+		if u, ok := lookupUserByDN(dir, dn); ok {
 			out = append(out, templates.PinnedEntry{Type: "user", DN: dn, CN: u.CN()})
 
 			continue
 		}
-		if g, ok := a.lookupGroupByDN(dn); ok {
+		if g, ok := lookupGroupByDN(dir, dn); ok {
 			out = append(out, templates.PinnedEntry{Type: "group", DN: dn, CN: g.CN()})
 
 			continue
 		}
-		if cp, ok := a.lookupComputerByDN(dn); ok {
+		if cp, ok := lookupComputerByDN(dir, dn); ok {
 			out = append(out, templates.PinnedEntry{Type: "computer", DN: dn, CN: cp.CN()})
 
 			continue
@@ -91,14 +91,11 @@ func (a *App) pinnedEntriesFor(userDN string) ([]templates.PinnedEntry, error) {
 	return out, nil
 }
 
-// lookupUserByDN returns the cached user with the given DN, including
-// disabled users so pinned items remain resolvable. When no service
-// account is configured the cache is nil and this returns (zero, false).
-func (a *App) lookupUserByDN(dn string) (ldap.User, bool) {
-	if a.ldapCache == nil {
-		return ldap.User{}, false
-	}
-	for _, u := range a.ldapCache.FindUsers(true) {
+// lookupUserByDN returns the user with the given DN from the viewer's
+// directory snapshot, including disabled users so pinned items remain
+// resolvable.
+func lookupUserByDN(dir *ldap_cache.Manager, dn string) (ldap.User, bool) {
+	for _, u := range dir.FindUsers(true) {
 		if u.DN() == dn {
 			return u, true
 		}
@@ -107,12 +104,10 @@ func (a *App) lookupUserByDN(dn string) (ldap.User, bool) {
 	return ldap.User{}, false
 }
 
-// lookupGroupByDN returns the cached group with the given DN.
-func (a *App) lookupGroupByDN(dn string) (ldap.Group, bool) {
-	if a.ldapCache == nil {
-		return ldap.Group{}, false
-	}
-	for _, g := range a.ldapCache.FindGroups() {
+// lookupGroupByDN returns the group with the given DN from the viewer's
+// directory snapshot.
+func lookupGroupByDN(dir *ldap_cache.Manager, dn string) (ldap.Group, bool) {
+	for _, g := range dir.FindGroups() {
 		if g.DN() == dn {
 			return g, true
 		}
@@ -121,13 +116,11 @@ func (a *App) lookupGroupByDN(dn string) (ldap.Group, bool) {
 	return ldap.Group{}, false
 }
 
-// lookupComputerByDN returns the cached computer with the given DN,
+// lookupComputerByDN returns the computer with the given DN from the viewer's
+// directory snapshot,
 // including disabled computers for the same reason as lookupUserByDN.
-func (a *App) lookupComputerByDN(dn string) (ldap.Computer, bool) {
-	if a.ldapCache == nil {
-		return ldap.Computer{}, false
-	}
-	for _, cp := range a.ldapCache.FindComputers(true) {
+func lookupComputerByDN(dir *ldap_cache.Manager, dn string) (ldap.Computer, bool) {
+	for _, cp := range dir.FindComputers(true) {
 		if cp.DN() == dn {
 			return cp, true
 		}

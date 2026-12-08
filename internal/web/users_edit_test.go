@@ -43,7 +43,7 @@ func TestHandleUserV2Edit(t *testing.T) {
 			require.NoError(t, err)
 			assert.NotContains(t, string(body), "127.0.0.1", "internal error details are not leaked")
 
-			alice, ok := app.lookupUserByDN(fxAliceDN)
+			alice, ok := lookupUserByDN(app.ldapCache, fxAliceDN)
 			require.True(t, ok)
 			assert.Nil(t, alice.Mail)
 			assert.Empty(t, alice.Description)

@@ -97,6 +97,7 @@ func setupMiddlewareTestApp() (*App, *session.Store) {
 		sessionStore: store,
 		fiber:        f,
 	}
+	serveCacheAsViewerDirectory(app)
 
 	return app, store
 }
@@ -116,6 +117,7 @@ func setupMiddlewareTestAppWithErrorStorage() (*App, *errorSessionStorage) {
 		sessionStore: store,
 		fiber:        f,
 	}
+	serveCacheAsViewerDirectory(app)
 
 	return app, errStorage
 }

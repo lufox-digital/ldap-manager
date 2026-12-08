@@ -158,14 +158,18 @@ the full list.
 The `LDAP_TLS_*` options apply to `ldaps://` connections; see
 [SSL/TLS for LDAPS](docs/user-guide/configuration.md#ssltls-for-ldaps).
 
-When no readonly user is configured, the app uses per-user LDAP credentials for all operations and the background cache
-is disabled.
+Every page reads the directory with the signed-in user's own credentials, so a user sees only the entries and
+attributes that the directory's access rules let that user read. Each user's read is reused for 30 seconds and dropped
+on logout. The service account is used only to find an account at login, to decide who is an admin, and for the health
+checks. When no readonly user is configured, the background cache is disabled and those three functions are limited
+accordingly.
 
 ### Password-expiry roster
 
 `/password-expiry` lists accounts whose LDAP password is expiring, resolved live via
-[simple-ldap-go](https://github.com/lufox-digital/simple-ldap-go)'s expiry API. It is **admin-only** and needs the service
-account.
+[simple-ldap-go](https://github.com/lufox-digital/simple-ldap-go)'s expiry API. It is **admin-only**, and the admin
+check needs the service account. The roster reads with the admin's own credentials, so it lists only accounts that the
+admin may read.
 
 An admin is a member of `LDAP_ADMIN_GROUP` **or** an account carrying Active Directory's `adminCount=1`. Note that
 `adminCount` is *sticky*: Active Directory sets it when an account joins a protected group and never clears it on

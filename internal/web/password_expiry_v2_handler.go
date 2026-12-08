@@ -23,8 +23,9 @@ const defaultExpiryWindowDays = 30
 const maxExpiryWindowDays = 366
 
 // handlePasswordExpiryV2 renders the admin-only roster of accounts whose LDAP
-// password is expiring. It is gated by RequireAdmin and needs the service
-// account: expiry is resolved live from the directory, not the cache, because
+// password is expiring. It is gated by RequireAdmin and reads with the
+// admin's own credentials: expiry is resolved live from the directory, not the
+// cache, because
 // the cache cannot compute it (it never holds the domain max-age) and because a
 // security roster wants current truth rather than a 30-second-stale snapshot.
 //
@@ -38,13 +39,11 @@ func (a *App) handlePasswordExpiryV2(c fiber.Ctx) error {
 		return res
 	}
 
-	resolver := a.effectiveExpiryResolver()
-	if resolver == nil {
-		// No service account => no enumeration path. RequireAdmin already
-		// returns false here, so this is defence in depth.
-		return c.Status(fiber.StatusServiceUnavailable).
-			SendString("Password-expiry roster requires a configured service account")
+	resolver, closeResolver, err := a.effectiveExpiryResolver(c)
+	if err != nil {
+		return handle500(c, err)
 	}
+	defer closeResolver()
 
 	days := parseWindowDays(c.Query("days"))
 	showAll := c.Query("show") == "all"
@@ -64,25 +63,26 @@ func (a *App) handlePasswordExpiryV2(c fiber.Ctx) error {
 	c.Set(fiber.HeaderContentType, fiber.MIMETextHTMLCharsetUTF8)
 
 	page := templates.PasswordExpiryV2(rows, days, showAll, sortKey, sortDir,
-		a.takeFlash(c), a.paletteContextFor(viewerDN))
+		a.takeFlash(c), a.paletteContextFor(viewerDirectoryFor(c), viewerDN))
 
 	return page.Render(c.Context(), c.Response().BodyWriter())
 }
 
-// effectiveExpiryResolver returns the roster's data source: the injected test
-// resolver, else the service-account client, else nil when neither is set.
-// Returning the concrete *ldap.LDAP only when non-nil avoids the typed-nil
-// interface trap — a nil *ldap.LDAP boxed into the interface would not compare
-// equal to nil and would panic on first use.
-func (a *App) effectiveExpiryResolver() expiryResolver {
+// effectiveExpiryResolver returns the roster's data source and a function that
+// releases it: the injected test resolver, else a client bound with the
+// signed-in admin's own credentials. The roster never reads with the service
+// account, so it lists only accounts the admin's own bind may read.
+func (a *App) effectiveExpiryResolver(c fiber.Ctx) (expiryResolver, func(), error) {
 	if a.expiryResolver != nil {
-		return a.expiryResolver
-	}
-	if a.ldapReadonly != nil {
-		return a.ldapReadonly
+		return a.expiryResolver, func() {}, nil
 	}
 
-	return nil
+	client, err := a.getUserLDAP(c)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	return client, func() { _ = client.Close() }, nil
 }
 
 // expiryResolver is the slice of the LDAP client the roster needs. Depending

@@ -21,8 +21,8 @@ import (
 // Members are resolved from the cache against the group's Members DN list so
 // the template can render them as tags with proper CN/DN. When the cache is
 // not available the member slice is empty.
-func (a *App) buildGroupDrawerVM(groupDN, viewerDN string) (templates.GroupDrawerVM, bool) {
-	group, ok := a.lookupGroupByDN(groupDN)
+func (a *App) buildGroupDrawerVM(dir *ldap_cache.Manager, groupDN, viewerDN string) (templates.GroupDrawerVM, bool) {
+	group, ok := lookupGroupByDN(dir, groupDN)
 	if !ok {
 		return templates.GroupDrawerVM{}, false
 	}
@@ -32,30 +32,21 @@ func (a *App) buildGroupDrawerVM(groupDN, viewerDN string) (templates.GroupDrawe
 		pinned, _ = a.pinnedStore.IsPinned(viewerDN, groupDN)
 	}
 
-	fullGroup := a.populateMembersForGroup(&group)
+	fullGroup := populateMembersForGroup(dir, &group)
 	ouName := immediateOU(groupDN)
 
-	var (
-		unassigned      []ldap.User
-		childGroups     []ldap.Group
-		addableChildren []ldap.Group
-		addableParents  []ldap.Group
-	)
+	unassigned := filterUnassignedUsers(dir.FindUsers(true), fullGroup)
+	sortUsersByCN(unassigned)
 
-	if a.ldapCache != nil {
-		unassigned = filterUnassignedUsers(a.ldapCache.FindUsers(true), fullGroup)
-		sortUsersByCN(unassigned)
+	allGroups := dir.FindGroups()
+	childGroups := resolveChildGroups(&fullGroup.Group, allGroups)
+	sortGroupsByCN(childGroups)
 
-		allGroups := a.ldapCache.FindGroups()
-		childGroups = resolveChildGroups(&fullGroup.Group, allGroups)
-		sortGroupsByCN(childGroups)
+	addableChildren := filterAddableChildGroups(allGroups, &fullGroup.Group, childGroups)
+	sortGroupsByCN(addableChildren)
 
-		addableChildren = filterAddableChildGroups(allGroups, &fullGroup.Group, childGroups)
-		sortGroupsByCN(addableChildren)
-
-		addableParents = filterAddableParentGroups(allGroups, &fullGroup.Group, fullGroup.ParentGroups)
-		sortGroupsByCN(addableParents)
-	}
+	addableParents := filterAddableParentGroups(allGroups, &fullGroup.Group, fullGroup.ParentGroups)
+	sortGroupsByCN(addableParents)
 
 	return templates.GroupDrawerVM{
 		Group:           fullGroup,
@@ -247,20 +238,9 @@ func collectDescendantDNs(self *ldap.Group, allGroups []ldap.Group) []string {
 
 // populateMembersForGroup resolves the group's Members DN list into a
 // FullLDAPGroup with []ldap.User, and additionally resolves its MemberOf
-// list into ParentGroups. When the cache is nil the result has both
-// slices empty.
-func (a *App) populateMembersForGroup(group *ldap.Group) *ldap_cache.FullLDAPGroup {
-	var (
-		users  []ldap.User
-		groups []ldap.Group
-	)
-
-	if a.ldapCache != nil {
-		users = a.ldapCache.FindUsers(true)
-		groups = a.ldapCache.FindGroups()
-	}
-
-	return ldap_cache.PopulateUsersForGroupFromData(group, users, groups, true)
+// list into ParentGroups, both from the viewer's directory snapshot.
+func populateMembersForGroup(dir *ldap_cache.Manager, group *ldap.Group) *ldap_cache.FullLDAPGroup {
+	return ldap_cache.PopulateUsersForGroupFromData(group, dir.FindUsers(true), dir.FindGroups(), true)
 }
 
 // buildGroupOUPivotHref returns a `/groups?ou=…` pivot link. Empty string
@@ -286,19 +266,14 @@ func (a *App) handleGroupsV2(c fiber.Ctx) error {
 	ouFilter := c.Query("ou")
 	memberDN := c.Query("member")
 
-	var all []ldap.Group
-	if a.ldapCache != nil {
-		all = a.ldapCache.FindGroups()
-	}
+	dir := viewerDirectoryFor(c)
+	all := dir.FindGroups()
 
 	ous := distinctImmediateOUsFromGroups(all)
 	groups := filterGroupsByOU(all, ouFilter)
 	groups = filterGroupsByMember(groups, memberDN)
 
 	currentView := pickView(c)
-	if a.ldapCache == nil {
-		currentView = "list"
-	}
 
 	// Skip the CN pre-sort when the table view will sort by its own
 	// (sortKey, sortDir) below — avoids an unnecessary O(n log n) pass.
@@ -318,14 +293,14 @@ func (a *App) handleGroupsV2(c fiber.Ctx) error {
 					continue
 				}
 				seenMember[mDN] = struct{}{}
-				if u, ok := a.ldapCache.Users.FindByDN(mDN); ok {
+				if u, ok := dir.Users.FindByDN(mDN); ok {
 					members = append(members, *u)
-				} else if comp, ok := a.ldapCache.Computers.FindByDN(mDN); ok {
+				} else if comp, ok := dir.Computers.FindByDN(mDN); ok {
 					computers = append(computers, *comp)
 				}
 			}
 		}
-		data := a.ldapCache.BuildListGraph(members, computers)
+		data := dir.BuildListGraph(members, computers)
 		vm := templates.GraphPageVM{Data: data, BackHref: "/groups", FocusLabel: "Groups", FilterQS: filterQS}
 
 		return a.templateCache.RenderWithCache(c, templates.GraphPageV2(vm))
@@ -338,17 +313,17 @@ func (a *App) handleGroupsV2(c fiber.Ctx) error {
 
 		c.Set(fiber.HeaderContentType, fiber.MIMETextHTMLCharsetUTF8)
 
-		return templates.GroupsListTableV2(groups, currentView, filterQS, sortKey, sortDir, a.takeFlash(c), a.paletteContextFor(viewerDN)).
+		return templates.GroupsListTableV2(groups, currentView, filterQS, sortKey, sortDir, a.takeFlash(c), a.paletteContextFor(dir, viewerDN)).
 			Render(c.Context(), c.Response().BodyWriter())
 	}
 
-	memberCN := lookupUserCN(memberDN, a.ldapCache)
+	memberCN := lookupUserCN(memberDN, dir)
 
 	c.Set(fiber.HeaderContentType, fiber.MIMETextHTMLCharsetUTF8)
 
 	return templates.GroupsListV2(
 		groups, ouFilter, memberDN, memberCN, ous,
-		a.takeFlash(c), a.paletteContextFor(viewerDN),
+		a.takeFlash(c), a.paletteContextFor(dir, viewerDN),
 		currentView, a.GetCSRFToken(c),
 	).Render(c.Context(), c.Response().BodyWriter())
 }
@@ -416,7 +391,8 @@ func (a *App) handleGroupV2(c fiber.Ctx) error {
 		return templates.FourOhFour(c.Path()).Render(c.Context(), c.Response().BodyWriter())
 	}
 
-	vm, ok := a.buildGroupDrawerVM(groupDN, viewerDN)
+	dir := viewerDirectoryFor(c)
+	vm, ok := a.buildGroupDrawerVM(dir, groupDN, viewerDN)
 	if !ok {
 		c.Status(fiber.StatusNotFound)
 		c.Set(fiber.HeaderContentType, fiber.MIMETextHTMLCharsetUTF8)
@@ -433,7 +409,7 @@ func (a *App) handleGroupV2(c fiber.Ctx) error {
 			Render(c.Context(), c.Response().BodyWriter())
 	}
 
-	return templates.GroupFullV2(vm, a.paletteContextFor(viewerDN)).
+	return templates.GroupFullV2(vm, a.paletteContextFor(dir, viewerDN)).
 		Render(c.Context(), c.Response().BodyWriter())
 }
 

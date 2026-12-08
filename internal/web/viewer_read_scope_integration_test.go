@@ -220,6 +220,12 @@ func TestViewerReadScope_Integration(t *testing.T) {
 	app, store := setupLDAPTestApp(t, env)
 	cookies := scopeViewerSession(t, store)
 
+	// Positive control: the pages are filled from the viewer's own bind, so
+	// an empty page cannot pass the checks below by accident.
+	status, body := scopeBody(t, app, "/users", cookies)
+	require.Equal(t, http.StatusOK, status)
+	require.Contains(t, body, scopeViewerDN, "the viewer's own entry must be listed")
+
 	// Routes that render directory data. None may show the hidden entry.
 	for _, path := range []string{
 		"/",
@@ -238,9 +244,22 @@ func TestViewerReadScope_Integration(t *testing.T) {
 	}
 
 	t.Run("hidden entry detail is not found", func(t *testing.T) {
+		// The 404 page echoes the requested path, so the body names the
+		// entry the viewer typed; it must be the not-found page, not the
+		// entry's detail page.
 		status, body := scopeBody(t, app, "/users/"+url.PathEscape(scopeHiddenDN), cookies)
+		require.Equal(t, http.StatusNotFound, status)
+		require.Contains(t, body, "Page not found")
+	})
+
+	t.Run("password-expiry roster lists only what the admin's bind reads", func(t *testing.T) {
+		app.adminCheck = func(string) bool { return true }
+		defer func() { app.adminCheck = nil }()
+
+		status, body := scopeBody(t, app, "/password-expiry?show=all", cookies)
+		require.Equal(t, http.StatusOK, status)
+		require.Contains(t, body, "viewer", "the roster must list the admin's own entry")
 		require.NotContains(t, body, scopeHiddenCN)
-		require.NotEqual(t, http.StatusOK, status)
 	})
 
 	t.Run("hidden entry graph is not found", func(t *testing.T) {

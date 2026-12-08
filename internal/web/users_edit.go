@@ -65,7 +65,16 @@ func (a *App) handleUserV2Edit(c fiber.Ctx, userDN, field, value string) error {
 		}
 	}
 
-	vm, ok := a.buildUserDrawerVM(userDN, viewerDN)
+	// Read the editor's snapshot again for the same reason, and drop the
+	// snapshots of everyone else. On failure the drawer is rendered from the
+	// snapshot loaded before the edit.
+	a.viewerDirs.invalidateOthers(viewerDN)
+	a.viewerDirs.invalidate(viewerDN)
+	if reloadErr := a.reloadViewerDirectory(c, viewerDN); reloadErr != nil {
+		log.Warn().Err(reloadErr).Str("user", userDN).Msg("post-edit directory snapshot reload failed")
+	}
+
+	vm, ok := a.buildUserDrawerVM(viewerDirectoryFor(c), userDN, viewerDN)
 	if !ok {
 		return c.Status(fiber.StatusNotFound).SendString("user not found")
 	}

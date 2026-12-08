@@ -38,7 +38,14 @@ type App struct {
 	ldapOpts     []ldap.Option       // LDAP client options (TLS, logging)
 	ldapReadonly *ldap.LDAP          // Service account client (nil when not configured)
 	ldapCache    *ldap_cache.Manager // Background cache (nil when no service account)
-	adminGroupDN string              // Group whose members may see the password-expiry roster (empty => adminCount only)
+
+	// viewerDirs holds the per-user directory snapshots every interactive
+	// page reads from; see viewer_directory.go. directoryLoader overrides how
+	// a snapshot is read. Nil in production; tests inject a loader that does
+	// not need a directory.
+	viewerDirs      *viewerDirectories
+	directoryLoader directoryLoader
+	adminGroupDN    string // Group whose members may see the password-expiry roster (empty => adminCount only)
 
 	// adminCheck resolves whether a viewer DN is an admin. Nil in production,
 	// where isAdmin is used. Tests inject it to exercise the admit path and
@@ -280,6 +287,7 @@ func NewApp(opts *options.Opts) (*App, error) {
 		ldapOpts:      ldapOpts,
 		ldapReadonly:  ldapReadonly,
 		ldapCache:     ldapCache,
+		viewerDirs:    newViewerDirectories(viewerDirectoryTTL),
 		adminGroupDN:  opts.AdminGroupDN,
 		templateCache: templateCache,
 		sessionStore:  sessionStore,
@@ -409,6 +417,11 @@ func (a *App) setupRoutes() {
 	// LDAP connection pool stats endpoint for monitoring (authenticated)
 	f.Get("/debug/ldap-pool", a.RequireAuth(), a.poolStatsHandler)
 
+	// Logout is registered before the protected group, so it works without a
+	// directory read: a user can sign out while the directory is unreachable.
+	// Without a session it only redirects to the login page.
+	f.Get("/logout", a.logoutHandler)
+
 	// Protected routes with template caching for GET requests
 	protected := f.Group("/", a.RequireAuth(), a.csrfHandler)
 
@@ -460,8 +473,6 @@ func (a *App) setupRoutes() {
 	// Pin / unpin (spec §6.5) — CSRF-protected via the `protected` group
 	protected.Post("/pin", a.handlePin)
 	protected.Post("/unpin", a.handleUnpin)
-
-	protected.Get("/logout", a.logoutHandler)
 
 	f.Use(a.fourOhFourHandler)
 

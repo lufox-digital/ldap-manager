@@ -123,6 +123,7 @@ func setupTestApp() (*App, *testLDAPClient) {
 		sessionStore: sessionStore,
 		fiber:        f,
 	}
+	serveCacheAsViewerDirectory(app)
 
 	// Populate cache - errors are expected in test environment with mock client
 	_ = app.ldapCache.RefreshUsers()     //nolint:errcheck

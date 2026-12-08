@@ -10,14 +10,15 @@ import (
 
 	ldap "github.com/netresearch/simple-ldap-go"
 
+	"github.com/netresearch/ldap-manager/internal/ldap_cache"
 	"github.com/netresearch/ldap-manager/internal/web/templates"
 )
 
 // buildComputerDrawerVM hydrates the computer drawer view-model for a given
 // computer DN. Returns (vm, found). The result is safe to render in both the
 // drawer-fragment and full-page contexts — the caller chooses the wrapper.
-func (a *App) buildComputerDrawerVM(computerDN, viewerDN string) (templates.ComputerDrawerVM, bool) {
-	computer, ok := a.lookupComputerByDN(computerDN)
+func (a *App) buildComputerDrawerVM(dir *ldap_cache.Manager, computerDN, viewerDN string) (templates.ComputerDrawerVM, bool) {
+	computer, ok := lookupComputerByDN(dir, computerDN)
 	if !ok {
 		return templates.ComputerDrawerVM{}, false
 	}
@@ -30,14 +31,12 @@ func (a *App) buildComputerDrawerVM(computerDN, viewerDN string) (templates.Comp
 	ouName := immediateOU(computerDN)
 
 	var groups []ldap.Group
-	if a.ldapCache != nil {
-		for _, g := range a.ldapCache.FindGroups() {
-			for _, memberDN := range computer.Groups {
-				if g.DN() == memberDN {
-					groups = append(groups, g)
+	for _, g := range dir.FindGroups() {
+		for _, memberDN := range computer.Groups {
+			if g.DN() == memberDN {
+				groups = append(groups, g)
 
-					break
-				}
+				break
 			}
 		}
 	}
@@ -74,19 +73,11 @@ func (a *App) handleComputersV2(c fiber.Ctx) error {
 
 	ouFilter := c.Query("ou")
 
-	var (
-		all       []ldap.Computer
-		computers []ldap.Computer
-	)
-	if a.ldapCache != nil {
-		all = a.ldapCache.FindComputers(true)
-		computers = filterComputersByOU(all, ouFilter)
-	}
+	dir := viewerDirectoryFor(c)
+	all := dir.FindComputers(true)
+	computers := filterComputersByOU(all, ouFilter)
 
 	currentView := pickView(c)
-	if a.ldapCache == nil {
-		currentView = "list"
-	}
 
 	// Skip the CN pre-sort when the table view will sort by its own
 	// (sortKey, sortDir) below — avoids an unnecessary O(n log n) pass.
@@ -97,7 +88,7 @@ func (a *App) handleComputersV2(c fiber.Ctx) error {
 	filterQS := templates.ComputersFilterQS(ouFilter)
 
 	if currentView == "graph" {
-		data := a.ldapCache.BuildListGraph(nil, computers)
+		data := dir.BuildListGraph(nil, computers)
 		vm := templates.GraphPageVM{Data: data, BackHref: "/computers", FocusLabel: "Computers", FilterQS: filterQS}
 
 		return a.templateCache.RenderWithCache(c, templates.GraphPageV2(vm))
@@ -110,7 +101,8 @@ func (a *App) handleComputersV2(c fiber.Ctx) error {
 
 		c.Set(fiber.HeaderContentType, fiber.MIMETextHTMLCharsetUTF8)
 
-		return templates.ComputersListTableV2(computers, currentView, filterQS, sortKey, sortDir, a.takeFlash(c), a.paletteContextFor(viewerDN)).
+		return templates.ComputersListTableV2(computers, currentView, filterQS, sortKey, sortDir, a.takeFlash(c),
+			a.paletteContextFor(dir, viewerDN)).
 			Render(c.Context(), c.Response().BodyWriter())
 	}
 
@@ -120,7 +112,7 @@ func (a *App) handleComputersV2(c fiber.Ctx) error {
 
 	return templates.ComputersListV2(
 		computers, ouFilter, ous,
-		a.takeFlash(c), a.paletteContextFor(viewerDN),
+		a.takeFlash(c), a.paletteContextFor(dir, viewerDN),
 		currentView, a.GetCSRFToken(c),
 	).Render(c.Context(), c.Response().BodyWriter())
 }
@@ -150,7 +142,8 @@ func (a *App) handleComputerV2(c fiber.Ctx) error {
 		return templates.FourOhFour(c.Path()).Render(c.Context(), c.Response().BodyWriter())
 	}
 
-	vm, ok := a.buildComputerDrawerVM(computerDN, viewerDN)
+	dir := viewerDirectoryFor(c)
+	vm, ok := a.buildComputerDrawerVM(dir, computerDN, viewerDN)
 	if !ok {
 		c.Status(fiber.StatusNotFound)
 		c.Set(fiber.HeaderContentType, fiber.MIMETextHTMLCharsetUTF8)
@@ -167,7 +160,7 @@ func (a *App) handleComputerV2(c fiber.Ctx) error {
 			Render(c.Context(), c.Response().BodyWriter())
 	}
 
-	return templates.ComputerFullV2(vm, a.paletteContextFor(viewerDN)).
+	return templates.ComputerFullV2(vm, a.paletteContextFor(dir, viewerDN)).
 		Render(c.Context(), c.Response().BodyWriter())
 }
 

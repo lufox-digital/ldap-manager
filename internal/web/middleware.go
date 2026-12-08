@@ -38,6 +38,16 @@ func (a *App) RequireAuth() fiber.Handler {
 			c.Locals("username", username)
 		}
 
+		// Every page reads the directory with the signed-in user's own
+		// credentials. Without a readable snapshot the request goes back to
+		// the login page; it never falls back to the service account.
+		password, _ := sess.Get("password").(string)
+		if err := a.attachViewerDirectory(c, userDN, password); err != nil {
+			log.Warn().Err(err).Str("userDN", userDN).Str("path", c.Path()).Msg("directory read with the user's credentials failed")
+
+			return handle500(c, err)
+		}
+
 		log.Debug().
 			Str("userDN", userDN).
 			Str("path", c.Path()).

@@ -20,6 +20,7 @@ import (
 	ldap "github.com/netresearch/simple-ldap-go"
 	"github.com/rs/zerolog/log"
 
+	"github.com/netresearch/ldap-manager/internal/ldap_cache"
 	"github.com/netresearch/ldap-manager/internal/web/templates"
 )
 
@@ -222,9 +223,7 @@ func (a *App) bulkAddToGroup(c fiber.Ctx) error {
 			continue
 		}
 
-		if a.ldapCache != nil {
-			a.ldapCache.OnAddUserToGroup(userDN, groupDN)
-		}
+		a.applyDirectoryChange(c, func(m *ldap_cache.Manager) { m.OnAddUserToGroup(userDN, groupDN) })
 
 		added++
 	}
@@ -272,9 +271,7 @@ func (a *App) bulkRemoveFromGroup(c fiber.Ctx) error {
 			continue
 		}
 
-		if a.ldapCache != nil {
-			a.ldapCache.OnRemoveUserFromGroup(userDN, groupDN)
-		}
+		a.applyDirectoryChange(c, func(m *ldap_cache.Manager) { m.OnRemoveUserFromGroup(userDN, groupDN) })
 
 		removed++
 	}
@@ -325,9 +322,7 @@ func (a *App) bulkDeleteUsers(c fiber.Ctx) error {
 		// memberships pointing at them, so the redirected list renders
 		// correctly on the next request even if AD replication to the
 		// readonly-bind DC hasn't caught up yet.
-		if a.ldapCache != nil {
-			a.ldapCache.OnDeleteUser(userDN)
-		}
+		a.applyDirectoryChange(c, func(m *ldap_cache.Manager) { m.OnDeleteUser(userDN) })
 
 		deleted++
 	}
@@ -342,9 +337,7 @@ func (a *App) bulkDeleteUsers(c fiber.Ctx) error {
 // ldap.Del on the DN). Flash summarises the result on the list page.
 func (a *App) bulkDeleteGroups(c fiber.Ctx) error {
 	return a.bulkDeleteByDN(c, "group", "/groups", func(dn string) {
-		if a.ldapCache != nil {
-			a.ldapCache.OnDeleteGroup(dn)
-		}
+		a.applyDirectoryChange(c, func(m *ldap_cache.Manager) { m.OnDeleteGroup(dn) })
 	})
 }
 
@@ -353,9 +346,7 @@ func (a *App) bulkDeleteGroups(c fiber.Ctx) error {
 // are both single-entry deletes without a type-specific helper.
 func (a *App) bulkDeleteComputers(c fiber.Ctx) error {
 	return a.bulkDeleteByDN(c, "computer", "/computers", func(dn string) {
-		if a.ldapCache != nil {
-			a.ldapCache.OnDeleteComputer(dn)
-		}
+		a.applyDirectoryChange(c, func(m *ldap_cache.Manager) { m.OnDeleteComputer(dn) })
 	})
 }
 
@@ -419,9 +410,7 @@ func (a *App) bulkDisableUsers(c fiber.Ctx) error {
 			return client.DisableUserContext(c.Context(), dn)
 		},
 		func(dn string) {
-			if a.ldapCache != nil {
-				a.ldapCache.OnDisableUser(dn)
-			}
+			a.applyDirectoryChange(c, func(m *ldap_cache.Manager) { m.OnDisableUser(dn) })
 		})
 }
 
@@ -433,9 +422,7 @@ func (a *App) bulkDisableComputers(c fiber.Ctx) error {
 			return client.DisableComputerContext(c.Context(), dn)
 		},
 		func(dn string) {
-			if a.ldapCache != nil {
-				a.ldapCache.OnDisableComputer(dn)
-			}
+			a.applyDirectoryChange(c, func(m *ldap_cache.Manager) { m.OnDisableComputer(dn) })
 		})
 }
 
@@ -605,9 +592,7 @@ func (a *App) bulkAddMembersToGroups(c fiber.Ctx) error {
 			continue
 		}
 
-		if a.ldapCache != nil {
-			a.ldapCache.OnAddUserToGroup(userDN, groupDN)
-		}
+		a.applyDirectoryChange(c, func(m *ldap_cache.Manager) { m.OnAddUserToGroup(userDN, groupDN) })
 
 		added++
 	}

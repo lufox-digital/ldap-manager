@@ -289,18 +289,18 @@ func getExpiry(t *testing.T, app *App, cookies []*http.Cookie, target string) *h
 	return resp
 }
 
-// With no service account the roster has no enumeration path; the handler
-// returns 503 rather than 500 or a blank page.
-func TestHandlePasswordExpiry_NoServiceAccountIs503(t *testing.T) {
+// The roster reads with the admin's own credentials, never with the service
+// account. When the admin's bind fails, the handler fails too and does not
+// fall back to the service account.
+func TestHandlePasswordExpiry_ReadsWithAdminBindNotServiceAccount(t *testing.T) {
 	app, cookies := adminApp(t)
-	app.ldapReadonly = nil
 	app.expiryResolver = nil
 
 	resp := getExpiry(t, app, cookies, "/password-expiry")
 	defer func() { _ = resp.Body.Close() }()
 
-	if resp.StatusCode != http.StatusServiceUnavailable {
-		t.Errorf("status = %d, want 503", resp.StatusCode)
+	if resp.StatusCode == http.StatusOK {
+		t.Errorf("status = 200: the roster was read although the admin's own bind failed")
 	}
 }
 

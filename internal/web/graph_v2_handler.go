@@ -79,7 +79,7 @@ func (a *App) buildGraphFromQuery(c fiber.Ctx) (*ldap_cache.GraphData, int, stri
 	}
 	// Clamping of in-range numeric values happens inside BuildGraph.
 
-	data, err := a.ldapCache.BuildGraph(entity, depth)
+	data, err := viewerDirectoryFor(c).BuildGraph(entity, depth)
 	if err != nil {
 		if errors.Is(err, ldap_cache.ErrGraphNotFound) {
 			return nil, fiber.StatusNotFound, "entity not found"

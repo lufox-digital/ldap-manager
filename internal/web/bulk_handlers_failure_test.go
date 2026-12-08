@@ -79,12 +79,12 @@ func TestBulkDeleteUsers_LDAPFailure(t *testing.T) {
 	assert.Equal(t, "/users?ou=ou%3Dpeople", resp.Header.Get("Location"),
 		"delete collapses a detail Referer to the list, keeps filters and drops the panel")
 
-	_, ok := app.lookupUserByDN(fxAliceDN)
+	_, ok := lookupUserByDN(app.ldapCache, fxAliceDN)
 	assert.True(t, ok, "failed delete must not drop the user from the cache")
-	_, ok = app.lookupUserByDN(fxBobDN)
+	_, ok = lookupUserByDN(app.ldapCache, fxBobDN)
 	assert.True(t, ok)
 
-	mid, ok := app.lookupGroupByDN(fxMidDN)
+	mid, ok := lookupGroupByDN(app.ldapCache, fxMidDN)
 	require.True(t, ok)
 	assert.Contains(t, mid.Members, fxAliceDN, "failed delete must not scrub group membership")
 
@@ -105,7 +105,7 @@ func TestBulkDeleteGroupsAndComputers_LDAPFailure(t *testing.T) {
 	require.Equal(t, http.StatusSeeOther, resp.StatusCode)
 	assert.Equal(t, "/groups", resp.Header.Get("Location"))
 
-	_, ok := app.lookupGroupByDN(fxOtherDN)
+	_, ok := lookupGroupByDN(app.ldapCache, fxOtherDN)
 	assert.True(t, ok, "failed delete must not drop the group from the cache")
 
 	_, body := getBody(t, app, "/groups?view=list", cookies, nil)
@@ -134,7 +134,7 @@ func TestBulkDisable_LDAPFailureOnAD(t *testing.T) {
 	require.Equal(t, http.StatusSeeOther, resp.StatusCode)
 	assert.Equal(t, referer, resp.Header.Get("Location"), "disable keeps the Referer, panel included")
 
-	alice, ok := app.lookupUserByDN(fxAliceDN)
+	alice, ok := lookupUserByDN(app.ldapCache, fxAliceDN)
 	require.True(t, ok)
 	assert.True(t, alice.Enabled, "failed disable must not flip Enabled in the cache")
 
@@ -155,7 +155,7 @@ func TestBulkMembership_LDAPFailureLeavesCache(t *testing.T) {
 		require.Equal(t, http.StatusSeeOther, resp.StatusCode)
 		assert.Equal(t, "/users?panel=x", resp.Header.Get("Location"))
 
-		other, ok := app.lookupGroupByDN(fxOtherDN)
+		other, ok := lookupGroupByDN(app.ldapCache, fxOtherDN)
 		require.True(t, ok)
 		assert.Empty(t, other.Members, "failed adds are not applied to the cache")
 	})
@@ -167,7 +167,7 @@ func TestBulkMembership_LDAPFailureLeavesCache(t *testing.T) {
 		require.Equal(t, http.StatusSeeOther, resp.StatusCode)
 		assert.Equal(t, "/users", resp.Header.Get("Location"))
 
-		mid, ok := app.lookupGroupByDN(fxMidDN)
+		mid, ok := lookupGroupByDN(app.ldapCache, fxMidDN)
 		require.True(t, ok)
 		assert.Contains(t, mid.Members, fxAliceDN, "failed removes are not applied to the cache")
 	})
@@ -179,7 +179,7 @@ func TestBulkMembership_LDAPFailureLeavesCache(t *testing.T) {
 		require.Equal(t, http.StatusSeeOther, resp.StatusCode)
 		assert.Equal(t, "/groups", resp.Header.Get("Location"))
 
-		root, ok := app.lookupGroupByDN(fxRootDN)
+		root, ok := lookupGroupByDN(app.ldapCache, fxRootDN)
 		require.True(t, ok)
 		assert.NotContains(t, root.Members, fxCarolDN)
 	})
@@ -217,8 +217,8 @@ func TestBulkActions_SessionWithoutPasswordRedirectsToLogin(t *testing.T) {
 		})
 	}
 
-	_, ok := app.lookupUserByDN(fxAliceDN)
+	_, ok := lookupUserByDN(app.ldapCache, fxAliceDN)
 	assert.True(t, ok)
-	_, ok = app.lookupGroupByDN(fxOtherDN)
+	_, ok = lookupGroupByDN(app.ldapCache, fxOtherDN)
 	assert.True(t, ok)
 }

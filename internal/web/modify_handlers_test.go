@@ -66,6 +66,7 @@ func newExampleServerApp(t *testing.T) *App {
 		rateLimiter:   NewRateLimiter(DefaultRateLimiterConfig()),
 		stopCacheLog:  make(chan struct{}),
 	}
+	serveCacheAsViewerDirectory(app)
 
 	// Mount handlers WITHOUT csrf middleware so we can POST directly.
 	f.Post("/users/*", app.RequireAuth(), app.userModifyHandler)

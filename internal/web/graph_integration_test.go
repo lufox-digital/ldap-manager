@@ -33,7 +33,9 @@ func TestGraphJSON_IntegrationUserFocus(t *testing.T) {
 	// just installed is visible to BuildGraph.
 	app.ldapCache.Refresh()
 
-	cookies := createAuthSession(t, app, store)
+	// The graph reads with the session's own bind, so the session must hold
+	// credentials the directory accepts.
+	cookies := createLDAPAuthSession(t, env, store)
 
 	entity := "cn=testuser1,ou=users," + env.baseDN
 	target := "/api/graph.json?entity=" + url.QueryEscape(entity)

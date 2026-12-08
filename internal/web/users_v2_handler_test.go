@@ -123,7 +123,7 @@ func TestBuildUserDrawerVM(t *testing.T) {
 
 	const viewer = "cn=john.doe,ou=users,dc=test,dc=com"
 
-	vm, ok := app.buildUserDrawerVM(fxAliceDN, viewer)
+	vm, ok := app.buildUserDrawerVM(app.ldapCache, fxAliceDN, viewer)
 	require.True(t, ok)
 
 	assert.Equal(t, "usr-alice", vm.User.CN())
@@ -136,19 +136,18 @@ func TestBuildUserDrawerVM(t *testing.T) {
 	assert.False(t, vm.Pinned)
 
 	require.NoError(t, app.pinnedStore.Add(viewer, fxAliceDN))
-	vm, ok = app.buildUserDrawerVM(fxAliceDN, viewer)
+	vm, ok = app.buildUserDrawerVM(app.ldapCache, fxAliceDN, viewer)
 	require.True(t, ok)
 	assert.True(t, vm.Pinned)
 
-	_, ok = app.buildUserDrawerVM("cn=ghost,ou=people,dc=test,dc=local", viewer)
+	_, ok = app.buildUserDrawerVM(app.ldapCache, "cn=ghost,ou=people,dc=test,dc=local", viewer)
 	assert.False(t, ok)
 }
 
-func TestPopulateGroupsForUser_NilCache(t *testing.T) {
-	app := &App{}
+func TestPopulateGroupsForUser_EmptyDirectory(t *testing.T) {
 	u := fixtureUsers()[0]
 
-	full := app.populateGroupsForUser(&u)
+	full := populateGroupsForUser(emptyDirectory(), &u)
 
 	require.NotNil(t, full)
 	assert.Equal(t, fxAliceDN, full.DN())
