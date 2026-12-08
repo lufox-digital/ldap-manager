@@ -1,11 +1,15 @@
 package web
 
 import (
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"sync"
 	"time"
 
+	goldap "github.com/go-ldap/ldap/v3"
 	"github.com/gofiber/fiber/v3"
 	ldap "github.com/netresearch/simple-ldap-go"
 
@@ -17,6 +21,11 @@ import (
 // service account's background cache, so pages are no staler than before.
 const viewerDirectoryTTL = 30 * time.Second
 
+// viewerDirectoryFailureTTL is how long a failed directory read is
+// remembered. Requests of the same user in this time get the same error at
+// once instead of each running the failing read again.
+const viewerDirectoryFailureTTL = 5 * time.Second
+
 // viewerDirectoryLocal is the c.Locals key under which RequireAuth stores the
 // signed-in user's directory snapshot for the rest of the request.
 const viewerDirectoryLocal = "viewerDirectory"
@@ -24,11 +33,11 @@ const viewerDirectoryLocal = "viewerDirectory"
 // directoryLoader reads a directory snapshot with the given credentials.
 type directoryLoader func(dn, password string) (*ldap_cache.Manager, error)
 
-// errDirectoryRead marks a snapshot that failed after a successful bind, for
-// example because the server's size limit stopped a search. The user's
-// credentials are valid, so sending the user back to the login page would
-// not help.
-var errDirectoryRead = errors.New("reading the directory with the user's credentials failed")
+// errDirectoryUnavailable marks a snapshot that failed for a reason other
+// than rejected credentials: the directory is unreachable, or a search failed
+// after a successful bind, for example because of a server size limit.
+// Sending the user back to the login page would not help.
+var errDirectoryUnavailable = errors.New("reading the directory with the user's credentials failed")
 
 // viewerDirectories keeps one directory snapshot per signed-in DN.
 //
@@ -36,36 +45,64 @@ var errDirectoryRead = errors.New("reading the directory with the user's credent
 // never from the service account's cache. A snapshot holds only what the
 // user's own bind may read, so a page cannot show an entry or attribute that
 // the directory's access rules hide from that user. A snapshot is built
-// all-or-nothing: a failed bind or search returns an error and nothing is
-// stored; there is no fallback to the service account's data.
+// all-or-nothing: a failed bind or search returns an error and no snapshot;
+// there is no fallback to the service account's data.
+//
+// A snapshot is bound to the credentials that read it. A request with other
+// credentials for the same DN, such as an old session after a password
+// change, does not get it and reads the directory itself.
 type viewerDirectories struct {
-	mu      sync.Mutex
-	ttl     time.Duration
-	now     func() time.Time
-	entries map[string]*viewerDirectory
+	mu         sync.Mutex
+	ttl        time.Duration
+	failureTTL time.Duration
+	now        func() time.Time
+	key        []byte // HMAC key for credential fingerprints, random per process
+	entries    map[string]*viewerDirectory
 }
 
-// viewerDirectory is the snapshot of one DN. Its mutex serialises loads, so
+// viewerDirectory is the state of one DN. Its mutex serialises loads, so
 // concurrent requests of one user share a single directory read.
 type viewerDirectory struct {
-	mu      sync.Mutex
-	dir     *ldap_cache.Manager
-	expires time.Time
+	mu          sync.Mutex
+	pending     int // requests between lookup and load; guarded by viewerDirectories.mu
+	fingerprint []byte
+	dir         *ldap_cache.Manager
+	err         error
+	expires     time.Time
 }
 
 func newViewerDirectories(ttl time.Duration) *viewerDirectories {
+	key := make([]byte, 32)
+	if _, err := rand.Read(key); err != nil {
+		panic(fmt.Sprintf("viewer directories: no random source: %v", err))
+	}
+
 	return &viewerDirectories{
-		ttl:     ttl,
-		now:     time.Now,
-		entries: make(map[string]*viewerDirectory),
+		ttl:        ttl,
+		failureTTL: viewerDirectoryFailureTTL,
+		now:        time.Now,
+		key:        key,
+		entries:    make(map[string]*viewerDirectory),
 	}
 }
 
-// get returns the snapshot of dn, loading it when it is missing or expired.
-// A load error is returned as is and not cached.
+// fingerprintOf returns a keyed hash of the password, so a snapshot can be
+// tied to the credentials that read it without keeping the password.
+func (s *viewerDirectories) fingerprintOf(password string) []byte {
+	mac := hmac.New(sha256.New, s.key)
+	mac.Write([]byte(password))
+
+	return mac.Sum(nil)
+}
+
+// get returns the snapshot of dn read with password, loading it when it is
+// missing, expired or was read with other credentials. A load error is kept
+// for failureTTL and returned to requests with the same credentials.
 //
 // A nil store caches nothing and loads on every call.
-func (s *viewerDirectories) get(dn string, load func() (*ldap_cache.Manager, error)) (*ldap_cache.Manager, error) {
+func (s *viewerDirectories) get(
+	dn, password string, load func() (*ldap_cache.Manager, error),
+) (*ldap_cache.Manager, error) {
 	if s == nil {
 		return load()
 	}
@@ -77,24 +114,35 @@ func (s *viewerDirectories) get(dn string, load func() (*ldap_cache.Manager, err
 		entry = &viewerDirectory{}
 		s.entries[dn] = entry
 	}
+	entry.pending++
 	s.mu.Unlock()
+
+	defer func() {
+		s.mu.Lock()
+		entry.pending--
+		s.mu.Unlock()
+	}()
 
 	entry.mu.Lock()
 	defer entry.mu.Unlock()
 
-	if entry.dir != nil && s.now().Before(entry.expires) {
-		return entry.dir, nil
+	fingerprint := s.fingerprintOf(password)
+	if hmac.Equal(entry.fingerprint, fingerprint) && s.now().Before(entry.expires) {
+		return entry.dir, entry.err
 	}
 
 	dir, err := load()
+
+	entry.fingerprint = fingerprint
+	entry.dir = dir
+	entry.err = err
 	if err != nil {
-		return nil, err
+		entry.expires = s.now().Add(s.failureTTL)
+	} else {
+		entry.expires = s.now().Add(s.ttl)
 	}
 
-	entry.dir = dir
-	entry.expires = s.now().Add(s.ttl)
-
-	return dir, nil
+	return dir, err
 }
 
 // invalidate drops the snapshot of dn.
@@ -109,65 +157,54 @@ func (s *viewerDirectories) invalidate(dn string) {
 	delete(s.entries, dn)
 }
 
-// invalidateOthers drops every snapshot except the one of keep. A user's
-// change can alter what other users see; they read the directory again on
-// their next request instead of seeing the change applied to their snapshot,
-// which could add entries their own bind cannot read.
-func (s *viewerDirectories) invalidateOthers(keep string) {
-	if s == nil {
-		return
-	}
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	for dn := range s.entries {
-		if dn != keep {
-			delete(s.entries, dn)
-		}
-	}
-}
-
-// sweepLocked drops expired snapshots so signed-out users do not keep memory.
-// The caller holds s.mu. An entry that another request is loading has no
-// snapshot yet and an expiry in the past; removing it only means that load's
-// result is not reused.
+// sweepLocked drops expired entries so signed-out users do not keep memory.
+// The caller holds s.mu. An entry with a request between lookup and load is
+// kept, so that request's load is shared with the requests behind it.
 func (s *viewerDirectories) sweepLocked() {
 	now := s.now()
 	for dn, entry := range s.entries {
-		if entry.mu.TryLock() {
-			expired := !now.Before(entry.expires)
-			entry.mu.Unlock()
+		if entry.pending > 0 || !entry.mu.TryLock() {
+			continue
+		}
+		expired := !now.Before(entry.expires)
+		entry.mu.Unlock()
 
-			if expired {
-				delete(s.entries, dn)
-			}
+		if expired {
+			delete(s.entries, dn)
 		}
 	}
 }
 
 // loadDirectoryWithCredentials binds with the given credentials and reads
 // users, groups and computers into a new snapshot. Any failure fails the whole
-// snapshot.
+// snapshot. Rejected credentials are returned as they are; every other
+// failure wraps errDirectoryUnavailable.
 func (a *App) loadDirectoryWithCredentials(dn, password string) (*ldap_cache.Manager, error) {
 	client, err := ldap.New(a.ldapConfig, dn, password, a.ldapOpts...)
 	if err != nil {
-		return nil, err
+		if isRejectedCredentials(err) {
+			return nil, err
+		}
+
+		return nil, fmt.Errorf("%w: bind: %w", errDirectoryUnavailable, err)
 	}
 	defer func() { _ = client.Close() }()
 
-	dir := ldap_cache.New(client)
-	if err := dir.RefreshUsers(); err != nil {
-		return nil, fmt.Errorf("%w: users: %w", errDirectoryRead, err)
-	}
-	if err := dir.RefreshGroups(); err != nil {
-		return nil, fmt.Errorf("%w: groups: %w", errDirectoryRead, err)
-	}
-	if err := dir.RefreshComputers(); err != nil {
-		return nil, fmt.Errorf("%w: computers: %w", errDirectoryRead, err)
+	dir, err := ldap_cache.NewSnapshot(client)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errDirectoryUnavailable, err)
 	}
 
 	return dir, nil
+}
+
+// isRejectedCredentials reports whether a bind failed because the directory
+// rejected the credentials. simple-ldap-go wraps the go-ldap error of a
+// failed bind, which its own IsAuthenticationError does not see through, so
+// the go-ldap result code is checked as well.
+func isRejectedCredentials(err error) bool {
+	return ldap.IsAuthenticationError(err) ||
+		goldap.IsErrorWithCode(err, goldap.LDAPResultInvalidCredentials)
 }
 
 // effectiveDirectoryLoader returns the injected loader in tests, otherwise the
@@ -181,15 +218,19 @@ func (a *App) effectiveDirectoryLoader() directoryLoader {
 }
 
 // attachViewerDirectory loads the snapshot of the signed-in user and stores it
-// in c.Locals for the handlers. A failed bind returns 401, which sends the
-// user to the login page; this includes a session without a password. A
-// failed search after a successful bind returns 503.
+// in c.Locals for the handlers. A session without a password and rejected
+// credentials return 401, which sends the user to the login page. An
+// unreachable directory or a failed search returns 503.
 func (a *App) attachViewerDirectory(c fiber.Ctx, dn, password string) error {
+	if password == "" {
+		return fiber.NewError(fiber.StatusUnauthorized, "session has no credentials, please re-login")
+	}
+
 	load := a.effectiveDirectoryLoader()
-	dir, err := a.viewerDirs.get(dn, func() (*ldap_cache.Manager, error) {
+	dir, err := a.viewerDirs.get(dn, password, func() (*ldap_cache.Manager, error) {
 		return load(dn, password)
 	})
-	if errors.Is(err, errDirectoryRead) {
+	if errors.Is(err, errDirectoryUnavailable) {
 		return fiber.NewError(fiber.StatusServiceUnavailable, err.Error())
 	}
 	if err != nil {
@@ -211,6 +252,8 @@ func (a *App) reloadViewerDirectory(c fiber.Ctx, dn string) error {
 	password, _ := sess.Get("password").(string)
 	sess.Release()
 
+	a.viewerDirs.invalidate(dn)
+
 	return a.attachViewerDirectory(c, dn, password)
 }
 
@@ -231,8 +274,13 @@ func emptyDirectory() *ldap_cache.Manager {
 }
 
 // applyDirectoryChange records a successful change of the signed-in user in the
-// service account's cache and in that user's snapshot, and drops the snapshots
-// of all other users.
+// service account's cache and in that user's snapshot.
+//
+// Other users' snapshots are left as they are: applying the change there
+// could add data that their own bind may not read, and dropping them would
+// make every signed-in user read the whole directory again after each change.
+// Other users see the change when their snapshot expires, within
+// viewerDirectoryTTL, as they see changes made outside the application.
 func (a *App) applyDirectoryChange(c fiber.Ctx, change func(*ldap_cache.Manager)) {
 	if a.ldapCache != nil {
 		change(a.ldapCache)
@@ -241,6 +289,4 @@ func (a *App) applyDirectoryChange(c fiber.Ctx, change func(*ldap_cache.Manager)
 	if dir, ok := c.Locals(viewerDirectoryLocal).(*ldap_cache.Manager); ok && dir != nil {
 		change(dir)
 	}
-
-	a.viewerDirs.invalidateOthers(GetUserDN(c))
 }

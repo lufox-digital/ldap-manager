@@ -19,9 +19,9 @@ import (
 // Returns (vm, found). The result is safe to render in both drawer-fragment
 // and full-page contexts — the caller chooses the wrapper.
 //
-// Groups are resolved from the cache against the user's memberOf DN list so
-// the template can render them as tags with proper CN/DN. When the cache is
-// not available (no service account configured) the group slice is empty.
+// Groups are resolved from the viewer's directory snapshot dir against the
+// user's memberOf DN list so the template can render them as tags with proper
+// CN/DN. Groups the viewer may not read are left out.
 func (a *App) buildUserDrawerVM(dir *ldap_cache.Manager, userDN, viewerDN string) (templates.UserDrawerVM, bool) {
 	user, ok := lookupUserByDN(dir, userDN)
 	if !ok {

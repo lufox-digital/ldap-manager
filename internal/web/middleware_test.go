@@ -218,6 +218,7 @@ func TestRequireAuth_ValidSession(t *testing.T) {
 			return err
 		}
 		sess.Set("dn", "cn=testuser,ou=users,dc=example,dc=com")
+		sess.Set("password", "testpass") // pragma: allowlist secret
 
 		return sess.Save()
 	})
@@ -437,6 +438,7 @@ func TestConcurrentSessionAccess(t *testing.T) {
 			return err
 		}
 		sess.Set("dn", "cn=concurrent,dc=example,dc=com")
+		sess.Set("password", "testpass") // pragma: allowlist secret
 
 		return sess.Save()
 	})

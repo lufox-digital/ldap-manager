@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	goldap "github.com/go-ldap/ldap/v3"
 	"github.com/gofiber/fiber/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -33,16 +34,16 @@ func TestViewerDirectories_ReusesSnapshotUntilExpiry(t *testing.T) {
 	s.now = func() time.Time { return now }
 
 	calls := 0
-	first, err := s.get("cn=a", countingLoader(&calls))
+	first, err := s.get("cn=a", "pw", countingLoader(&calls))
 	require.NoError(t, err)
 
-	second, err := s.get("cn=a", countingLoader(&calls))
+	second, err := s.get("cn=a", "pw", countingLoader(&calls))
 	require.NoError(t, err)
 	assert.Same(t, first, second, "a snapshot is reused within its lifetime")
 	assert.Equal(t, 1, calls)
 
 	now = now.Add(30 * time.Second)
-	third, err := s.get("cn=a", countingLoader(&calls))
+	third, err := s.get("cn=a", "pw", countingLoader(&calls))
 	require.NoError(t, err)
 	assert.NotSame(t, first, third, "an expired snapshot is read again")
 	assert.Equal(t, 2, calls)
@@ -52,58 +53,87 @@ func TestViewerDirectories_SnapshotsArePerDN(t *testing.T) {
 	s := newViewerDirectories(time.Minute)
 
 	calls := 0
-	a, err := s.get("cn=a", countingLoader(&calls))
+	a, err := s.get("cn=a", "pw", countingLoader(&calls))
 	require.NoError(t, err)
-	b, err := s.get("cn=b", countingLoader(&calls))
+	b, err := s.get("cn=b", "pw", countingLoader(&calls))
 	require.NoError(t, err)
 
 	assert.NotSame(t, a, b, "two users never share a snapshot")
 	assert.Equal(t, 2, calls)
 }
 
-func TestViewerDirectories_LoadErrorIsNotCached(t *testing.T) {
+func TestViewerDirectories_LoadErrorIsRememberedBriefly(t *testing.T) {
+	now := time.Unix(1000, 0)
 	s := newViewerDirectories(time.Minute)
+	s.now = func() time.Time { return now }
 
-	failing := func() (*ldap_cache.Manager, error) { return nil, errors.New("bind failed") }
-	_, err := s.get("cn=a", failing)
+	failures := 0
+	failing := func() (*ldap_cache.Manager, error) {
+		failures++
+
+		return nil, errors.New("search failed")
+	}
+	_, err := s.get("cn=a", "pw", failing)
 	require.Error(t, err)
 
+	_, err = s.get("cn=a", "pw", failing)
+	require.Error(t, err, "a request right after a failure gets the same error")
+	assert.Equal(t, 1, failures, "without running the failing read again")
+
+	now = now.Add(viewerDirectoryFailureTTL)
 	calls := 0
-	dir, err := s.get("cn=a", countingLoader(&calls))
+	dir, err := s.get("cn=a", "pw", countingLoader(&calls))
 	require.NoError(t, err)
 	assert.NotNil(t, dir)
-	assert.Equal(t, 1, calls, "the next request reads the directory again")
+	assert.Equal(t, 1, calls, "after the failure time the directory is read again")
+}
+
+// A snapshot is tied to the credentials that read it: another password for
+// the same DN, such as an old session after a password change, reads the
+// directory itself and does not get the snapshot.
+func TestViewerDirectories_OtherCredentialsReadAgain(t *testing.T) {
+	s := newViewerDirectories(time.Minute)
+
+	calls := 0
+	first, err := s.get("cn=a", "new-password", countingLoader(&calls))
+	require.NoError(t, err)
+
+	rejected := func() (*ldap_cache.Manager, error) { return nil, errors.New("invalid credentials") }
+	_, err = s.get("cn=a", "old-password", rejected)
+	require.Error(t, err, "the old password does not reach the snapshot read with the new one")
+
+	again, err := s.get("cn=a", "new-password", countingLoader(&calls))
+	require.NoError(t, err)
+	assert.NotSame(t, first, again)
+	assert.Equal(t, 2, calls)
 }
 
 func TestViewerDirectories_Invalidate(t *testing.T) {
 	s := newViewerDirectories(time.Minute)
 
 	calls := 0
-	_, _ = s.get("cn=a", countingLoader(&calls))
-	_, _ = s.get("cn=b", countingLoader(&calls))
+	_, _ = s.get("cn=a", "pw", countingLoader(&calls))
+	_, _ = s.get("cn=b", "pw", countingLoader(&calls))
 	require.Equal(t, 2, calls)
 
 	s.invalidate("cn=a")
-	_, _ = s.get("cn=a", countingLoader(&calls))
-	_, _ = s.get("cn=b", countingLoader(&calls))
+	_, _ = s.get("cn=a", "pw", countingLoader(&calls))
+	_, _ = s.get("cn=b", "pw", countingLoader(&calls))
 	assert.Equal(t, 3, calls, "only the dropped snapshot is read again")
 }
 
-func TestViewerDirectories_InvalidateOthers(t *testing.T) {
-	s := newViewerDirectories(time.Minute)
+// An entry that a request has looked up but not yet loaded is kept by the
+// sweep, so the requests behind it share its load.
+func TestViewerDirectories_SweepKeepsPendingEntries(t *testing.T) {
+	s := newViewerDirectories(time.Second)
+	entry := &viewerDirectory{pending: 1}
+	s.entries["cn=a"] = entry
 
-	calls := 0
-	_, _ = s.get("cn=a", countingLoader(&calls))
-	_, _ = s.get("cn=b", countingLoader(&calls))
-	_, _ = s.get("cn=c", countingLoader(&calls))
-	require.Equal(t, 3, calls)
+	s.mu.Lock()
+	s.sweepLocked()
+	s.mu.Unlock()
 
-	s.invalidateOthers("cn=a")
-	_, _ = s.get("cn=a", countingLoader(&calls))
-	assert.Equal(t, 3, calls, "the kept snapshot is reused")
-	_, _ = s.get("cn=b", countingLoader(&calls))
-	_, _ = s.get("cn=c", countingLoader(&calls))
-	assert.Equal(t, 5, calls, "every other snapshot is read again")
+	assert.True(t, storeHolds(s, "cn=a"))
 }
 
 func TestViewerDirectories_SweepDropsExpiredEntries(t *testing.T) {
@@ -112,9 +142,9 @@ func TestViewerDirectories_SweepDropsExpiredEntries(t *testing.T) {
 	s.now = func() time.Time { return now }
 
 	calls := 0
-	_, _ = s.get("cn=a", countingLoader(&calls))
+	_, _ = s.get("cn=a", "pw", countingLoader(&calls))
 	now = now.Add(2 * time.Second)
-	_, _ = s.get("cn=b", countingLoader(&calls))
+	_, _ = s.get("cn=b", "pw", countingLoader(&calls))
 
 	s.mu.Lock()
 	_, kept := s.entries["cn=a"]
@@ -126,14 +156,13 @@ func TestViewerDirectories_NilStoreLoadsEveryTime(t *testing.T) {
 	var s *viewerDirectories
 
 	calls := 0
-	_, err := s.get("cn=a", countingLoader(&calls))
+	_, err := s.get("cn=a", "pw", countingLoader(&calls))
 	require.NoError(t, err)
-	_, err = s.get("cn=a", countingLoader(&calls))
+	_, err = s.get("cn=a", "pw", countingLoader(&calls))
 	require.NoError(t, err)
 	assert.Equal(t, 2, calls)
 
 	s.invalidate("cn=a")
-	s.invalidateOthers("cn=a")
 }
 
 func storeHolds(s *viewerDirectories, dn string) bool {
@@ -160,7 +189,7 @@ func TestLogout_DropsTheViewersSnapshot(t *testing.T) {
 }
 
 // A change is applied to the acting user's snapshot and to the service
-// account's cache; every other user's snapshot is dropped.
+// account's cache; other users' snapshots stay until they expire.
 func TestApplyDirectoryChange(t *testing.T) {
 	app := &App{
 		ldapCache:  emptyDirectory(),
@@ -169,8 +198,8 @@ func TestApplyDirectoryChange(t *testing.T) {
 	own := emptyDirectory()
 
 	calls := 0
-	_, _ = app.viewerDirs.get("cn=actor", func() (*ldap_cache.Manager, error) { return own, nil })
-	_, _ = app.viewerDirs.get("cn=other", countingLoader(&calls))
+	_, _ = app.viewerDirs.get("cn=actor", "pw", func() (*ldap_cache.Manager, error) { return own, nil })
+	_, _ = app.viewerDirs.get("cn=other", "pw", countingLoader(&calls))
 
 	var applied []*ldap_cache.Manager
 	f := fiberAppForTest()
@@ -187,7 +216,8 @@ func TestApplyDirectoryChange(t *testing.T) {
 
 	assert.Equal(t, []*ldap_cache.Manager{app.ldapCache, own}, applied)
 	assert.True(t, storeHolds(app.viewerDirs, "cn=actor"), "the actor's snapshot is kept")
-	assert.False(t, storeHolds(app.viewerDirs, "cn=other"), "other users read the directory again")
+	assert.True(t, storeHolds(app.viewerDirs, "cn=other"), "a change does not make every user read the directory")
+	assert.Equal(t, 1, calls)
 }
 
 // A request whose directory read fails goes back to the login page; it never
@@ -211,12 +241,12 @@ func TestRequireAuth_DirectoryReadFailureRedirectsToLogin(t *testing.T) {
 	assert.Equal(t, "/login", resp.Header.Get("Location"))
 }
 
-// A search that fails after a successful bind is no reason to sign in again:
+// An unreachable directory or a failed search is no reason to sign in again:
 // the request fails with 503 and the user stays signed in.
-func TestRequireAuth_DirectoryReadErrorIs503(t *testing.T) {
+func TestRequireAuth_DirectoryUnavailableIs503(t *testing.T) {
 	app, store := setupFullTestApp(t)
 	app.directoryLoader = func(string, string) (*ldap_cache.Manager, error) {
-		return nil, fmt.Errorf("%w: users: size limit exceeded", errDirectoryRead)
+		return nil, fmt.Errorf("%w: users: size limit exceeded", errDirectoryUnavailable)
 	}
 	cookies := createAuthSession(t, app, store)
 
@@ -276,7 +306,7 @@ func TestViewerDirectories_ConcurrentGetsLoadOnce(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			results[i], _ = s.get("cn=a", load)
+			results[i], _ = s.get("cn=a", "pw", load)
 		}(i)
 	}
 	wg.Wait()
@@ -285,6 +315,94 @@ func TestViewerDirectories_ConcurrentGetsLoadOnce(t *testing.T) {
 	for _, r := range results {
 		assert.Same(t, results[0], r)
 	}
+}
+
+// With the production loader, an unreachable directory gives 503, not the
+// login page.
+func TestRequireAuth_UnreachableDirectoryIs503(t *testing.T) {
+	app, _ := newAppForCoverage(t)
+	app.directoryLoader = nil
+	app.viewerDirs = newViewerDirectories(time.Minute)
+	cookies := simulatedSession(t, app)
+
+	resp := makeAuthRequest(t, app, "/users", cookies)
+	defer func() { _ = resp.Body.Close() }()
+
+	assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
+}
+
+// A session without a password goes back to the login page without a
+// directory read.
+func TestRequireAuth_SessionWithoutPasswordRedirectsToLogin(t *testing.T) {
+	app, _ := newAppForCoverage(t)
+	loads := 0
+	app.directoryLoader = func(string, string) (*ldap_cache.Manager, error) {
+		loads++
+
+		return emptyDirectory(), nil
+	}
+	cookies := sessionWith(t, app, "cn=fakeuser,dc=example,dc=com", "")
+
+	resp := makeAuthRequest(t, app, "/users", cookies)
+	defer func() { _ = resp.Body.Close() }()
+
+	assert.Equal(t, http.StatusSeeOther, resp.StatusCode)
+	assert.Equal(t, "/login", resp.Header.Get("Location"))
+	assert.Equal(t, 0, loads)
+}
+
+// When the directory rejects the session's credentials, the session ends: a
+// later request with the same cookie goes to the login page without binding
+// again with the stale password.
+func TestRequireAuth_RejectedCredentialsEndTheSession(t *testing.T) {
+	app, _ := newAppForCoverage(t)
+	loads := 0
+	app.directoryLoader = func(string, string) (*ldap_cache.Manager, error) {
+		loads++
+
+		return nil, errors.New("invalid credentials")
+	}
+	app.viewerDirs = nil
+	cookies := sessionWith(t, app, "cn=fakeuser,dc=example,dc=com", "stale")
+
+	for range 2 {
+		resp := makeAuthRequest(t, app, "/users", cookies)
+		_ = resp.Body.Close()
+		assert.Equal(t, http.StatusSeeOther, resp.StatusCode)
+		assert.Equal(t, "/login", resp.Header.Get("Location"))
+	}
+	assert.Equal(t, 1, loads, "the second request finds no session and does not bind")
+}
+
+// sessionWith creates a session holding dn and password.
+func sessionWith(t *testing.T, app *App, dn, password string) []*http.Cookie {
+	t.Helper()
+
+	helper := fiber.New()
+	helper.Get("/__set-session", func(c fiber.Ctx) error {
+		sess, err := app.sessionStore.Get(c)
+		if err != nil {
+			return err
+		}
+		sess.Set("dn", dn)
+		sess.Set("password", password)
+
+		return sess.Save()
+	})
+
+	resp, err := helper.Test(httptest.NewRequest(http.MethodGet, "/__set-session", nil))
+	require.NoError(t, err)
+	defer func() { _ = resp.Body.Close() }()
+
+	return resp.Cookies()
+}
+
+func TestIsRejectedCredentials(t *testing.T) {
+	wrapped := fmt.Errorf("failed to bind: %w", goldap.NewError(goldap.LDAPResultInvalidCredentials, errors.New("")))
+	assert.True(t, isRejectedCredentials(wrapped), "a wrapped go-ldap invalid-credentials error")
+
+	refused := fmt.Errorf("failed to bind: %w", goldap.NewError(goldap.ErrorNetwork, errors.New("connection refused")))
+	assert.False(t, isRejectedCredentials(refused), "an unreachable directory is no credential problem")
 }
 
 // The loader receives the session's own DN and password.

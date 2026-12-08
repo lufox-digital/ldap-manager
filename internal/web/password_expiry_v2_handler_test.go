@@ -290,8 +290,9 @@ func getExpiry(t *testing.T, app *App, cookies []*http.Cookie, target string) *h
 }
 
 // The roster reads with the admin's own credentials, never with the service
-// account. When the admin's bind fails, the handler fails too and does not
-// fall back to the service account.
+// account. When the admin's read fails, the handler fails too and does not
+// fall back to the service account. TestViewerReadScope_Integration checks
+// against a real directory that the roster lists only what the admin reads.
 func TestHandlePasswordExpiry_ReadsWithAdminBindNotServiceAccount(t *testing.T) {
 	app, cookies := adminApp(t)
 	app.expiryResolver = nil
@@ -299,8 +300,10 @@ func TestHandlePasswordExpiry_ReadsWithAdminBindNotServiceAccount(t *testing.T) 
 	resp := getExpiry(t, app, cookies, "/password-expiry")
 	defer func() { _ = resp.Body.Close() }()
 
-	if resp.StatusCode == http.StatusOK {
-		t.Errorf("status = 200: the roster was read although the admin's own bind failed")
+	// The test server is unreachable, so the roster query on the admin's own
+	// client fails and the handler answers 500.
+	if resp.StatusCode != http.StatusInternalServerError {
+		t.Errorf("status = %d, want 500", resp.StatusCode)
 	}
 }
 

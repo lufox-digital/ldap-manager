@@ -160,9 +160,10 @@ The `LDAP_TLS_*` options apply to `ldaps://` connections; see
 
 Every page reads the directory with the signed-in user's own credentials, so a user sees only the entries and
 attributes that the directory's access rules let that user read. Each user's read is reused for 30 seconds and dropped
-on logout. The service account is used only to find an account at login, to decide who is an admin, and for the health
-checks. When no readonly user is configured, the background cache is disabled and those three functions are limited
-accordingly.
+on logout, so other signed-in users see a change within 30 seconds, and the server holds one copy of the readable
+directory per active user. When the directory rejects a user's stored password, that session ends. The service
+account is used only to find an account at login, to decide who is an admin, and for the health checks. When no
+readonly user is configured, the background cache is disabled and those three functions are limited accordingly.
 
 ### Password-expiry roster
 

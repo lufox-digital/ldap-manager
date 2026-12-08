@@ -3,7 +3,9 @@ package web
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
+	"sort"
 	"sync"
 	"time"
 
@@ -61,25 +63,49 @@ func NewTemplateCache(config TemplateCacheConfig) *TemplateCache {
 	return tc
 }
 
-// generateCacheKey creates a cache key based on request path, query parameters, and user context
+// generateCacheKey creates a cache key based on request path, query parameters, and user context.
+//
+// Each part goes into the hash with a tag and its length, so no two different
+// requests produce the same input: the key separates the pages of different
+// users, and a crafted query string or cookie must not be able to imitate
+// another user's part.
 func (tc *TemplateCache) generateCacheKey(c fiber.Ctx, additionalData ...string) string {
 	h := sha256.New()
+	field := func(tag string, value []byte) {
+		var size [8]byte
+		binary.BigEndian.PutUint64(size[:], uint64(len(value)))
+		h.Write([]byte(tag))
+		h.Write(size[:])
+		h.Write(value)
+	}
 
 	// Include the actual request path as seen by the server.
 	// We use the raw request URI path here to ensure correct cache key
 	// differentiation, especially for wildcard or parameterized routes
 	// where c.Path() returns the route pattern instead of the actual URL.
-	h.Write(c.Request().URI().Path())
+	field("path", c.Request().URI().Path())
 
-	// Include query parameters (sorted for consistency)
+	// Include query parameters, sorted so their order does not matter.
+	type pair struct{ key, value string }
+	var pairs []pair
 	for key, value := range c.Request().URI().QueryArgs().All() {
-		h.Write([]byte(string(key) + "=" + string(value)))
+		pairs = append(pairs, pair{string(key), string(value)})
+	}
+	sort.Slice(pairs, func(i, j int) bool {
+		if pairs[i].key != pairs[j].key {
+			return pairs[i].key < pairs[j].key
+		}
+
+		return pairs[i].value < pairs[j].value
+	})
+	for _, p := range pairs {
+		field("qkey", []byte(p.key))
+		field("qval", []byte(p.value))
 	}
 
 	// Include user session context if available
 	if userDN, err := RequireUserDN(c); err == nil {
-		h.Write([]byte("user:"))
-		h.Write([]byte(userDN))
+		field("user", []byte(userDN))
 	}
 
 	// Include the list-view preference cookie so /users (no query) with
@@ -87,13 +113,12 @@ func (tc *TemplateCache) generateCacheKey(c fiber.Ctx, additionalData ...string)
 	// Without this, the first cached response wins regardless of the
 	// per-user preference and the segmented toggle appears broken.
 	if v := c.Cookies(graphViewCookie); v != "" {
-		h.Write([]byte("view:"))
-		h.Write([]byte(v))
+		field("view", []byte(v))
 	}
 
 	// Include any additional data for cache differentiation
 	for _, data := range additionalData {
-		h.Write([]byte(data))
+		field("extra", []byte(data))
 	}
 
 	return hex.EncodeToString(h.Sum(nil))

@@ -172,14 +172,20 @@ func scopeSearch(t *testing.T, env *ldapIntegrationEnv, dn, pass, filter string,
 func scopeViewerSession(t *testing.T, store *session.Store) []*http.Cookie {
 	t.Helper()
 
+	return scopeSessionWith(t, store, scopeViewerDN, scopeViewerPass)
+}
+
+func scopeSessionWith(t *testing.T, store *session.Store, dn, password string) []*http.Cookie {
+	t.Helper()
+
 	mini := fiber.New()
 	mini.Get("/set-session", func(c fiber.Ctx) error {
 		sess, err := store.Get(c)
 		if err != nil {
 			return err
 		}
-		sess.Set("dn", scopeViewerDN)
-		sess.Set("password", scopeViewerPass)
+		sess.Set("dn", dn)
+		sess.Set("password", password)
 		sess.Set("username", "viewer")
 
 		return sess.Save()
@@ -191,6 +197,22 @@ func scopeViewerSession(t *testing.T, store *session.Store) []*http.Cookie {
 	require.NotEmpty(t, resp.Cookies())
 
 	return resp.Cookies()
+}
+
+type scopeStatus struct {
+	code     int
+	location string
+}
+
+func scopeBodyWithLocation(t *testing.T, app *App, path string, cookies []*http.Cookie) (scopeStatus, string) {
+	t.Helper()
+
+	resp := makeLDAPAuthRequest(t, app, path, cookies)
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+
+	return scopeStatus{code: resp.StatusCode, location: resp.Header.Get("Location")}, string(body)
 }
 
 func scopeBody(t *testing.T, app *App, path string, cookies []*http.Cookie) (int, string) {
@@ -260,6 +282,13 @@ func TestViewerReadScope_Integration(t *testing.T) {
 		require.Equal(t, http.StatusOK, status)
 		require.Contains(t, body, "viewer", "the roster must list the admin's own entry")
 		require.NotContains(t, body, scopeHiddenCN)
+	})
+
+	t.Run("rejected credentials go back to the login page", func(t *testing.T) {
+		wrong := scopeSessionWith(t, store, scopeViewerDN, "wrong-password")
+		status, _ := scopeBodyWithLocation(t, app, "/users", wrong)
+		require.Equal(t, http.StatusSeeOther, status.code)
+		require.Equal(t, "/login", status.location)
 	})
 
 	t.Run("hidden entry graph is not found", func(t *testing.T) {
