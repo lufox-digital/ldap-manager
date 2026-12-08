@@ -95,6 +95,13 @@ func buildSearchIndex(dir *ldap_cache.Manager) []SearchIndexEntry {
 		})
 	}
 
+	sortSearchIndex(out)
+
+	return out
+}
+
+// sortSearchIndex puts entries in a stable deterministic order.
+func sortSearchIndex(out []SearchIndexEntry) {
 	// Stable deterministic order so the ETag (SHA-256 of the marshalled
 	// JSON body) is stable across handler invocations with the same
 	// cache contents. Without this, ldap_cache's iteration order can
@@ -113,8 +120,6 @@ func buildSearchIndex(dir *ldap_cache.Manager) []SearchIndexEntry {
 
 		return out[i].DN < out[j].DN
 	})
-
-	return out
 }
 
 // immediateOU returns the first `ou=...` RDN found walking the DN

@@ -85,19 +85,15 @@ func (tc *TemplateCache) generateCacheKey(c fiber.Ctx, additionalData ...string)
 	// where c.Path() returns the route pattern instead of the actual URL.
 	field("path", c.Request().URI().Path())
 
-	// Include query parameters, sorted so their order does not matter.
+	// Include query parameters, sorted by key so the order of different keys
+	// does not matter. The sort is stable: the values of a repeated key keep
+	// their order, because a handler reads the first one.
 	type pair struct{ key, value string }
 	var pairs []pair
 	for key, value := range c.Request().URI().QueryArgs().All() {
 		pairs = append(pairs, pair{string(key), string(value)})
 	}
-	sort.Slice(pairs, func(i, j int) bool {
-		if pairs[i].key != pairs[j].key {
-			return pairs[i].key < pairs[j].key
-		}
-
-		return pairs[i].value < pairs[j].value
-	})
+	sort.SliceStable(pairs, func(i, j int) bool { return pairs[i].key < pairs[j].key })
 	for _, p := range pairs {
 		field("qkey", []byte(p.key))
 		field("qval", []byte(p.value))

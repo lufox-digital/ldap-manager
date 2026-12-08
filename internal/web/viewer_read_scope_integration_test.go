@@ -248,19 +248,22 @@ func TestViewerReadScope_Integration(t *testing.T) {
 	require.Equal(t, http.StatusOK, status)
 	require.Contains(t, body, scopeViewerDN, "the viewer's own entry must be listed")
 
-	// Routes that render directory data. None may show the hidden entry.
-	for _, path := range []string{
-		"/",
-		"/users",
-		"/users?show-disabled=1",
-		"/groups",
-		"/groups/" + url.PathEscape(scopeGroupDN),
-		"/api/search-index.json",
-		"/api/graph.json?entity=" + url.QueryEscape(scopeGroupDN),
-		"/api/graph.json?entity=" + url.QueryEscape(scopeViewerDN),
+	// Routes that render directory data. Each must render an entry the
+	// viewer may read, and none may show the hidden entry.
+	for _, route := range []struct{ path, readable string }{
+		{"/", ""},
+		{"/users", scopeViewerDN},
+		{"/users?show-disabled=1", scopeViewerDN},
+		{"/groups", scopeGroupDN},
+		{"/groups/" + url.PathEscape(scopeGroupDN), "staff"},
+		{"/api/search-index.json", scopeViewerDN},
+		{"/api/graph.json?entity=" + url.QueryEscape(scopeGroupDN), scopeGroupDN},
+		{"/api/graph.json?entity=" + url.QueryEscape(scopeViewerDN), scopeViewerDN},
 	} {
-		t.Run("no hidden entry in "+path, func(t *testing.T) {
-			_, body := scopeBody(t, app, path, cookies)
+		t.Run("no hidden entry in "+route.path, func(t *testing.T) {
+			status, body := scopeBody(t, app, route.path, cookies)
+			require.Equal(t, http.StatusOK, status)
+			require.Contains(t, body, route.readable)
 			require.NotContains(t, body, scopeHiddenCN)
 		})
 	}
@@ -302,5 +305,31 @@ func TestViewerReadScope_Integration(t *testing.T) {
 	t.Run("hidden entry graph is not found", func(t *testing.T) {
 		status, _ := scopeBody(t, app, "/api/graph.json?entity="+url.QueryEscape(scopeHiddenDN), cookies)
 		require.Equal(t, http.StatusNotFound, status)
+	})
+
+	// Runs last: it changes the viewer's password in the directory.
+	t.Run("a password changed outside the app ends the session at the next bind", func(t *testing.T) {
+		session := scopeViewerSession(t, store)
+		status, _ := scopeBody(t, app, "/users", session)
+		require.Equal(t, http.StatusOK, status, "the snapshot is read with the old password")
+
+		l := dialScope(t, env)
+		require.NoError(t, l.Bind("cn=admin,"+scopeBaseDN, scopeAdminPass))
+		change := goldap.NewModifyRequest(scopeViewerDN, nil)
+		change.Replace("userPassword", []string{"changed-elsewhere"})
+		require.NoError(t, l.Modify(change))
+
+		app.adminCheck = func(string) bool { return true }
+		defer func() { app.adminCheck = nil }()
+
+		// The roster binds again and the directory rejects the old password.
+		got, _ := scopeBodyWithLocation(t, app, "/password-expiry", session)
+		require.Equal(t, http.StatusSeeOther, got.code)
+		require.Equal(t, "/login", got.location)
+
+		// The session is gone, so the stored snapshot is not served to it.
+		got, _ = scopeBodyWithLocation(t, app, "/users", session)
+		require.Equal(t, http.StatusSeeOther, got.code)
+		require.Equal(t, "/login", got.location)
 	})
 }

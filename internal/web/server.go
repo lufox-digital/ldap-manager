@@ -538,8 +538,10 @@ func (a *App) Shutdown(ctx context.Context) error {
 
 // getUserLDAP creates a user-bound LDAP client from session credentials.
 // The caller must close the returned client via defer client.Close().
-// Returns a fiber.StatusUnauthorized error if session has no credentials,
-// which handle500 will convert to a login redirect.
+// Returns a fiber.StatusUnauthorized error if the session has no credentials
+// or the directory rejects them, which handle500 converts to a login
+// redirect; rejected credentials also end the session. Any other bind failure
+// returns fiber.StatusServiceUnavailable and keeps the session.
 func (a *App) getUserLDAP(c fiber.Ctx) (*ldap.LDAP, error) {
 	sess, err := a.sessionStore.Get(c)
 	if err != nil {
@@ -556,8 +558,15 @@ func (a *App) getUserLDAP(c fiber.Ctx) (*ldap.LDAP, error) {
 
 	client, err := ldap.New(a.ldapConfig, dn, password, a.ldapOpts...)
 	if err != nil {
-		// LDAP bind failure likely means expired/changed password → redirect to login
-		return nil, fiber.NewError(fiber.StatusUnauthorized, "LDAP connection failed, please re-login")
+		if isRejectedCredentials(err) {
+			if destroyErr := sess.Destroy(); destroyErr != nil {
+				log.Error().Err(destroyErr).Msg("failed to end session after rejected credentials")
+			}
+
+			return nil, fiber.NewError(fiber.StatusUnauthorized, "LDAP credentials rejected, please re-login")
+		}
+
+		return nil, fiber.NewError(fiber.StatusServiceUnavailable, "LDAP server unavailable")
 	}
 
 	return client, nil

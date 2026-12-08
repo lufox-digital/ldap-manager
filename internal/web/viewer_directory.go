@@ -178,6 +178,26 @@ func (s *viewerDirectories) getLoadedSince(
 	return dir, err
 }
 
+// current returns the snapshot stored for dn, or nil. It waits for a load of
+// dn that is running.
+func (s *viewerDirectories) current(dn string) *ldap_cache.Manager {
+	if s == nil {
+		return nil
+	}
+
+	s.mu.Lock()
+	entry, ok := s.entries[dn]
+	s.mu.Unlock()
+	if !ok {
+		return nil
+	}
+
+	entry.mu.Lock()
+	defer entry.mu.Unlock()
+
+	return entry.dir
+}
+
 // invalidate drops the snapshot of dn.
 func (s *viewerDirectories) invalidate(dn string) {
 	if s == nil {
@@ -318,7 +338,8 @@ func emptyDirectory() *ldap_cache.Manager {
 }
 
 // applyDirectoryChange records a successful change of the signed-in user in the
-// service account's cache and in that user's snapshot.
+// service account's cache and in that user's snapshots: the one this request
+// uses, and the stored one, which a concurrent reload can have replaced.
 //
 // Other users' snapshots are left as they are: applying the change there
 // could add data that their own bind may not read, and dropping them would
@@ -330,7 +351,12 @@ func (a *App) applyDirectoryChange(c fiber.Ctx, change func(*ldap_cache.Manager)
 		change(a.ldapCache)
 	}
 
-	if dir, ok := c.Locals(viewerDirectoryLocal).(*ldap_cache.Manager); ok && dir != nil {
-		change(dir)
+	local, _ := c.Locals(viewerDirectoryLocal).(*ldap_cache.Manager)
+	if local != nil {
+		change(local)
+	}
+
+	if stored := a.viewerDirs.current(GetUserDN(c)); stored != nil && stored != local {
+		change(stored)
 	}
 }

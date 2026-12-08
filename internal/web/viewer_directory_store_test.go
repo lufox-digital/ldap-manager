@@ -11,6 +11,7 @@ import (
 
 	goldap "github.com/go-ldap/ldap/v3"
 	"github.com/gofiber/fiber/v3"
+	ldap "github.com/netresearch/simple-ldap-go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -594,6 +595,71 @@ func TestViewerDirectories_FailedReloadIsNotSharedBeyondItsSnapshot(t *testing.T
 			assert.Equal(t, 1, calls)
 		})
 	}
+}
+
+// A change also reaches the stored snapshot when a concurrent reload replaced
+// the one this request uses.
+func TestApplyDirectoryChange_ReachesTheStoredSnapshot(t *testing.T) {
+	app, _ := newAppForCoverage(t)
+	app.ldapCache = nil
+	app.viewerDirs = newViewerDirectories(time.Minute)
+
+	stored := emptyDirectory()
+	_, err := app.viewerDirs.get("cn=editor", "pw", func() (*ldap_cache.Manager, error) { return stored, nil })
+	require.NoError(t, err)
+
+	local := emptyDirectory()
+	var applied []*ldap_cache.Manager
+	helper := fiber.New()
+	helper.Get("/", func(c fiber.Ctx) error {
+		c.Locals("userDN", "cn=editor")
+		c.Locals(viewerDirectoryLocal, local)
+		app.applyDirectoryChange(c, func(m *ldap_cache.Manager) { applied = append(applied, m) })
+
+		return nil
+	})
+	resp, err := helper.Test(httptest.NewRequest(http.MethodGet, "/", nil))
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+
+	require.Len(t, applied, 2)
+	assert.Same(t, local, applied[0])
+	assert.Same(t, stored, applied[1])
+}
+
+// A write whose bind fails for a reason other than rejected credentials
+// answers 503 and keeps the session.
+func TestGetUserLDAP_UnreachableDirectoryIs503(t *testing.T) {
+	app, _ := newAppForCoverage(t)
+	app.ldapConfig = ldap.Config{Server: "ldap://127.0.0.1:1", BaseDN: "dc=example,dc=com"}
+	app.ldapOpts = nil
+	cookies := sessionWith(t, app, "cn=editor,dc=example,dc=com", "pw")
+
+	var gotErr error
+	var sessionKept bool
+	helper := fiber.New()
+	helper.Get("/", func(c fiber.Ctx) error {
+		_, gotErr = app.getUserLDAP(c)
+		sess, err := app.sessionStore.Get(c)
+		if err == nil {
+			sessionKept = sess.Get("dn") != nil
+			sess.Release()
+		}
+
+		return nil
+	})
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	for _, ck := range cookies {
+		req.AddCookie(ck)
+	}
+	resp, err := helper.Test(req)
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+
+	var fe *fiber.Error
+	require.ErrorAs(t, gotErr, &fe)
+	assert.Equal(t, fiber.StatusServiceUnavailable, fe.Code)
+	assert.True(t, sessionKept)
 }
 
 // sessionWith creates a session holding dn and password.

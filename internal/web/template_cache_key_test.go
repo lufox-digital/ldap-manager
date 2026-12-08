@@ -68,6 +68,17 @@ func TestGenerateCacheKey_UserCannotImitateAnotherUsersKey(t *testing.T) {
 		"query key and value boundaries are part of the key")
 }
 
+// The values of a repeated key keep their order: a handler reads the first
+// one, so the two requests render different pages.
+func TestGenerateCacheKey_RepeatedKeyKeepsValueOrder(t *testing.T) {
+	cache := NewTemplateCache(DefaultTemplateCacheConfig())
+	defer cache.Stop()
+
+	assert.NotEqual(t,
+		cacheKeyFor(t, cache, "/users?view=graph&view=table", "cn=a", ""),
+		cacheKeyFor(t, cache, "/users?view=table&view=graph", "cn=a", ""))
+}
+
 func TestGenerateCacheKey_QueryOrderDoesNotMatter(t *testing.T) {
 	cache := NewTemplateCache(DefaultTemplateCacheConfig())
 	defer cache.Stop()

@@ -233,6 +233,7 @@ func setupLDAPTestApp(t *testing.T, env *ldapIntegrationEnv) (*App, *session.Sto
 		stopCacheLog:  make(chan struct{}),
 		pinnedStore:   pinnedStore,
 		pinnedDB:      pinnedDB,
+		viewerDirs:    newViewerDirectories(viewerDirectoryTTL), // as NewApp sets it
 	}
 
 	t.Cleanup(func() {

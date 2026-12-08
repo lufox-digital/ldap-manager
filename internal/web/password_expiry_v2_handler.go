@@ -74,7 +74,9 @@ func (a *App) handlePasswordExpiryV2(c fiber.Ctx) error {
 // account, so it lists only accounts the admin's own bind may read.
 func (a *App) effectiveExpiryResolver(c fiber.Ctx) (expiryResolver, func(), error) {
 	if a.expiryResolver != nil {
-		return a.expiryResolver, func() {}, nil
+		return a.expiryResolver, func() {
+			// The injected resolver holds no connection to release.
+		}, nil
 	}
 
 	client, err := a.getUserLDAP(c)
