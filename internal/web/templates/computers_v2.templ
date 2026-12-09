@@ -25,8 +25,14 @@ type ComputerDrawerVM struct {
 templ ComputersListV2(computers []ldap.Computer, ouFilter string, ous []string, flashes []Flash, palettePinned []PinnedEntry, currentView, csrfToken string) {
 	@baseV2("Computers") {
 		@topnavV2("/computers")
-
-		<main id="main-content" class="list-page" data-bulk-scope="computers" data-csrf={ csrfToken }>
+		<main
+			id="main-content"
+			class="list-page"
+			if directoryWritesAllowed(ctx) {
+				data-bulk-scope="computers"
+				data-csrf={ csrfToken }
+			}
+		>
 			<header class="list-page__head">
 				<div class="list-page__head-titles">
 					<h1 class="list-page__title">Computers</h1>
@@ -37,14 +43,14 @@ templ ComputersListV2(computers []ldap.Computer, ouFilter string, ous []string, 
 					@listGraphToggle("/computers", currentView, ComputersFilterQS(ouFilter))
 				</div>
 			</header>
-
 			@listFlashes(flashes)
-
 			<div class="list-page__filters" data-search-filter>
-				<label class="list-page__select-all" title="Select all computers currently visible in the list (after filtering)">
-					<input type="checkbox" data-select-all-visible aria-label="Select all visible computers"/>
-					<span>all</span>
-				</label>
+				if directoryWritesAllowed(ctx) {
+					<label class="list-page__select-all" title="Select all computers currently visible in the list (after filtering)">
+						<input type="checkbox" data-select-all-visible aria-label="Select all visible computers"/>
+						<span>all</span>
+					</label>
+				}
 				<input
 					type="search"
 					class="list-page__search"
@@ -65,10 +71,8 @@ templ ComputersListV2(computers []ldap.Computer, ouFilter string, ous []string, 
 					</a>
 				}
 			</div>
-
 			<div class={ listPanePaneClass(ous) }>
 				@ouRail("/computers", ous, ouFilter, computerOUHref)
-
 				<ul class="list-rows" data-search-list aria-label="Computers">
 					for _, cp := range computers {
 						@computerRowV2(cp)
@@ -77,27 +81,27 @@ templ ComputersListV2(computers []ldap.Computer, ouFilter string, ous []string, 
 						<li class="list-rows__empty">No computers match.</li>
 					}
 				</ul>
-
 				<aside class="drawer" id="drawer" aria-label="Detail">
 					<div class="drawer__empty">Select a computer to see details.</div>
 				</aside>
 			</div>
 		</main>
-
 		@paletteV2WithPinned(palettePinned)
 	}
 }
 
 templ computerRowV2(cp ldap.Computer) {
-	<li class={ computerRowClass(cp) } data-search-item data-search-text={ computerSearchText(cp) }>
-		<label class="list-row__check-wrap" aria-label={ "Select " + cp.CN() }>
-			<input
-				type="checkbox"
-				class="list-row__check"
-				data-bulk
-				value={ cp.DN() }
-			/>
-		</label>
+	<li class={ "list-row", templ.KV("list-row--selectable", directoryWritesAllowed(ctx)), templ.KV("list-row--disabled", !cp.Enabled) } data-search-item data-search-text={ computerSearchText(cp) }>
+		if directoryWritesAllowed(ctx) {
+			<label class="list-row__check-wrap" aria-label={ "Select " + cp.CN() }>
+				<input
+					type="checkbox"
+					class="list-row__check"
+					data-bulk
+					value={ cp.DN() }
+				/>
+			</label>
+		}
 		<a
 			class="list-row__link"
 			href={ computerDetailHref(cp) }
@@ -139,14 +143,6 @@ templ computerRowV2(cp ldap.Computer) {
 // computerRowClass applies the list-row--disabled modifier the same way
 // the user row does — dims the row and strike-throughs the CN for
 // disabled machines.
-func computerRowClass(cp ldap.Computer) string {
-	if cp.Enabled {
-		return "list-row list-row--selectable"
-	}
-
-	return "list-row list-row--selectable list-row--disabled"
-}
-
 // osKind bucketises a raw operatingSystem string into a family key the
 // template uses to pick a glyph. Keeps the matching lenient so minor
 // spelling variations still classify ("Windows Server 2022", "Windows
@@ -214,7 +210,6 @@ func osSummary(os, osVersion string) string {
 templ ComputerFullV2(vm ComputerDrawerVM, palettePinned []PinnedEntry) {
 	@baseV2PageScroll(vm.Computer.CN()) {
 		@topnavV2("/computers")
-
 		<main id="main-content" class="list-page list-page--single">
 			<div class="list-page__pane">
 				<aside class="drawer drawer--full" aria-label="Computer detail">
@@ -222,7 +217,6 @@ templ ComputerFullV2(vm ComputerDrawerVM, palettePinned []PinnedEntry) {
 				</aside>
 			</div>
 		</main>
-
 		@paletteV2WithPinned(palettePinned)
 	}
 }
@@ -253,9 +247,7 @@ templ computerDrawerContentsCtx(vm ComputerDrawerVM, inDrawer bool) {
 		</div>
 		@pinStarButton("computer", vm.Computer.DN(), vm.Pinned, vm.CSRFToken)
 	</header>
-
 	<p class="drawer__dn">{ vm.Computer.DN() }</p>
-
 	<section class="drawer__section">
 		<h3 class="drawer__section-title">Attributes</h3>
 		<dl class="drawer__kv">
@@ -315,7 +307,6 @@ templ computerDrawerContentsCtx(vm ComputerDrawerVM, inDrawer bool) {
 			}
 		</dl>
 	</section>
-
 	if !inDrawer || len(vm.Groups) > 0 {
 		<section class="drawer__section">
 			<h3 class="drawer__section-title">
@@ -334,25 +325,25 @@ templ computerDrawerContentsCtx(vm ComputerDrawerVM, inDrawer bool) {
 			}
 		</section>
 	}
-
-	<section class="drawer__section drawer__section--actions">
-		<h3 class="drawer__section-title">Actions</h3>
-		<div class="drawer__actions">
-			if vm.IsAD && vm.Computer.Enabled {
-				<form method="post" action="/computers/bulk?action=disable" data-confirm={ "Disable " + vm.Computer.CN() + "?" }>
+	if directoryWritesAllowed(ctx) {
+		<section class="drawer__section drawer__section--actions">
+			<h3 class="drawer__section-title">Actions</h3>
+			<div class="drawer__actions">
+				if vm.IsAD && vm.Computer.Enabled {
+					<form method="post" action="/computers/bulk?action=disable" data-confirm={ "Disable " + vm.Computer.CN() + "?" }>
+						<input type="hidden" name="csrf_token" value={ vm.CSRFToken }/>
+						<input type="hidden" name="target_dn" value={ vm.Computer.DN() }/>
+						<button type="submit" class="drawer__action drawer__action--warn">Disable</button>
+					</form>
+				}
+				<form method="post" action="/computers/bulk?action=delete" data-confirm={ "Delete " + vm.Computer.CN() + "? This cannot be undone." }>
 					<input type="hidden" name="csrf_token" value={ vm.CSRFToken }/>
 					<input type="hidden" name="target_dn" value={ vm.Computer.DN() }/>
-					<button type="submit" class="drawer__action drawer__action--warn">Disable</button>
+					<button type="submit" class="drawer__action drawer__action--danger">Delete</button>
 				</form>
-			}
-			<form method="post" action="/computers/bulk?action=delete" data-confirm={ "Delete " + vm.Computer.CN() + "? This cannot be undone." }>
-				<input type="hidden" name="csrf_token" value={ vm.CSRFToken }/>
-				<input type="hidden" name="target_dn" value={ vm.Computer.DN() }/>
-				<button type="submit" class="drawer__action drawer__action--danger">Delete</button>
-			</form>
-		</div>
-	</section>
-
+			</div>
+		</section>
+	}
 	<section class="drawer__section drawer__section--pivots">
 		<h3 class="drawer__section-title drawer__section-title--pivots">Pivot</h3>
 		<ul class="drawer__pivots">
@@ -372,8 +363,11 @@ templ computerDrawerContentsCtx(vm ComputerDrawerVM, inDrawer bool) {
 				</li>
 			}
 			<li>
-				<a class="drawer__pivot" href={ templ.URL("/graph?entity=" + url.QueryEscape(vm.Computer.DN())) }
-					title="View relationships">
+				<a
+					class="drawer__pivot"
+					href={ templ.URL("/graph?entity=" + url.QueryEscape(vm.Computer.DN())) }
+					title="View relationships"
+				>
 					<span class="drawer__pivot-icon" aria-hidden="true">@iconGraph()</span>
 					<span class="drawer__pivot-text">View relationships</span>
 				</a>

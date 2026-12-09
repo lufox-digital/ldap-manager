@@ -149,13 +149,7 @@ func setupFullTestApp(t *testing.T) (*App, *session.Store) {
 	// Admin-only password-expiry roster, mirroring production's
 	// RequireAdmin gate (see server.go).
 	protected.Get("/password-expiry", app.RequireAdmin(), app.handlePasswordExpiryV2)
-	// Bulk actions — registered BEFORE /<kind>/* so Fiber's wildcard
-	// doesn't swallow the exact /<kind>/bulk route.
-	protected.Post("/users/bulk", app.handleBulkUsers)
-	protected.Post("/groups/bulk", app.handleBulkGroups)
-	protected.Post("/computers/bulk", app.handleBulkComputers)
-	protected.Post("/users/*", app.userModifyHandler)
-	protected.Post("/groups/*", app.groupModifyHandler)
+	app.registerDirectoryWriteRoutes(protected)
 	// Pin / unpin — CSRF-free in the test harness so the handler tests
 	// exercise just the handler + store. Production wires these in the
 	// protected + CSRF group (see server.go).

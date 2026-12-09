@@ -32,8 +32,14 @@ type UserDrawerVM struct {
 templ UsersListV2(users []ldap.User, showDisabled bool, ouFilter string, lastLogon string, memberOfDN, memberOfCN string, ous []string, flashes []Flash, palettePinned []PinnedEntry, adminDNs map[string]struct{}, currentView, csrfToken string) {
 	@baseV2("Users") {
 		@topnavV2("/users")
-
-		<main id="main-content" class="list-page" data-bulk-scope="users" data-csrf={ csrfToken }>
+		<main
+			id="main-content"
+			class="list-page"
+			if directoryWritesAllowed(ctx) {
+				data-bulk-scope="users"
+				data-csrf={ csrfToken }
+			}
+		>
 			<header class="list-page__head">
 				<div class="list-page__head-titles">
 					<h1 class="list-page__title">Users</h1>
@@ -44,14 +50,14 @@ templ UsersListV2(users []ldap.User, showDisabled bool, ouFilter string, lastLog
 					@listGraphToggle("/users", currentView, UsersFilterQS(showDisabled, ouFilter, lastLogon, memberOfDN))
 				</div>
 			</header>
-
 			@listFlashes(flashes)
-
 			<div class="list-page__filters" data-search-filter>
-				<label class="list-page__select-all" title="Select all users currently visible in the list (after filtering)">
-					<input type="checkbox" data-select-all-visible aria-label="Select all visible users"/>
-					<span>all</span>
-				</label>
+				if directoryWritesAllowed(ctx) {
+					<label class="list-page__select-all" title="Select all users currently visible in the list (after filtering)">
+						<input type="checkbox" data-select-all-visible aria-label="Select all visible users"/>
+						<span>all</span>
+					</label>
+				}
 				<input
 					type="search"
 					class="list-page__search"
@@ -96,10 +102,8 @@ templ UsersListV2(users []ldap.User, showDisabled bool, ouFilter string, lastLog
 				@lastLogonChip(showDisabled, ouFilter, lastLogon, memberOfDN, "30d", "last 30d")
 				@lastLogonChip(showDisabled, ouFilter, lastLogon, memberOfDN, "never", "never logged in")
 			</div>
-
 			<div class={ listPanePaneClass(ous) }>
 				@ouRail("/users", ous, ouFilter, userOUHrefFactory(showDisabled, lastLogon, memberOfDN))
-
 				<ul class="list-rows" data-search-list aria-label="Users">
 					for _, u := range users {
 						@userRowV2(u, adminDNs)
@@ -108,13 +112,11 @@ templ UsersListV2(users []ldap.User, showDisabled bool, ouFilter string, lastLog
 						<li class="list-rows__empty">No users match.</li>
 					}
 				</ul>
-
 				<aside class="drawer" id="drawer" aria-label="Detail">
 					<div class="drawer__empty">Select a user to see details.</div>
 				</aside>
 			</div>
 		</main>
-
 		@paletteV2WithPinned(palettePinned)
 	}
 }
@@ -134,15 +136,17 @@ templ recencyLegend() {
 }
 
 templ userRowV2(u ldap.User, adminDNs map[string]struct{}) {
-	<li class={ userRowClass(u) } data-search-item data-search-text={ userSearchText(u) }>
-		<label class="list-row__check-wrap" aria-label={ "Select " + u.CN() }>
-			<input
-				type="checkbox"
-				class="list-row__check"
-				data-bulk
-				value={ u.DN() }
-			/>
-		</label>
+	<li class={ "list-row", templ.KV("list-row--selectable", directoryWritesAllowed(ctx)), templ.KV("list-row--disabled", !u.Enabled) } data-search-item data-search-text={ userSearchText(u) }>
+		if directoryWritesAllowed(ctx) {
+			<label class="list-row__check-wrap" aria-label={ "Select " + u.CN() }>
+				<input
+					type="checkbox"
+					class="list-row__check"
+					data-bulk
+					value={ u.DN() }
+				/>
+			</label>
+		}
 		<a
 			class="list-row__link"
 			href={ userDetailHref(u) }
@@ -188,14 +192,6 @@ templ userRowV2(u ldap.User, adminDNs map[string]struct{}) {
 // the row gets a modifier that the CSS uses to dim the content and
 // strike-through the primary name — so a busy list visually separates
 // disabled accounts from active ones at a glance.
-func userRowClass(u ldap.User) string {
-	if u.Enabled {
-		return "list-row list-row--selectable"
-	}
-
-	return "list-row list-row--selectable list-row--disabled"
-}
-
 func enabledAttr(enabled bool) string {
 	if enabled {
 		return "true"
@@ -300,7 +296,6 @@ func userSearchText(u ldap.User) string {
 templ UserFullV2(vm UserDrawerVM, palettePinned []PinnedEntry) {
 	@baseV2PageScroll(vm.User.CN()) {
 		@topnavV2("/users")
-
 		<main id="main-content" class="list-page list-page--single">
 			<div class="list-page__pane">
 				<aside class="drawer drawer--full" aria-label="User detail">
@@ -308,7 +303,6 @@ templ UserFullV2(vm UserDrawerVM, palettePinned []PinnedEntry) {
 				</aside>
 			</div>
 		</main>
-
 		@paletteV2WithPinned(palettePinned)
 	}
 }
@@ -339,13 +333,10 @@ templ userDrawerContentsCtx(vm UserDrawerVM, inDrawer bool) {
 		</div>
 		@pinStarButton("user", vm.User.DN(), vm.Pinned, vm.CSRFToken)
 	</header>
-
 	<p class="drawer__dn">{ vm.User.DN() }</p>
-
 	if vm.FlashError != "" {
 		<div class="drawer__flash drawer__flash--error" role="alert">{ vm.FlashError }</div>
 	}
-
 	<section class="drawer__section">
 		<h3 class="drawer__section-title">Attributes</h3>
 		<dl class="drawer__kv">
@@ -439,38 +430,39 @@ templ userDrawerContentsCtx(vm UserDrawerVM, inDrawer bool) {
 			}
 		</dl>
 	</section>
-
 	<section class="drawer__section">
 		<h3 class="drawer__section-title">
 			{ fmt.Sprintf("Groups · %d", len(vm.User.Groups)) }
 		</h3>
 		@userGroupSearch(len(vm.User.Groups))
-		@userAddGroupForm(vm)
+		if directoryWritesAllowed(ctx) {
+			@userAddGroupForm(vm)
+		}
 		if len(vm.User.Groups) == 0 {
 			<p class="drawer__empty-inline">None.</p>
 		} else {
 			@userGroupList(vm)
 		}
 	</section>
-
-	<section class="drawer__section drawer__section--actions">
-		<h3 class="drawer__section-title">Actions</h3>
-		<div class="drawer__actions">
-			if vm.IsAD && vm.User.Enabled {
-				<form method="post" action="/users/bulk?action=disable" data-confirm={ "Disable " + vm.User.CN() + "? The account can be re-enabled later." }>
+	if directoryWritesAllowed(ctx) {
+		<section class="drawer__section drawer__section--actions">
+			<h3 class="drawer__section-title">Actions</h3>
+			<div class="drawer__actions">
+				if vm.IsAD && vm.User.Enabled {
+					<form method="post" action="/users/bulk?action=disable" data-confirm={ "Disable " + vm.User.CN() + "? The account can be re-enabled later." }>
+						<input type="hidden" name="csrf_token" value={ vm.CSRFToken }/>
+						<input type="hidden" name="target_dn" value={ vm.User.DN() }/>
+						<button type="submit" class="drawer__action drawer__action--warn">Disable</button>
+					</form>
+				}
+				<form method="post" action="/users/bulk?action=delete" data-confirm={ "Delete " + vm.User.CN() + "? This cannot be undone." }>
 					<input type="hidden" name="csrf_token" value={ vm.CSRFToken }/>
 					<input type="hidden" name="target_dn" value={ vm.User.DN() }/>
-					<button type="submit" class="drawer__action drawer__action--warn">Disable</button>
+					<button type="submit" class="drawer__action drawer__action--danger">Delete</button>
 				</form>
-			}
-			<form method="post" action="/users/bulk?action=delete" data-confirm={ "Delete " + vm.User.CN() + "? This cannot be undone." }>
-				<input type="hidden" name="csrf_token" value={ vm.CSRFToken }/>
-				<input type="hidden" name="target_dn" value={ vm.User.DN() }/>
-				<button type="submit" class="drawer__action drawer__action--danger">Delete</button>
-			</form>
-		</div>
-	</section>
-
+			</div>
+		</section>
+	}
 	<section class="drawer__section drawer__section--pivots">
 		<h3 class="drawer__section-title drawer__section-title--pivots">Pivot</h3>
 		<ul class="drawer__pivots">
@@ -490,8 +482,11 @@ templ userDrawerContentsCtx(vm UserDrawerVM, inDrawer bool) {
 				</li>
 			}
 			<li>
-				<a class="drawer__pivot" href={ templ.URL("/graph?entity=" + url.QueryEscape(vm.User.DN())) }
-					title="View relationships">
+				<a
+					class="drawer__pivot"
+					href={ templ.URL("/graph?entity=" + url.QueryEscape(vm.User.DN())) }
+					title="View relationships"
+				>
 					<span class="drawer__pivot-icon" aria-hidden="true">@iconGraph()</span>
 					<span class="drawer__pivot-text">View relationships</span>
 				</a>
@@ -540,25 +535,27 @@ templ userGroupList(vm UserDrawerVM) {
 		for _, group := range vm.User.Groups {
 			<li class="drawer__tag-row">
 				<a class="drawer__tag" href={ groupDetailHref(group) } title={ group.DN() }>{ group.CN() }</a>
-				<form
-					class="drawer__tag-remove-form"
-					method="post"
-					action={ templ.SafeURL(userEditHref(vm.User.User)) }
-					hx-post={ userEditHref(vm.User.User) }
-					hx-target="closest .drawer"
-					hx-swap="innerHTML"
-				>
-					<input type="hidden" name="csrf_token" value={ vm.CSRFToken }/>
-					<input type="hidden" name="removegroup" value={ group.DN() }/>
-					<button
-						type="submit"
-						class="drawer__tag-remove"
-						aria-label={ "Remove " + vm.User.CN() + " from " + group.CN() }
-						title={ "Remove from " + group.CN() }
+				if directoryWritesAllowed(ctx) {
+					<form
+						class="drawer__tag-remove-form"
+						method="post"
+						action={ templ.SafeURL(userEditHref(vm.User.User)) }
+						hx-post={ userEditHref(vm.User.User) }
+						hx-target="closest .drawer"
+						hx-swap="innerHTML"
 					>
-						×
-					</button>
-				</form>
+						<input type="hidden" name="csrf_token" value={ vm.CSRFToken }/>
+						<input type="hidden" name="removegroup" value={ group.DN() }/>
+						<button
+							type="submit"
+							class="drawer__tag-remove"
+							aria-label={ "Remove " + vm.User.CN() + " from " + group.CN() }
+							title={ "Remove from " + group.CN() }
+						>
+							×
+						</button>
+					</form>
+				}
 			</li>
 		}
 	</ul>
@@ -637,40 +634,48 @@ func userGroupsListHref(u ldap.User) templ.SafeURL {
 // (full-page user detail), htmx still succeeds and the new fragment
 // replaces the detail drawer contents via the `closest .drawer` target.
 templ userKVEdit(u ldap.User, field, inputType, value, placeholder, csrfToken string) {
-	<form
-		class="kv-edit"
-		hx-post={ userEditHref(u) }
-		hx-target="closest .drawer"
-		hx-swap="innerHTML"
-		autocomplete="off"
-		data-bwignore
-		data-lpignore="true"
-		data-1p-ignore
-	>
-		<input type="hidden" name="csrf_token" value={ csrfToken }/>
-		<input type="hidden" name="field" value={ field }/>
-		<input
-			class="kv-edit__input"
-			name="value"
-			type={ inputType }
-			value={ value }
-			placeholder={ placeholder }
-			aria-label={ field }
+	if !directoryWritesAllowed(ctx) {
+		if value == "" {
+			{ placeholder }
+		} else {
+			{ value }
+		}
+	} else {
+		<form
+			class="kv-edit"
+			hx-post={ userEditHref(u) }
+			hx-target="closest .drawer"
+			hx-swap="innerHTML"
 			autocomplete="off"
-			autocorrect="off"
-			autocapitalize="off"
-			spellcheck="false"
-			data-1p-ignore
-			data-lpignore="true"
 			data-bwignore
-			data-form-type="other"
-		/>
-		<button class="kv-edit__save" type="submit" aria-label={ "Save " + field }>
-			<span class="kv-edit__save-glyph" aria-hidden="true">
-				@iconCheck()
-			</span>
-		</button>
-	</form>
+			data-lpignore="true"
+			data-1p-ignore
+		>
+			<input type="hidden" name="csrf_token" value={ csrfToken }/>
+			<input type="hidden" name="field" value={ field }/>
+			<input
+				class="kv-edit__input"
+				name="value"
+				type={ inputType }
+				value={ value }
+				placeholder={ placeholder }
+				aria-label={ field }
+				autocomplete="off"
+				autocorrect="off"
+				autocapitalize="off"
+				spellcheck="false"
+				data-1p-ignore
+				data-lpignore="true"
+				data-bwignore
+				data-form-type="other"
+			/>
+			<button class="kv-edit__save" type="submit" aria-label={ "Save " + field }>
+				<span class="kv-edit__save-glyph" aria-hidden="true">
+					@iconCheck()
+				</span>
+			</button>
+		</form>
+	}
 }
 
 // pinStarButton renders the pin/unpin toggle as a small form.

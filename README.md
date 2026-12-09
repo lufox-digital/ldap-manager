@@ -140,6 +140,7 @@ the full list.
 | `LDAP_BASE_DN`           | `--base-dn`           | (required)                          | Base DN for LDAP searches                                  |
 | `LDAP_IS_AD`             | `--active-directory`  | `false`                             | Enable Active Directory mode                               |
 | `LDAP_READONLY_USER`     | `--readonly-user`     |                                     | Service account DN for background cache                    |
+| `LDAP_READ_ONLY_MODE`    | `--read-only-mode`    | `false`                             | Disable all LDAP writes through the web app                |
 | `LDAP_READONLY_PASSWORD` | `--readonly-password` |                                     | Service account password                                   |
 | `LDAP_ADMIN_GROUP`       | `--admin-group`       |                                     | Group DN whose members may view the password-expiry roster |
 | `LDAP_TLS_SKIP_VERIFY`   | `--tls-skip-verify`   | `false`                             | Skip TLS certificate verification                          |
