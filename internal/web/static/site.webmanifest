@@ -1,6 +1,6 @@
 {
-  "name": "",
-  "short_name": "",
+  "name": "LDAP Manager",
+  "short_name": "LDAP Manager",
   "icons": [
     {
       "src": "/android-chrome-192x192.png",
