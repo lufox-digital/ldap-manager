@@ -103,16 +103,28 @@ func TestLufoxPresetStatusMarkers(t *testing.T) {
 
 	// Dark theme: the markers on a hovered or focused row, whose tint app.css
 	// sets as color-mix(in oklab, var(--accent) N%, var(--bg-subtle)).
-	dark := merge(light, tokensFromBlocks(string(brand), reLufoxDarkBlock))
+	dark := merge(parseTokens(string(app), ""), parseTokens(string(app), "dark"), light,
+		tokensFromBlocks(string(brand), reLufoxDarkBlock))
 	hover := darkRowHover(t, string(app), dark)
-	for name, re := range map[string]*regexp.Regexp{
-		"recent square": regexp.MustCompile(`\[data-theme="dark"\] \.list-row__dot\[data-recency="recent"\] \{\s*background: (#[0-9a-fA-F]{6});`),
-		"fresh dot":     regexp.MustCompile(`(?m)^\.list-row__dot\[data-recency="fresh"\]\s*\{ background: (#[0-9a-fA-F]{6});`),
-		"admin shield":  regexp.MustCompile(`(?s)\n\.list-row__admin \{[^}]*?color: (#[0-9a-fA-F]{6});`),
+	// Each marker: the preset's dark override if brand.css has one, else the
+	// stock colour in app.css.
+	for name, res := range map[string][2]*regexp.Regexp{
+		"recent square": {
+			regexp.MustCompile(`\[data-theme="dark"\] \.list-row__dot\[data-recency="recent"\] \{\s*background: (#[0-9a-fA-F]{6});`),
+			regexp.MustCompile(`(?m)^\.list-row__dot\[data-recency="recent"\]\s*\{ background: (#[0-9a-fA-F]{6});`),
+		},
+		"fresh dot": {
+			regexp.MustCompile(`\[data-theme="dark"\] \.list-row__dot\[data-recency="fresh"\] \{\s*background: (#[0-9a-fA-F]{6});`),
+			regexp.MustCompile(`(?m)^\.list-row__dot\[data-recency="fresh"\]\s*\{ background: (#[0-9a-fA-F]{6});`),
+		},
+		"admin shield": {
+			regexp.MustCompile(`\[data-theme="dark"\] \.list-row__admin \{\s*color: (#[0-9a-fA-F]{6});`),
+			regexp.MustCompile(`(?s)\n\.list-row__admin \{[^}]*?[;{]\s*color: (#[0-9a-fA-F]{6});`),
+		},
 	} {
-		m := re.FindStringSubmatch(string(brand))
+		m := res[0].FindStringSubmatch(string(brand))
 		if m == nil {
-			m = re.FindStringSubmatch(string(app))
+			m = res[1].FindStringSubmatch(string(app))
 		}
 		if m == nil {
 			t.Errorf("%s: colour not found in brand.css or app.css", name)
@@ -176,8 +188,13 @@ func darkRowHover(t *testing.T, app string, tokens map[string][3]int) [3]int {
 		t.Fatal("app.css: dark row hover rule not found; the pattern no longer matches")
 	}
 	pct, _ := strconv.Atoi(m[2])
+	a, okA := tokens[m[1]]
+	b, okB := tokens[m[3]]
+	if !okA || !okB {
+		t.Fatalf("dark row hover: token %s or %s has no value", m[1], m[3])
+	}
 
-	return mixOKLab(tokens[m[1]], tokens[m[3]], float64(pct)/100)
+	return mixOKLab(a, b, float64(pct)/100)
 }
 
 // TestOKLabRoundTrip pins the OKLab matrices: a colour converted there and
@@ -186,6 +203,14 @@ func TestOKLabRoundTrip(t *testing.T) {
 	for _, c := range [][3]int{{255, 255, 255}, {0, 0, 0}, {37, 99, 235}, {31, 34, 40}, {217, 119, 6}} {
 		if got := fromOKLab(toOKLab(c)); got != c {
 			t.Errorf("round trip of %v = %v", c, got)
+		}
+	}
+	// A fixed reference value pins the coefficients themselves: sRGB red
+	// is (0.62796, 0.22486, 0.12585) in Ottosson's definition.
+	want := [3]float64{0.62796, 0.22486, 0.12585}
+	for i, v := range toOKLab([3]int{255, 0, 0}) {
+		if math.Abs(v-want[i]) > 1e-4 {
+			t.Errorf("toOKLab(red)[%d] = %.5f, want %.5f", i, v, want[i])
 		}
 	}
 }
