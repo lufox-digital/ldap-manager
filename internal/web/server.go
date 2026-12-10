@@ -143,7 +143,19 @@ func createFiberApp(opts *options.Opts) *fiber.App {
 	})
 	setupMiddleware(f)
 
+	f.Use(brandMiddleware(templates.Brand(opts.UIBrand)))
+
 	return f
+}
+
+// brandMiddleware puts the operator's UI brand (--ui-brand) into every
+// request context, where the templates read it (templates.WithBrand).
+func brandMiddleware(brand templates.Brand) fiber.Handler {
+	return func(c fiber.Ctx) error {
+		c.SetContext(templates.WithBrand(c.Context(), brand))
+
+		return c.Next()
+	}
 }
 
 // serviceAccountLDAPConfig is the configuration of the long-lived service

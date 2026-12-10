@@ -1,0 +1,422 @@
+/*
+ * Lufox Digital preset (UI_BRAND=lufox). Loaded after app.css only when the
+ * preset is on; every rule is scoped to :root[data-brand="lufox"], so the
+ * default look does not change.
+ *
+ * Tokens follow the lufox-branding skill (colors.md): light = ink on the
+ * beige page surface, dark = beige ink on the anthracite surface. Text
+ * pairs stay at WCAG AAA (7:1), checked by TestAppCSSContrastLufoxPreset.
+ * Brand blue is the focus ring only: white on #2563EB is 5.17:1, below the
+ * AAA target of ADR 0004, so filled buttons use ink instead.
+ *
+ * Fonts are self-hosted (style-src/font-src 'self'): Manrope for headings,
+ * IBM Plex Sans for text, IBM Plex Mono for DNs. Sources: SOURCES.md.
+ */
+
+@font-face {
+  font-family: "Manrope Variable";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 200 800;
+  src: url("fonts/manrope-latin-ext-wght-normal.woff2") format("woff2-variations");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "Manrope Variable";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 200 800;
+  src: url("fonts/manrope-latin-wght-normal.woff2") format("woff2-variations");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "IBM Plex Sans Variable";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 700;
+  src: url("fonts/ibm-plex-sans-latin-ext-wght-normal.woff2") format("woff2-variations");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "IBM Plex Sans Variable";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 700;
+  src: url("fonts/ibm-plex-sans-latin-wght-normal.woff2") format("woff2-variations");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 400;
+  src: url("fonts/ibm-plex-mono-latin-ext-400-normal.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 400;
+  src: url("fonts/ibm-plex-mono-latin-400-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+/* ──────────────────────────── tokens ──────────────────────────── */
+
+:root[data-brand="lufox"] {
+  --bg: #f5f3ee;             /* surface-100 */
+  --bg-subtle: #ffffff;      /* surface-000: cards, panes */
+  --fg: #15171c;             /* ink: 16.2:1 on --bg, 17.9:1 on --bg-subtle */
+  --fg-muted: #3d4048;       /* ink-muted: 9.4:1 / 10.4:1 */
+  --border: #dad9d5;         /* line (#15171C at 12 %) on surface-100 */
+  --border-strong: #9a9da4;
+  --border-control: #5f626a; /* ink-subtle: 5.5:1 / 6.1:1 (≥3:1, WCAG 1.4.11) */
+  --focus-ring: #2563eb;     /* brand blue: 4.7:1 / 5.2:1 */
+  --accent: #15171c;
+  --accent-fg: #ffffff;      /* 17.9:1 */
+
+  --graph-edge: #5f626a;
+  --graph-edge-focus: #15171c;
+  --graph-node-border: #3d4048;
+  --graph-node-focus-ring: #2563eb;
+  --graph-node-bg-user: #f5f3ee;
+  --graph-node-bg-group: #e6e3dc;
+  --graph-node-bg-computer: #d9d6cf;
+  --graph-node-bg-ou: #efede8;
+
+  --font-sans: "IBM Plex Sans Variable", "IBM Plex Sans", system-ui, sans-serif;
+  --font-heading: "Manrope Variable", Manrope, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+  --pico-font-family: var(--font-sans);
+
+  /* 4 px for controls and cards; no shadows (brand rule). */
+  --radius-sm: 4px;
+  --radius-md: 4px;
+  --radius-lg: 4px;
+  --radius-xl: 4px;
+  --radius-pill: 4px;
+  --pico-border-radius: 4px;
+  --pico-box-shadow: none;
+  --pico-card-box-shadow: none;
+  --pico-card-sectioning-background-color: var(--bg-subtle);
+}
+
+:root[data-brand="lufox"][data-theme="dark"] {
+  --bg: #15171c;             /* surface-100 (dark) */
+  --bg-subtle: #1f2228;      /* surface-000 (dark) */
+  --fg: #f5f3ee;             /* 16.2:1 / 14.4:1 */
+  --fg-muted: #c5c7cc;       /* 10.6:1 / 9.4:1 */
+  --border: #393a3e;         /* line (#F5F3EE at 16 %) on surface-100 */
+  --border-strong: #5f626a;
+  --border-control: #9a9da4; /* 6.6:1 / 5.9:1 */
+  --focus-ring: #60a5fa;     /* brand-blue-light, dark surfaces only */
+  --accent: #f5f3ee;
+  --accent-fg: #15171c;      /* 16.2:1 */
+
+  --graph-edge: #9a9da4;
+  --graph-edge-focus: #f5f3ee;
+  --graph-node-border: #c5c7cc;
+  --graph-node-focus-ring: #60a5fa;
+  /* The light block above has the same specificity as app.css's dark
+   * block and comes later, so every token it sets needs a dark value. */
+  --graph-node-bg-user: #1f2228;
+  --graph-node-bg-group: #2b2e35;
+  --graph-node-bg-computer: #393a3e;
+  --graph-node-bg-ou: #15171c;
+
+  --font-heading: "Manrope Variable", Manrope, "Helvetica Neue", Arial, sans-serif;
+  --radius-sm: 4px;
+  --radius-md: 4px;
+  --radius-lg: 4px;
+  --radius-xl: 4px;
+  --radius-pill: 4px;
+}
+
+/* ──────────────────────────── logo ──────────────────────────── */
+
+:root[data-brand="lufox"] .topnav__logo {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.625rem;
+  font-family: var(--font-heading);
+  font-weight: 700;
+}
+
+:root[data-brand="lufox"] .topnav__brand-logo {
+  height: 1.25rem;
+  width: auto;
+}
+
+:root[data-brand="lufox"] .login-card__brand {
+  display: flex;
+  justify-content: center;
+  margin: 0 auto 0.5rem;
+}
+
+:root[data-brand="lufox"] .login-card__brand-logo {
+  height: 2.5rem;
+  width: auto;
+}
+
+:root[data-brand="lufox"] .brand-logo--dark,
+:root[data-brand="lufox"][data-theme="dark"] .brand-logo--light {
+  display: none;
+}
+
+:root[data-brand="lufox"][data-theme="dark"] .brand-logo--dark {
+  display: inline-block;
+}
+
+/* ──────────────────────────── headings ──────────────────────────── */
+
+:root[data-brand="lufox"] :where(h1, h2, h3) {
+  font-family: var(--font-heading);
+  letter-spacing: -0.01em;
+}
+
+/* ──────────────────────────── footer ──────────────────────────── */
+
+/* Dark surface in both themes (brand rule); text pairs ≥7:1 on #15171C. */
+:root[data-brand="lufox"] .brand-footer {
+  flex: 0 0 auto;
+  margin-top: auto;          /* bottom of the viewport on short pages */
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1.5rem;
+  padding: 0.75rem 1.5rem;
+  background: #15171c;
+  color: #c5c7cc;            /* 10.6:1 */
+  font-size: 0.875rem;
+}
+
+:root[data-brand="lufox"] .brand-footer__name {
+  margin: 0;
+  color: #c5c7cc;
+}
+
+:root[data-brand="lufox"] .brand-footer__links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.25rem;
+}
+
+:root[data-brand="lufox"] .brand-footer a {
+  color: #f5f3ee;            /* 16.2:1 */
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+:root[data-brand="lufox"] .brand-footer a:hover {
+  color: #60a5fa;            /* 7.05:1, brand-blue-light on dark */
+}
+
+:root[data-brand="lufox"] .brand-footer a:focus-visible {
+  outline: 2px solid #60a5fa;
+  outline-offset: 3px;
+}
+
+/* ───────── generated: overrides of app.css rules the preset replaces ─────────
+ * Dark-theme personality (monospace chrome, lowercase labels, prompt glyphs,
+ * caret blink) is switched off, non-inset shadows are removed, and fixed
+ * radii become 4 px. Status dots keep their round shape. Built from app.css
+ * selectors so each override has one more attribute than the rule it
+ * replaces. */
+
+:root[data-brand="lufox"][data-theme="dark"] body,
+:root[data-brand="lufox"][data-theme="dark"] html,
+:root[data-brand="lufox"][data-theme="dark"] button,
+:root[data-brand="lufox"][data-theme="dark"] input,
+:root[data-brand="lufox"][data-theme="dark"] select,
+:root[data-brand="lufox"][data-theme="dark"] textarea,
+:root[data-brand="lufox"][data-theme="dark"] .palette,
+:root[data-brand="lufox"][data-theme="dark"] .palette__input,
+:root[data-brand="lufox"][data-theme="dark"] .palette__footer,
+:root[data-brand="lufox"][data-theme="dark"] .topnav,
+:root[data-brand="lufox"][data-theme="dark"] .topnav-secondary,
+:root[data-brand="lufox"][data-theme="dark"] .home,
+:root[data-brand="lufox"][data-theme="dark"] .list-page,
+:root[data-brand="lufox"][data-theme="dark"] .drawer {
+  font-family: var(--font-sans);
+}
+
+:root[data-brand="lufox"] .login-card,
+:root[data-brand="lufox"] .login-card input[type="text"],
+:root[data-brand="lufox"] .login-card input[type="password"],
+:root[data-brand="lufox"] .login-card button[type="submit"],
+:root[data-brand="lufox"] .flash,
+:root[data-brand="lufox"] .error-card,
+:root[data-brand="lufox"] .icon-btn,
+:root[data-brand="lufox"] .icon-btn.icon-btn,
+:root[data-brand="lufox"] .skip-link,
+:root[data-brand="lufox"] .topnav__cmdk,
+:root[data-brand="lufox"] .topnav__cmdk kbd,
+:root[data-brand="lufox"] summary.topnav-secondary__summary,
+:root[data-brand="lufox"] .topnav-secondary__link,
+:root[data-brand="lufox"] .home__search,
+:root[data-brand="lufox"] .home__search kbd,
+:root[data-brand="lufox"] .home__quick-card,
+:root[data-brand="lufox"] .home__list-item,
+:root[data-brand="lufox"] .home__list-type,
+:root[data-brand="lufox"] .palette__esc,
+:root[data-brand="lufox"] .palette__item,
+:root[data-brand="lufox"] .palette__type,
+:root[data-brand="lufox"] .palette__footer kbd,
+:root[data-brand="lufox"] .list-page__select-all,
+:root[data-brand="lufox"] .list-page__search,
+:root[data-brand="lufox"] input[type="search"].list-page__search,
+:root[data-brand="lufox"] input[type="text"].list-page__search,
+:root[data-brand="lufox"] .filter-chip,
+:root[data-brand="lufox"] .list-page__rail,
+:root[data-brand="lufox"] .list-page__rail-chip,
+:root[data-brand="lufox"] .list-row__link,
+:root[data-brand="lufox"] .list-row__badge,
+:root[data-brand="lufox"] .list-row__count,
+:root[data-brand="lufox"] .drawer,
+:root[data-brand="lufox"] .drawer__tag,
+:root[data-brand="lufox"] .drawer__tag-remove,
+:root[data-brand="lufox"] .drawer__flash,
+:root[data-brand="lufox"] .list-page__flash,
+:root[data-brand="lufox"] .drawer__badge,
+:root[data-brand="lufox"] .drawer__add-input,
+:root[data-brand="lufox"] input.drawer__add-input.drawer__add-input,
+:root[data-brand="lufox"] .drawer__add-submit,
+:root[data-brand="lufox"] .drawer__add-submit.drawer__add-submit,
+:root[data-brand="lufox"] .drawer__action,
+:root[data-brand="lufox"] .drawer__pivot,
+:root[data-brand="lufox"] .pin-star,
+:root[data-brand="lufox"] .bulk-bar__action,
+:root[data-brand="lufox"] .bulk-bar__cancel,
+:root[data-brand="lufox"] .kv-edit__input,
+:root[data-brand="lufox"] input.kv-edit__input,
+:root[data-brand="lufox"] .kv-edit__save,
+:root[data-brand="lufox"] button.kv-edit__save,
+:root[data-brand="lufox"][data-theme="dark"] .login-card,
+:root[data-brand="lufox"][data-theme="dark"] .home__search,
+:root[data-brand="lufox"][data-theme="dark"] .drawer,
+:root[data-brand="lufox"][data-theme="dark"] .list-page__rail,
+:root[data-brand="lufox"][data-theme="dark"] .palette,
+:root[data-brand="lufox"][data-theme="dark"] .icon-btn,
+:root[data-brand="lufox"][data-theme="dark"] .topnav__cmdk,
+:root[data-brand="lufox"][data-theme="dark"] .filter-chip,
+:root[data-brand="lufox"][data-theme="dark"] .drawer__pivot,
+:root[data-brand="lufox"][data-theme="dark"] .drawer__tag,
+:root[data-brand="lufox"][data-theme="dark"] .list-row__link,
+:root[data-brand="lufox"][data-theme="dark"] .home__list-item,
+:root[data-brand="lufox"][data-theme="dark"] .palette__item,
+:root[data-brand="lufox"][data-theme="dark"] .list-page__search,
+:root[data-brand="lufox"][data-theme="dark"] .login-card button[type="submit"],
+:root[data-brand="lufox"][data-theme="dark"] .flash,
+:root[data-brand="lufox"][data-theme="dark"] .drawer__badge,
+:root[data-brand="lufox"][data-theme="dark"] .list-row__badge,
+:root[data-brand="lufox"][data-theme="dark"] .home__list-type,
+:root[data-brand="lufox"][data-theme="dark"] .palette__type,
+:root[data-brand="lufox"][data-theme="dark"] .palette__footer kbd,
+:root[data-brand="lufox"][data-theme="dark"] .palette__esc,
+:root[data-brand="lufox"][data-theme="dark"] .pin-star,
+:root[data-brand="lufox"][data-theme="dark"] .kv-edit__save,
+:root[data-brand="lufox"][data-theme="dark"] .bulk-bar,
+:root[data-brand="lufox"][data-theme="dark"] .bulk-bar__action,
+:root[data-brand="lufox"][data-theme="dark"] .bulk-bar__cancel,
+:root[data-brand="lufox"] .graph-canvas,
+:root[data-brand="lufox"] .graph-segmented,
+:root[data-brand="lufox"] .list-table-filter__input {
+  border-radius: 4px;
+}
+
+:root[data-brand="lufox"] .palette,
+:root[data-brand="lufox"] .bulk-bar {
+  border-radius: 4px;
+  box-shadow: none;
+}
+
+:root[data-brand="lufox"] .drawer__section--pivots,
+:root[data-brand="lufox"][data-theme="dark"] .list-row__dot[data-enabled="true"]:not([data-recency]),
+:root[data-brand="lufox"][data-theme="dark"] .login-card input:focus-visible,
+:root[data-brand="lufox"][data-theme="dark"] .list-page__search:focus-visible,
+:root[data-brand="lufox"][data-theme="dark"] .palette__input:focus-visible {
+  box-shadow: none;
+}
+
+:root[data-brand="lufox"][data-theme="dark"] {
+  --pico-font-family: var(--font-sans);
+}
+
+:root[data-brand="lufox"][data-theme="dark"] .home__greet::after {
+  content: none;
+  animation: none;
+}
+
+:root[data-brand="lufox"][data-theme="dark"] .palette__icon,
+:root[data-brand="lufox"][data-theme="dark"] .home__search > :first-child,
+:root[data-brand="lufox"][data-theme="dark"] .topnav__cmdk > :first-child {
+  animation: none;
+}
+
+:root[data-brand="lufox"][data-theme="dark"] .list-row__primary::before,
+:root[data-brand="lufox"][data-theme="dark"] .home__list-link::before,
+:root[data-brand="lufox"][data-theme="dark"] .home__greet::before,
+:root[data-brand="lufox"][data-theme="dark"] .list-page__title::before,
+:root[data-brand="lufox"][data-theme="dark"] .drawer__head .drawer__title::before,
+:root[data-brand="lufox"][data-theme="dark"] .drawer__section-title::before,
+:root[data-brand="lufox"][data-theme="dark"] .home__heading::before,
+:root[data-brand="lufox"][data-theme="dark"] .list-page__rail-title::before,
+:root[data-brand="lufox"][data-theme="dark"] .palette__group-header::before {
+  content: none;
+}
+
+:root[data-brand="lufox"][data-theme="dark"] .login-card input {
+  border-radius: var(--radius-md);
+}
+
+:root[data-brand="lufox"][data-theme="dark"] .topnav__cmdk,
+:root[data-brand="lufox"][data-theme="dark"] .topnav__cmdk-label,
+:root[data-brand="lufox"][data-theme="dark"] .topnav-secondary__link,
+:root[data-brand="lufox"][data-theme="dark"] .list-page__title,
+:root[data-brand="lufox"][data-theme="dark"] .list-page__count,
+:root[data-brand="lufox"][data-theme="dark"] .home__heading,
+:root[data-brand="lufox"][data-theme="dark"] .home__lede,
+:root[data-brand="lufox"][data-theme="dark"] .home__list-empty,
+:root[data-brand="lufox"][data-theme="dark"] .home__list-type,
+:root[data-brand="lufox"][data-theme="dark"] .drawer__section-title,
+:root[data-brand="lufox"][data-theme="dark"] .drawer__kv dt,
+:root[data-brand="lufox"][data-theme="dark"] .drawer__empty,
+:root[data-brand="lufox"][data-theme="dark"] .drawer__empty-inline,
+:root[data-brand="lufox"][data-theme="dark"] .list-rows__empty,
+:root[data-brand="lufox"][data-theme="dark"] .filter-chip,
+:root[data-brand="lufox"][data-theme="dark"] .list-row__badge,
+:root[data-brand="lufox"][data-theme="dark"] .list-row__secondary,
+:root[data-brand="lufox"][data-theme="dark"] .palette__group-header,
+:root[data-brand="lufox"][data-theme="dark"] .palette__input::placeholder,
+:root[data-brand="lufox"][data-theme="dark"] .palette__empty,
+:root[data-brand="lufox"][data-theme="dark"] .palette__type,
+:root[data-brand="lufox"][data-theme="dark"] .palette__esc,
+:root[data-brand="lufox"][data-theme="dark"] .palette__footer,
+:root[data-brand="lufox"][data-theme="dark"] .bulk-bar__count,
+:root[data-brand="lufox"][data-theme="dark"] .bulk-bar__action,
+:root[data-brand="lufox"][data-theme="dark"] .bulk-bar__cancel,
+:root[data-brand="lufox"][data-theme="dark"] .drawer__pivot,
+:root[data-brand="lufox"][data-theme="dark"] .app-footer,
+:root[data-brand="lufox"][data-theme="dark"] label,
+:root[data-brand="lufox"][data-theme="dark"] button[type="submit"],
+:root[data-brand="lufox"][data-theme="dark"] .list-page__search::placeholder,
+:root[data-brand="lufox"][data-theme="dark"] .topnav-secondary__link--active {
+  text-transform: none;
+}
+
+:root[data-brand="lufox"] .graph-segmented__option:first-child {
+  border-top-left-radius: 4px;
+  border-bottom-left-radius: 4px;
+}
+
+:root[data-brand="lufox"] .graph-segmented__option:last-child {
+  border-top-right-radius: 4px;
+  border-bottom-right-radius: 4px;
+}

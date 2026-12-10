@@ -19,15 +19,26 @@ package templates
 // desktop-app feel where only the rail/list/drawer own the scroll.
 templ baseV2Shell(title string, pageScroll bool) {
 	<!DOCTYPE html>
-	<html lang="en" data-theme="light" data-density="compact">
+	<html
+		lang="en"
+		data-theme="light"
+		data-density="compact"
+		if isLufox(ctx) {
+			data-brand="lufox"
+		}
+	>
 		<head>
 			<meta charset="UTF-8"/>
 			<meta name="viewport" content="width=device-width, initial-scale=1"/>
 			<title>{ title } · LDAP Manager</title>
 
-			<link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32x32.png"/>
-			<link rel="icon" type="image/png" sizes="16x16" href="/static/favicon-16x16.png"/>
-			<link rel="icon" type="image/x-icon" href="/static/favicon.ico"/>
+			if isLufox(ctx) {
+				<link rel="icon" type="image/svg+xml" href="/static/brand/lufox/lufox_kopf_blau-favicon.svg"/>
+			} else {
+				<link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32x32.png"/>
+				<link rel="icon" type="image/png" sizes="16x16" href="/static/favicon-16x16.png"/>
+				<link rel="icon" type="image/x-icon" href="/static/favicon.ico"/>
+			}
 			<link rel="manifest" href="/static/site.webmanifest"/>
 			// htmx injects a <style> block for its request indicators unless
 			// told not to; the CSP (style-src 'self') blocks that block and
@@ -36,6 +47,9 @@ templ baseV2Shell(title string, pageScroll bool) {
 
 			<link rel="stylesheet" href="/static/vendor/pico.min.css"/>
 			<link rel="stylesheet" href="/static/app.css"/>
+			if isLufox(ctx) {
+				<link rel="stylesheet" href="/static/brand/lufox/brand.css"/>
+			}
 
 			// Pre-paint: runs synchronously in <head> before body, so the
 			// matching data-* attributes are in place before first layout.
@@ -43,6 +57,9 @@ templ baseV2Shell(title string, pageScroll bool) {
 		</head>
 		<body class={ bodyClass(pageScroll) }>
 			{ children... }
+			if isLufox(ctx) {
+				@lufoxFooter()
+			}
 			// Deferred: handlers wire up after DOM parse.
 			<script defer src="/static/vendor/htmx.min.js"></script>
 			<script defer src="/static/js/v2-toggles.js"></script>
