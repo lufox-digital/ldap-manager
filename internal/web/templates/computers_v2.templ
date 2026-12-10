@@ -77,7 +77,7 @@ templ ComputersListV2(computers []ldap.Computer, ouFilter string, ous []string, 
 					}
 				</ul>
 
-				<aside class="drawer" id="drawer" aria-live="polite" aria-label="Detail">
+				<aside class="drawer" id="drawer" aria-label="Detail">
 					<div class="drawer__empty">Select a computer to see details.</div>
 				</aside>
 			</div>
@@ -240,7 +240,11 @@ templ computerDrawerContentsCtx(vm ComputerDrawerVM, inDrawer bool) {
 		data-recent-cn={ vm.Computer.CN() }
 	>
 		<div class="drawer__title-wrap">
-			<h2 class="drawer__title">{ vm.Computer.CN() }</h2>
+			if inDrawer {
+				<h2 class="drawer__title" tabindex="-1">{ vm.Computer.CN() }</h2>
+			} else {
+				<h1 class="drawer__title">{ vm.Computer.CN() }</h1>
+			}
 			<p class="drawer__sub">{ vm.Computer.SAMAccountName }</p>
 		</div>
 		@pinStarButton("computer", vm.Computer.DN(), vm.Pinned, vm.CSRFToken)

@@ -55,6 +55,16 @@ func TestAppCSSContrastAAA(t *testing.T) {
 		{"dark", "--graph-edge", "--bg", 3.0},
 		{"dark", "--graph-edge-focus", "--bg", 7.0},
 		{"dark", "--graph-node-border", "--bg", 7.0},
+		// Form-control borders and the focus ring are non-text UI that
+		// identifies a control or shows focus: 3:1 (WCAG 1.4.11).
+		{"light", "--border-control", "--bg", 3.0},
+		{"light", "--border-control", "--bg-subtle", 3.0},
+		{"light", "--focus-ring", "--bg", 3.0},
+		{"light", "--focus-ring", "--bg-subtle", 3.0},
+		{"dark", "--border-control", "--bg", 3.0},
+		{"dark", "--border-control", "--bg-subtle", 3.0},
+		{"dark", "--focus-ring", "--bg", 3.0},
+		{"dark", "--focus-ring", "--bg-subtle", 3.0},
 	}
 
 	for _, p := range pairs {

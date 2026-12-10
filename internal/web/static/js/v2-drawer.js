@@ -22,13 +22,62 @@
     }
   }
 
-  // When htmx swaps the drawer target, read the freshly-inserted head.
+  // The element that loaded the drawer (a list-row link), so Escape inside
+  // the drawer can hand focus back to it.
+  var drawerOpener = null;
+
+  // When htmx swaps the drawer target, read the freshly-inserted head and
+  // move focus to the drawer heading. Without this, keyboard focus stays on
+  // the row link and a keyboard user has to tab through every remaining
+  // row to reach the drawer (WCAG 2.4.3).
   document.body.addEventListener("htmx:afterSwap", function (ev) {
     var target = ev.detail && ev.detail.target;
     if (!target) return;
     if (target.id !== "drawer") return;
     var head = target.querySelector("[data-recent-type]");
     recordRecentFromHead(head);
+    // Only a swap started from outside the drawer (a list row) loads a new
+    // entry and moves focus; an element inside the old drawer content is
+    // detached by now, and a swap it caused leaves focus where it is.
+    var opener = ev.detail.requestConfig && ev.detail.requestConfig.elt;
+    if (!opener || !document.body.contains(opener) || target.contains(opener)) return;
+    drawerOpener = opener;
+    var title = target.querySelector(".drawer__title[tabindex]");
+    if (title) title.focus();
+  });
+
+  // The pivots bar is sticky at the bottom of the drawer. When focus lands
+  // on a control the bar covers (the Delete button above it, say), scroll
+  // the control clear of the bar, so the focused element is not hidden
+  // (WCAG 2.4.11, 2.4.12). The bar's height depends on density and on
+  // how many pivots an entry has, so this is measured, not a fixed
+  // scroll-padding.
+  document.addEventListener("focusin", function (ev) {
+    var el = ev.target;
+    if (!(el instanceof Element)) return;
+    var drawer = el.closest(".drawer");
+    if (!drawer) return;
+    var bar = drawer.querySelector(".drawer__section--pivots");
+    if (!bar || bar.contains(el)) return;
+    var barTop = bar.getBoundingClientRect().top;
+    var rect = el.getBoundingClientRect();
+    var overlap = rect.bottom + 8 - barTop;
+    if (overlap <= 0 || rect.top >= barTop + bar.offsetHeight) return;
+    if (drawer.scrollHeight > drawer.clientHeight) {
+      drawer.scrollBy({ top: overlap });
+    } else {
+      window.scrollBy({ top: overlap });
+    }
+  });
+
+  document.addEventListener("keydown", function (ev) {
+    if (ev.key !== "Escape" || ev.defaultPrevented) return;
+    var drawer = document.getElementById("drawer");
+    if (!drawer || !drawer.contains(document.activeElement)) return;
+    if (drawerOpener && document.body.contains(drawerOpener)) {
+      ev.preventDefault();
+      drawerOpener.focus();
+    }
   });
 
   // On full-page detail view, also record on load.

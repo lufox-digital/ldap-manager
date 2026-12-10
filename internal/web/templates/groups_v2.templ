@@ -95,7 +95,7 @@ templ GroupsListV2(groups []ldap.Group, ouFilter, memberDN, memberCN string, ous
 					}
 				</ul>
 
-				<aside class="drawer" id="drawer" aria-live="polite" aria-label="Detail">
+				<aside class="drawer" id="drawer" aria-label="Detail">
 					<div class="drawer__empty">Select a group to see details.</div>
 				</aside>
 			</div>
@@ -177,7 +177,11 @@ templ groupDrawerContentsCtx(vm GroupDrawerVM, inDrawer bool) {
 		data-recent-cn={ vm.Group.CN() }
 	>
 		<div class="drawer__title-wrap">
-			<h2 class="drawer__title">{ vm.Group.CN() }</h2>
+			if inDrawer {
+				<h2 class="drawer__title" tabindex="-1">{ vm.Group.CN() }</h2>
+			} else {
+				<h1 class="drawer__title">{ vm.Group.CN() }</h1>
+			}
 			<p class="drawer__sub">{ fmt.Sprintf("%d members", len(vm.Group.Members)) }</p>
 		</div>
 		@pinStarButton("group", vm.Group.DN(), vm.Pinned, vm.CSRFToken)

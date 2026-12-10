@@ -38,6 +38,7 @@ templ UsersListV2(users []ldap.User, showDisabled bool, ouFilter string, lastLog
 				<div class="list-page__head-titles">
 					<h1 class="list-page__title">Users</h1>
 					<p class="list-page__count">{ fmt.Sprintf("%d", len(users)) } users</p>
+					@recencyLegend()
 				</div>
 				<div class="list-page__head-controls">
 					@listGraphToggle("/users", currentView, UsersFilterQS(showDisabled, ouFilter, lastLogon, memberOfDN))
@@ -108,7 +109,7 @@ templ UsersListV2(users []ldap.User, showDisabled bool, ouFilter string, lastLog
 					}
 				</ul>
 
-				<aside class="drawer" id="drawer" aria-live="polite" aria-label="Detail">
+				<aside class="drawer" id="drawer" aria-label="Detail">
 					<div class="drawer__empty">Select a user to see details.</div>
 				</aside>
 			</div>
@@ -116,6 +117,20 @@ templ UsersListV2(users []ldap.User, showDisabled bool, ouFilter string, lastLog
 
 		@paletteV2WithPinned(palettePinned)
 	}
+}
+
+// recencyLegend explains the last-logon dot in each user row. The dot
+// differs by shape as well as colour, and each row also carries the
+// level as screen-reader text, so the legend is for sighted readers.
+templ recencyLegend() {
+	<ul class="recency-legend" aria-label="Last logon legend">
+		for _, level := range []string{"fresh", "recent", "stale", "old", "never"} {
+			<li class="recency-legend__item">
+				<span class="list-row__dot" data-recency={ level } aria-hidden="true"></span>
+				{ recencyLegendText(level) }
+			</li>
+		}
+	</ul>
 }
 
 templ userRowV2(u ldap.User, adminDNs map[string]struct{}) {
@@ -161,6 +176,9 @@ templ userRowV2(u ldap.User, adminDNs map[string]struct{}) {
 				</span>
 				<span class="list-row__badge">disabled</span>
 			}
+			// The dot shows recency by colour and shape; this is its text
+			// equivalent, read after the name (WCAG 1.4.1).
+			<span class="sr-only">{ ", " + recencyLabel(recencyLevel(u.LastLogon)) }</span>
 		</a>
 	</li>
 }
@@ -204,6 +222,39 @@ func recencyLevel(lastLogon int64) string {
 		return "stale"
 	default:
 		return "old"
+	}
+}
+
+// recencyLabel names a recency level in words, so the dot that shows it
+// by colour and shape also carries a text equivalent (WCAG 1.4.1).
+func recencyLabel(level string) string {
+	switch level {
+	case "fresh":
+		return "Logged in within 24 hours"
+	case "recent":
+		return "Logged in within 7 days"
+	case "stale":
+		return "Logged in within 30 days"
+	case "old":
+		return "Last logon over 30 days ago"
+	default:
+		return "Never logged in"
+	}
+}
+
+// recencyLegendText is the short legend wording for a recency level.
+func recencyLegendText(level string) string {
+	switch level {
+	case "fresh":
+		return "≤ 24 h"
+	case "recent":
+		return "≤ 7 d"
+	case "stale":
+		return "≤ 30 d"
+	case "old":
+		return "> 30 d"
+	default:
+		return "never"
 	}
 }
 
@@ -278,7 +329,11 @@ templ userDrawerContentsCtx(vm UserDrawerVM, inDrawer bool) {
 		data-recent-cn={ vm.User.CN() }
 	>
 		<div class="drawer__title-wrap">
-			<h2 class="drawer__title">{ vm.User.CN() }</h2>
+			if inDrawer {
+				<h2 class="drawer__title" tabindex="-1">{ vm.User.CN() }</h2>
+			} else {
+				<h1 class="drawer__title">{ vm.User.CN() }</h1>
+			}
 			<p class="drawer__sub">{ vm.User.SAMAccountName }</p>
 		</div>
 		@pinStarButton("user", vm.User.DN(), vm.Pinned, vm.CSRFToken)
