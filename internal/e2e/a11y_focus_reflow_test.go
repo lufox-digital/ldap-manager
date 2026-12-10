@@ -41,6 +41,40 @@ func TestDrawerFocus_MovesInAndReturnsOnEscape(t *testing.T) {
 	assert.Equal(t, true, active, "Escape inside the drawer should return focus to the row link")
 }
 
+// TestDrawerFocus_StaysInDrawerAfterInDrawerSwap covers a swap that a
+// control inside the drawer starts (an inline edit or a membership change
+// re-renders the drawer): that control is detached by the swap, so focus
+// has to move to the drawer heading instead of falling to <body>. The swap
+// is issued with htmx.ajax from a control inside the drawer, so the test
+// changes no directory data.
+func TestDrawerFocus_StaysInDrawerAfterInDrawerSwap(t *testing.T) {
+	config := DefaultTestConfig()
+	browser := NewTestBrowser(t, config)
+	defer browser.Close()
+
+	page := browser.NewPage(t)
+	defer page.Close()
+	tp := NewTestPage(t, page, config)
+
+	require.NoError(t, tp.LoginAsTestUser())
+	tp.Navigate("/users?view=list")
+
+	require.NoError(t, page.Locator(".list-row__link").First().Click())
+	require.NoError(t, page.Locator("#drawer .drawer__title").WaitFor())
+
+	_, err := page.Evaluate(`() => {
+		const drawer = document.getElementById("drawer");
+		const link = document.querySelector(".list-row__link");
+		const inside = drawer.querySelector("button, a, input");
+		inside.focus();
+		return htmx.ajax("GET", link.getAttribute("hx-get"), {source: inside, target: "#drawer", swap: "innerHTML"});
+	}`)
+	require.NoError(t, err)
+
+	_, err = page.WaitForFunction(`() => document.activeElement && document.activeElement.matches("#drawer .drawer__title")`, nil)
+	assert.NoError(t, err, "after a swap started inside the drawer, focus should be on the drawer heading, not on <body>")
+}
+
 // TestPalette_ComboboxAnnouncesActiveOption covers the ARIA combobox
 // wiring of the command palette: arrow keys move aria-activedescendant to
 // an option that exists inside the listbox the input controls.

@@ -32,17 +32,22 @@
   // row to reach the drawer (WCAG 2.4.3).
   document.body.addEventListener("htmx:afterSwap", function (ev) {
     var target = ev.detail && ev.detail.target;
-    if (!target) return;
-    if (target.id !== "drawer") return;
-    var head = target.querySelector("[data-recent-type]");
-    recordRecentFromHead(head);
-    // Only a swap started from outside the drawer (a list row) loads a new
-    // entry and moves focus; an element inside the old drawer content is
-    // detached by now, and a swap it caused leaves focus where it is.
+    if (!target || !target.classList || !target.classList.contains("drawer")) return;
+    if (target.id === "drawer") recordRecentFromHead(target.querySelector("[data-recent-type]"));
     var opener = ev.detail.requestConfig && ev.detail.requestConfig.elt;
-    if (!opener || !document.body.contains(opener) || target.contains(opener)) return;
-    drawerOpener = opener;
+    if (!opener) return;
     var title = target.querySelector(".drawer__title[tabindex]");
+    if (document.body.contains(opener)) {
+      // A list row loaded a new entry into the list page drawer.
+      if (target.id !== "drawer" || target.contains(opener)) return;
+      drawerOpener = opener;
+      if (title) title.focus();
+      return;
+    }
+    // A control inside the drawer (an inline edit, a membership change)
+    // caused the swap and is detached now, so focus would fall to <body>.
+    // Put it on the heading of the updated entry, so keyboard and screen
+    // reader users continue inside the drawer.
     if (title) title.focus();
   });
 

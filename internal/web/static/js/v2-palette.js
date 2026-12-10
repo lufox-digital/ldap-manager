@@ -186,10 +186,10 @@
   }
 
   function setStatus(message) {
-    if (statusEl) {
-      statusEl.textContent = message;
-      statusEl.hidden = message === "";
-    }
+    // The status element stays rendered and only its text changes: a live
+    // region that leaves display:none and gets its text in the same tick is
+    // often not announced. CSS collapses it while it is empty.
+    if (statusEl) statusEl.textContent = message;
     results.hidden = message !== "";
     input.setAttribute("aria-expanded", message === "" ? "true" : "false");
     if (message !== "") input.removeAttribute("aria-activedescendant");

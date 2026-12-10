@@ -1045,6 +1045,10 @@ a.home__quick-card:focus-visible .home__quick-card-arrow {
     text-align: center;
 }
 
+.palette__empty:empty {
+    padding: 0;
+}
+
 .palette__footer {
     display: flex;
     flex-wrap: wrap;
@@ -1546,7 +1550,6 @@ input[type="text"].list-page__search {
 
 /* Rows with a last-logon level show that level (rules below); the
  * "enabled" fill is for rows without one, such as groups. */
-.list-row__link [data-enabled="true"].list-row__dot:not([data-recency]),
 .list-row__link .list-row__dot[data-enabled="true"]:not([data-recency]) {
     background: var(--accent);
 }
@@ -1555,7 +1558,7 @@ input[type="text"].list-page__search {
  *   fresh  ≤ 24h  → green (#16a34a)
  *   recent ≤ 7d   → amber square (#b45309: 5.0:1 on white, 3.9:1 on the dark page)
  *   stale  ≤ 30d  → muted grey
- *   old    > 30d  → faint grey
+ *   old    > 30d  → thin grey ring
  *   never  = 0    → hollow ring
  * The "enabled" fill above skips dots that carry data-recency, so the
  * rows match the legend. */
@@ -1564,7 +1567,7 @@ input[type="text"].list-page__search {
  * colour (WCAG 1.4.1); the row also carries the level as sr-only text. */
 .list-row__dot[data-recency="recent"] { background: #b45309; border-radius: 1px; }
 .list-row__dot[data-recency="stale"]  { background: transparent; border: 2px solid var(--fg-muted); }
-.list-row__dot[data-recency="old"]    { background: transparent; border: 1px solid var(--fg-muted); opacity: 0.6; }
+.list-row__dot[data-recency="old"]    { background: transparent; border: 1px solid var(--fg-muted); }
 .list-row__dot[data-recency="never"]  {
     background: transparent;
     border: 1px dashed var(--fg-muted);

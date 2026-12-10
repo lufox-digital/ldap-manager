@@ -157,6 +157,7 @@ templ userRowV2(u ldap.User, adminDNs map[string]struct{}) {
 				data-enabled={ enabledAttr(u.Enabled) }
 				data-recency={ recencyLevel(u.LastLogon) }
 				title={ recencyTitle(u.LastLogon) }
+				aria-hidden="true"
 			></span>
 			<span class="list-row__type-icon" aria-hidden="true">
 				@iconUser()

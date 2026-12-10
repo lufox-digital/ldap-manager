@@ -112,6 +112,7 @@ templ computerRowV2(cp ldap.Computer) {
 				data-enabled={ computerEnabledAttr(cp) }
 				data-recency={ recencyLevel(cp.LastLogon) }
 				title={ recencyTitle(cp.LastLogon) }
+				aria-hidden="true"
 			></span>
 			<span class="list-row__type-icon" aria-hidden="true" title={ cp.OS }>
 				@osIcon(cp.OS)

@@ -22,6 +22,10 @@ func renderA11y(t *testing.T, c templ.Component) string {
 	return buf.String()
 }
 
+// rowDotHidden matches a list row's recency dot (the one with a title, unlike
+// the legend dots) that is hidden from assistive technology.
+var rowDotHidden = regexp.MustCompile(`<span class="list-row__dot"[^>]*title="[^"]*"[^>]*aria-hidden="true"`)
+
 // TestTopnavAccessibleNames pins the fix for WCAG 2.5.3 (Label in Name):
 // the logo link and the search button take their accessible names from
 // their visible text, so neither carries an aria-label that hides it.
@@ -141,6 +145,9 @@ func TestRecencyHasTextEquivalent(t *testing.T) {
 	if !strings.Contains(html, `<span class="sr-only">, Never logged in</span>`) {
 		t.Error("user row lacks the sr-only recency text")
 	}
+	if !rowDotHidden.MatchString(html) {
+		t.Error("user row dot is not aria-hidden, so its title repeats the sr-only text")
+	}
 	if !strings.Contains(html, `<ul class="recency-legend" aria-label="Last logon legend">`) {
 		t.Error("users list lacks the recency legend")
 	}
@@ -149,6 +156,9 @@ func TestRecencyHasTextEquivalent(t *testing.T) {
 	html = renderA11y(t, ComputersListV2([]ldap.Computer{cp}, "", nil, nil, nil, "list", ""))
 	if !strings.Contains(html, `<span class="sr-only">, Never logged in</span>`) {
 		t.Error("computer row lacks the sr-only recency text")
+	}
+	if !rowDotHidden.MatchString(html) {
+		t.Error("computer row dot is not aria-hidden, so its title repeats the sr-only text")
 	}
 	if !strings.Contains(html, `<ul class="recency-legend" aria-label="Last logon legend">`) {
 		t.Error("computers list lacks the recency legend")
