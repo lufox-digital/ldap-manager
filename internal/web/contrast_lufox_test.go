@@ -55,6 +55,8 @@ func TestAppCSSContrastLufoxPreset(t *testing.T) {
 		{"--focus-ring", "--bg", 3.0},
 		{"--focus-ring", "--bg-subtle", 3.0},
 		{"--graph-node-focus-ring", "--bg", 3.0},
+		// The graph canvas is --bg-subtle.
+		{"--graph-node-focus-ring", "--bg-subtle", 3.0},
 		// Node icons are drawn in --fg on the node fill.
 		{"--fg", "--graph-node-bg-user", 7.0},
 		{"--fg", "--graph-node-bg-group", 7.0},
@@ -72,6 +74,38 @@ func TestAppCSSContrastLufoxPreset(t *testing.T) {
 			if r := contrast(fg, bg); r < p.min {
 				t.Errorf("%s: %s on %s = %.2f:1, want >= %.1f:1", theme, p.fg, p.bg, r, p.min)
 			}
+		}
+	}
+
+	// Every focus outline in app.css, drawn with the preset's tokens.
+	for _, m := range regexp.MustCompile(`outline(?:-color)?:\s*[^;]*var\((--[a-z-]+)\)`).FindAllStringSubmatch(string(app), -1) {
+		for theme, tokens := range map[string]map[string][3]int{"light": light, "dark": dark} {
+			checkOutlineContrast(t, "lufox "+theme, m[0], m[1], tokens)
+		}
+	}
+}
+
+// TestLufoxPresetStatusMarkers checks the hard-coded status marker colours
+// the preset sets for its light page against that page (WCAG 1.4.11, 3:1).
+func TestLufoxPresetStatusMarkers(t *testing.T) {
+	brand, err := os.ReadFile(filepath.Join("static", "brand", "lufox", "brand.css"))
+	if err != nil {
+		t.Fatalf("read brand.css: %v", err)
+	}
+	bg := tokensFromBlocks(string(brand), reLufoxLightBlock)["--bg"]
+
+	for name, re := range map[string]*regexp.Regexp{
+		"fresh dot":    regexp.MustCompile(`\[data-theme="light"\] \.list-row__dot\[data-recency="fresh"\] \{\s*background: (#[0-9a-fA-F]{6});`),
+		"admin shield": regexp.MustCompile(`\[data-theme="light"\] \.list-row__admin \{\s*color: (#[0-9a-fA-F]{6});`),
+	} {
+		m := re.FindStringSubmatch(string(brand))
+		if m == nil {
+			t.Errorf("%s: no light-page override in brand.css", name)
+			continue
+		}
+		rgb, _ := parseHex(m[1])
+		if r := contrast(rgb, bg); r < 3.0 {
+			t.Errorf("%s %s on the light page = %.2f:1, want >= 3:1", name, m[1], r)
 		}
 	}
 }

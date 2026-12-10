@@ -136,6 +136,8 @@
   --radius-lg: 4px;
   --radius-xl: 4px;
   --radius-pill: 4px;
+
+  --pico-font-family: var(--font-sans);
 }
 
 /* ──────────────────────────── logo ──────────────────────────── */
@@ -238,6 +240,26 @@
 :root[data-brand="lufox"][data-theme="dark"] .list-page__search:focus-visible {
   border-color: var(--border-control);
   outline-color: var(--focus-ring);
+}
+
+/* The other outlines app.css draws in --accent (ink or beige here) take
+ * the brand-blue ring too, so every focus outline looks the same. */
+:root[data-brand="lufox"] .skip-link:focus-visible,
+:root[data-brand="lufox"] summary.topnav-secondary__summary:focus-visible,
+:root[data-brand="lufox"] .drawer__group-search-input:focus-visible {
+  outline-color: var(--focus-ring);
+}
+
+/* WCAG 1.4.11 on the light page: the stock "fresh" last-logon dot
+ * (#16a34a) and admin shield (#d97706) reach 3:1 on white but not on the
+ * preset's #f5f3ee. Darker shades of the same hues reach 4.5:1; the dark
+ * theme keeps the stock colours. TestLufoxPresetStatusMarkers checks them. */
+:root[data-brand="lufox"][data-theme="light"] .list-row__dot[data-recency="fresh"] {
+  background: #15803d;
+}
+
+:root[data-brand="lufox"][data-theme="light"] .list-row__admin {
+  color: #b45309;
 }
 
 /* ───────── overrides of app.css rules the preset replaces ─────────
@@ -362,10 +384,6 @@
 :root[data-brand="lufox"][data-theme="dark"] .list-page__search:focus-visible,
 :root[data-brand="lufox"][data-theme="dark"] .palette__input:focus-visible {
   box-shadow: none;
-}
-
-:root[data-brand="lufox"][data-theme="dark"] {
-  --pico-font-family: var(--font-sans);
 }
 
 :root[data-brand="lufox"][data-theme="dark"] .home__greet::after {

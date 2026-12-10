@@ -1,6 +1,6 @@
 # Lufox preset assets
 
-Files served under `/static/brand/lufox/` when `UI_BRAND=lufox`. They are copied unchanged from these sources,
+Files under `/static/brand/lufox/` that the page uses when `UI_BRAND=lufox`. They are copied unchanged from these sources,
 except that the three logo SVGs end with an added newline (end-of-file hook); the hashes below are those of the
 upstream files.
 
