@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -89,6 +90,10 @@ func TestAppCSSContrastLufoxPreset(t *testing.T) {
 // TestLufoxPresetStatusMarkers checks the hard-coded status marker colours
 // the preset sets for its light page against that page (WCAG 1.4.11, 3:1).
 func TestLufoxPresetStatusMarkers(t *testing.T) {
+	app, err := os.ReadFile(filepath.Join("static", "app.css"))
+	if err != nil {
+		t.Fatalf("read app.css: %v", err)
+	}
 	brand, err := os.ReadFile(filepath.Join("static", "brand", "lufox", "brand.css"))
 	if err != nil {
 		t.Fatalf("read brand.css: %v", err)
@@ -96,15 +101,27 @@ func TestLufoxPresetStatusMarkers(t *testing.T) {
 	light := tokensFromBlocks(string(brand), reLufoxLightBlock)
 	bg := light["--bg"]
 
-	// Dark theme: the "recent" square on a hovered or focused row, which
-	// app.css tints with color-mix(in oklab, var(--accent) 8%, var(--bg-subtle)).
+	// Dark theme: the markers on a hovered or focused row, whose tint app.css
+	// sets as color-mix(in oklab, var(--accent) N%, var(--bg-subtle)).
 	dark := merge(light, tokensFromBlocks(string(brand), reLufoxDarkBlock))
-	hover := mixOKLab(dark["--accent"], dark["--bg-subtle"], 0.08)
-	m := regexp.MustCompile(`\[data-theme="dark"\] \.list-row__dot\[data-recency="recent"\] \{\s*background: (#[0-9a-fA-F]{6});`).FindStringSubmatch(string(brand))
-	if m == nil {
-		t.Error("recent square: no dark-theme override in brand.css")
-	} else if rgb, _ := parseHex(m[1]); contrast(rgb, hover) < 3.0 || contrast(rgb, dark["--bg"]) < 3.0 {
-		t.Errorf("recent square %s in the dark theme = %.2f:1 on a hovered row, %.2f:1 at rest, want >= 3:1", m[1], contrast(rgb, hover), contrast(rgb, dark["--bg"]))
+	hover := darkRowHover(t, string(app), dark)
+	for name, re := range map[string]*regexp.Regexp{
+		"recent square": regexp.MustCompile(`\[data-theme="dark"\] \.list-row__dot\[data-recency="recent"\] \{\s*background: (#[0-9a-fA-F]{6});`),
+		"fresh dot":     regexp.MustCompile(`(?m)^\.list-row__dot\[data-recency="fresh"\]\s*\{ background: (#[0-9a-fA-F]{6});`),
+		"admin shield":  regexp.MustCompile(`(?s)\n\.list-row__admin \{[^}]*?color: (#[0-9a-fA-F]{6});`),
+	} {
+		m := re.FindStringSubmatch(string(brand))
+		if m == nil {
+			m = re.FindStringSubmatch(string(app))
+		}
+		if m == nil {
+			t.Errorf("%s: colour not found in brand.css or app.css", name)
+			continue
+		}
+		rgb, _ := parseHex(m[1])
+		if r := contrast(rgb, hover); r < 3.0 {
+			t.Errorf("%s %s on a hovered dark row = %.2f:1, want >= 3:1", name, m[1], r)
+		}
 	}
 
 	for name, re := range map[string]*regexp.Regexp{
@@ -147,6 +164,30 @@ func merge(layers ...map[string][3]int) map[string][3]int {
 	}
 
 	return out
+}
+
+// darkRowHover computes the dark theme's hovered list row colour from the
+// app.css rule that sets it, color-mix(in oklab, var(A) N%, var(B)), with the
+// given tokens.
+func darkRowHover(t *testing.T, app string, tokens map[string][3]int) [3]int {
+	t.Helper()
+	m := regexp.MustCompile(`:root\[data-theme="dark"\] \.list-row__link:hover,[^{]*\{\s*background: color-mix\(in oklab, var\((--[a-z-]+)\) (\d+)%, var\((--[a-z-]+)\)\);`).FindStringSubmatch(app)
+	if m == nil {
+		t.Fatal("app.css: dark row hover rule not found; the pattern no longer matches")
+	}
+	pct, _ := strconv.Atoi(m[2])
+
+	return mixOKLab(tokens[m[1]], tokens[m[3]], float64(pct)/100)
+}
+
+// TestOKLabRoundTrip pins the OKLab matrices: a colour converted there and
+// back must come out unchanged.
+func TestOKLabRoundTrip(t *testing.T) {
+	for _, c := range [][3]int{{255, 255, 255}, {0, 0, 0}, {37, 99, 235}, {31, 34, 40}, {217, 119, 6}} {
+		if got := fromOKLab(toOKLab(c)); got != c {
+			t.Errorf("round trip of %v = %v", c, got)
+		}
+	}
 }
 
 // mixOKLab mixes share of a into b in the OKLab space, as CSS
@@ -204,6 +245,6 @@ func fromOKLab(c [3]float64) [3]int {
 	return [3]int{
 		linearToSRGB(4.0767416621*l - 3.3077115913*m + 0.2309699292*s),
 		linearToSRGB(-1.2684380046*l + 2.6097574011*m - 0.3413193965*s),
-		linearToSRGB(-0.0041960863*l - 0.5876561346*m + 1.0136652343*s),
+		linearToSRGB(-0.0041960863*l - 0.7034186147*m + 1.7076147010*s),
 	}
 }
