@@ -177,5 +177,10 @@ func TestSessionCookieName(t *testing.T) {
 	resp, err := f.Test(httptest.NewRequest("GET", "/", nil))
 	require.NoError(t, err)
 	require.NoError(t, resp.Body.Close())
-	assert.Contains(t, resp.Header.Get("Set-Cookie"), sessionCookieName+"=")
+
+	var names []string
+	for _, ck := range resp.Cookies() {
+		names = append(names, ck.Name)
+	}
+	assert.Contains(t, names, sessionCookieName, "cookie names set: %v", names)
 }
