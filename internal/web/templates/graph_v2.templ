@@ -64,7 +64,7 @@ templ GraphPageV2(vm GraphPageVM) {
 				<h2 id="graph-title-id" class="sr-only">Relationship canvas</h2>
 				if graphIsDense(vm.Data) {
 					<p class="graph-page__hint">
-						{ fmt.Sprintf("%d entries: names appear when you point at or focus a node. The Relationships table below lists every entry by name.", len(vm.Data.Nodes)) }
+						{ graphDenseHint(vm) }
 					</p>
 				}
 				@graphSVG(vm.Data, vm.FocusLabel)
@@ -76,6 +76,23 @@ templ GraphPageV2(vm GraphPageVM) {
 		</main>
 		@templ.Raw(graphInlineDataBlock(vm.Data))
 	}
+}
+
+// graphDenseHint says where every name can be read while the dense canvas
+// hides labels: the Relationships table lists the connected entries when the
+// graph has edges; a list-mode graph without edges has an empty table, so the
+// hint points to the list view instead.
+func graphDenseHint(vm GraphPageVM) string {
+	where := "The Relationships table below lists every connected entry by name."
+	if vm.Data == nil || len(vm.Data.Edges) == 0 {
+		where = "The list view shows every entry by name."
+	}
+	n := 0
+	if vm.Data != nil {
+		n = len(vm.Data.Nodes)
+	}
+
+	return fmt.Sprintf("%d entries: names appear when you point at or focus a node. %s", n, where)
 }
 
 // graphDenseNodes is the node count above which labels overlap on the

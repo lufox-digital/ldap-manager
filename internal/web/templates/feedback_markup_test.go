@@ -92,4 +92,16 @@ func TestGraphDenseThreshold(t *testing.T) {
 	if !strings.Contains(html, "graph-canvas--dense") || !strings.Contains(html, "names appear when you point at or focus a node") {
 		t.Error("dense graph page lacks the dense class or the hint")
 	}
+
+	// A list-mode graph has nodes but no edges, so its Relationships table
+	// is empty and the hint must point to the list view instead.
+	listMode := mk(graphDenseNodes + 1)
+	if h := graphDenseHint(GraphPageVM{Data: listMode}); !strings.Contains(h, "list view") || strings.Contains(h, "Relationships table") {
+		t.Errorf("hint for a graph without edges = %q, want a pointer to the list view", h)
+	}
+	withEdges := mk(graphDenseNodes + 1)
+	withEdges.Edges = append(withEdges.Edges, ldap_cache.Edge{})
+	if h := graphDenseHint(GraphPageVM{Data: withEdges}); !strings.Contains(h, "Relationships table") {
+		t.Errorf("hint for a graph with edges = %q, want a pointer to the Relationships table", h)
+	}
 }
