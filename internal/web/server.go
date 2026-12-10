@@ -677,7 +677,7 @@ func (a *App) fourOhFourHandler(c fiber.Ctx) error {
 	c.Status(fiber.StatusNotFound)
 	c.Set(fiber.HeaderContentType, fiber.MIMETextHTMLCharsetUTF8)
 
-	return templates.FourOhFour(c.Path()).Render(c.Context(), c.Response().BodyWriter())
+	return templates.FourOhFour(c.Path(), isSignedIn(c)).Render(c.Context(), c.Response().BodyWriter())
 }
 
 // GetCSRFToken extracts the CSRF token from the context

@@ -28,7 +28,7 @@ func TestFiveHundredHidesInternalError(t *testing.T) {
 // app-styled error card rather than Pico's default article.
 func TestErrorPagesShareTheAppCard(t *testing.T) {
 	for name, html := range map[string]string{
-		"404": renderA11y(t, FourOhFour("/nope")),
+		"404": renderA11y(t, FourOhFour("/nope", false)),
 		"403": renderA11y(t, FourOhThree("CSRF token validation failed")),
 	} {
 		if !strings.Contains(html, `<article class="error-card">`) || !strings.Contains(html, `<a href="/">Back to home</a>`) {
@@ -49,5 +49,11 @@ func TestErrorPageTopBarOnlyWhenSignedIn(t *testing.T) {
 	out := renderA11y(t, ErrorPage(ErrorPageVM{Status: 404, Title: "Page not found", Message: "x"}))
 	if strings.Contains(out, `class="topnav`) {
 		t.Error("signed-out error page must not render the top bar")
+	}
+
+	// A signed-in visitor who follows a link to a deleted entry keeps the
+	// top bar on the 404 page.
+	if gone := renderA11y(t, FourOhFour("/users/x", true)); !strings.Contains(gone, `class="topnav`) {
+		t.Error("404 for a signed-in visitor lacks the top bar")
 	}
 }

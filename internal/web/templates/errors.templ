@@ -43,8 +43,10 @@ templ ErrorPage(vm ErrorPageVM) {
 	}
 }
 
-templ FourOhFour(path string) {
-	@ErrorPage(ErrorPageVM{Status: 404, Title: "Page not found", Message: "The page " + path + " does not exist."})
+// FourOhFour keeps the top bar for a signed-in visitor, for example one who
+// follows a link to an entry that was deleted since.
+templ FourOhFour(path string, signedIn bool) {
+	@ErrorPage(ErrorPageVM{Status: 404, Title: "Page not found", Message: "The page " + path + " does not exist.", SignedIn: signedIn})
 }
 
 templ FourOhThree(message string) {
