@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"strings"
 	"time"
 
@@ -366,8 +367,32 @@ const csrfCookieName = "csrf_"
 // warned about: a loopback browser (a secure context, so the cookie IS sent)
 // and a TLS terminator outside TrustProxyConfig.Proxies (the browser speaks
 // HTTPS and sends the cookie, while Scheme() still reads "http").
+//
+// A missing CSRF cookie alone is not enough: the CSRF cookie expires after
+// an idle hour while the session cookie stays, so an arriving session
+// cookie proves this browser keeps Secure cookies. A loopback host is
+// excluded too, for a browser that restarted and dropped both.
 func secureCookieWithheld(c fiber.Ctx, cookieSecure bool) bool {
-	return cookieSecure && c.Cookies(csrfCookieName) == "" && c.Scheme() != "https"
+	return cookieSecure && c.Scheme() != "https" &&
+		c.Cookies(csrfCookieName) == "" && c.Cookies(sessionCookieName) == "" &&
+		!isLoopbackHost(c.Hostname())
+}
+
+// sessionCookieName is the cookie fiber's session middleware uses by
+// default; createSessionStore does not change it.
+const sessionCookieName = "session_id"
+
+// isLoopbackHost reports whether host names this machine (localhost,
+// *.localhost or a loopback address), which browsers treat as a secure
+// context and so keep Secure cookies for over plain HTTP.
+func isLoopbackHost(host string) bool {
+	host = strings.Trim(host, "[]")
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+
+	return ip != nil && ip.IsLoopback()
 }
 
 // createCSRFConfig creates and returns CSRF middleware configuration

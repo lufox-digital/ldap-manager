@@ -62,7 +62,11 @@ func postRejectedByCSRF(t *testing.T, cookieSecure bool, header, value string) (
 
 	req := httptest.NewRequest("POST", "/guarded", strings.NewReader("csrf_token=not-a-valid-token"))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	if header != "" {
+	switch header {
+	case "":
+	case "Host":
+		req.Host = value
+	default:
 		req.Header.Set(header, value)
 	}
 
@@ -111,18 +115,67 @@ func TestCSRFHintSilentWhenCookiesAreNotSecure(t *testing.T) {
 // TestCSRFHintSilentOverHTTPS covers a request that reached us as HTTPS. The
 // Secure attribute is satisfied, so a missing cookie has some other cause.
 func TestCSRFHintSilentOverHTTPS(t *testing.T) {
-	logged, _ := postRejectedByCSRF(t, true, "X-Forwarded-Proto", "https")
+	logged, page := postRejectedByCSRF(t, true, "X-Forwarded-Proto", "https")
 
 	assert.NotContains(t, logged, hintFragment,
 		"an HTTPS request must not be blamed on the Secure attribute")
+	assert.Contains(t, page, "The form has expired")
+	assert.NotContains(t, page, withheldTitle)
 }
 
 // TestCSRFHintSilentWhenCookieArrives covers the loopback browser: the scheme
 // is http, and the cookie is sent all the same because loopback is a secure
 // context. This arm is why the predicate tests the cookie and not the scheme.
 func TestCSRFHintSilentWhenCookieArrives(t *testing.T) {
-	logged, _ := postRejectedByCSRF(t, true, "Cookie", csrfCookieName+"=a-cookie-that-was-sent")
+	logged, page := postRejectedByCSRF(t, true, "Cookie", csrfCookieName+"=a-cookie-that-was-sent")
 
 	assert.NotContains(t, logged, hintFragment,
 		"the browser did send the cookie, so the Secure attribute is not the cause")
+	assert.Contains(t, page, "The form has expired")
+	assert.NotContains(t, page, withheldTitle)
+}
+
+// TestCSRFHintSilentWhenOnlyTheCSRFCookieExpired covers a form left open past
+// the CSRF cookie's idle hour: the browser dropped that cookie but still
+// sends the session cookie, which proves it keeps Secure cookies. A reload
+// fixes this, so the page must say so.
+func TestCSRFHintSilentWhenOnlyTheCSRFCookieExpired(t *testing.T) {
+	logged, page := postRejectedByCSRF(t, true, "Cookie", sessionCookieName+"=a-session-that-was-sent")
+
+	assert.NotContains(t, logged, hintFragment)
+	assert.Contains(t, page, "The form has expired")
+	assert.NotContains(t, page, withheldTitle)
+}
+
+// TestCSRFHintSilentOnLoopback covers a loopback browser that restarted and
+// dropped both cookies: loopback is a secure context, so the Secure
+// attribute is not the cause.
+func TestCSRFHintSilentOnLoopback(t *testing.T) {
+	for _, host := range []string{"localhost:8080", "127.0.0.1:8080", "[::1]:8080", "app.localhost"} {
+		logged, page := postRejectedByCSRF(t, true, "Host", host)
+
+		assert.NotContains(t, logged, hintFragment, host)
+		assert.Contains(t, page, "The form has expired", host)
+	}
+}
+
+// TestSessionCookieName pins sessionCookieName to the cookie the session
+// store actually sets, which secureCookieWithheld reads.
+func TestSessionCookieName(t *testing.T) {
+	store := createSessionStore(csrfHintOpts(false))
+	f := fiber.New()
+	f.Get("/", func(c fiber.Ctx) error {
+		sess, err := store.Get(c)
+		if err != nil {
+			return err
+		}
+		sess.Set("k", "v")
+
+		return sess.Save()
+	})
+
+	resp, err := f.Test(httptest.NewRequest("GET", "/", nil))
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	assert.Contains(t, resp.Header.Get("Set-Cookie"), sessionCookieName+"=")
 }
