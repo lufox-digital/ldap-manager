@@ -388,15 +388,17 @@ func createCSRFConfig(opts *options.Opts, sessionStore *session.Store) fiber.Han
 
 			// Name the actual cause, which "csrf: token invalid" hides. The
 			// operator otherwise has no path from the message to the setting.
+			c.Status(fiber.StatusForbidden)
+			c.Set(fiber.HeaderContentType, fiber.MIMETextHTMLCharsetUTF8)
+
 			if secureCookieWithheld(c, opts.CookieSecure) {
 				log.Warn().Msg("no CSRF cookie was sent: cookies are marked Secure " +
 					"(COOKIE_SECURE=true) and this request arrived over plain HTTP, so the " +
 					"browser discarded them. Serve the app over HTTPS, or set " +
 					"COOKIE_SECURE=false for a plain-HTTP deployment.")
-			}
 
-			c.Status(fiber.StatusForbidden)
-			c.Set(fiber.HeaderContentType, fiber.MIMETextHTMLCharsetUTF8)
+				return templates.CookiesWithheld().Render(c.Context(), c.Response().BodyWriter())
+			}
 
 			return templates.FormExpired(isSignedIn(c)).Render(c.Context(), c.Response().BodyWriter())
 		},

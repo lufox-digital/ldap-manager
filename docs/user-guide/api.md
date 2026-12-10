@@ -353,6 +353,13 @@ Custom 404 page for unmatched routes.
 
 **Response:** HTML error page with navigation back to dashboard
 
+#### 403 Forbidden (form token)
+
+A form sent without a valid CSRF token, usually one left open longer than the token's one-hour idle timeout, gets the
+page "The form has expired" with the instruction to reload. A signed-in visitor keeps the top bar. When the browser
+withheld the cookies because they are HTTPS-only (`COOKIE_SECURE=true`) and the page came over plain HTTP, the page
+says so instead, since reloading cannot help.
+
 #### 500 Internal Server Error
 
 Error page in the app shell that names the status sent (500, or another server error such as 503 while the

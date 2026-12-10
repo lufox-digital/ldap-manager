@@ -55,6 +55,13 @@ templ InvalidLink(path string, signedIn bool) {
 	@ErrorPage(ErrorPageVM{Status: 400, Title: "Invalid link", Message: "The link " + path + " is malformed. Open the entry from its list instead.", SignedIn: signedIn})
 }
 
+// CookiesWithheld answers a POST whose browser sent no cookies because they
+// are marked Secure and the page came over plain HTTP (HTTP 403): reloading
+// cannot help, so the page says what the administrator has to change.
+templ CookiesWithheld() {
+	@ErrorPage(ErrorPageVM{Status: 403, Title: "This connection cannot keep you signed in", Message: "The server marks its cookies HTTPS-only, but this page was opened over plain HTTP. Open the app with https://, or ask your administrator to set COOKIE_SECURE=false for a plain-HTTP deployment."})
+}
+
 // FormExpired answers a form whose CSRF token is missing or no longer valid
 // (HTTP 403), for example one left open past the token's idle timeout.
 templ FormExpired(signedIn bool) {
