@@ -45,9 +45,13 @@ services:
       OPENLDAP_BOOTSTRAP_TLS_PROTOCOL_MIN: "3.3"
     volumes:
       # v2 bootstraps only into empty config and data directories, so these
-      # volumes are not shared with the v1 ones (ldap_data, ldap_config).
-      - openldap_data:/var/lib/openldap/openldap-data
-      - openldap_config:/etc/openldap/slapd.d
+      # volumes are shared neither with the v1 ones (ldap_data, ldap_config)
+      # nor with the earlier dc=netresearch,dc=local ones (openldap_data,
+      # openldap_config): a stack started before the suffix change gets a
+      # fresh directory under dc=example,dc=local instead of a failing
+      # healthcheck.
+      - openldap_example_data:/var/lib/openldap/openldap-data
+      - openldap_example_config:/etc/openldap/slapd.d
       - openldap_certs:/container/services/openldap/assets/certs:ro
       - ./dev/seed.ldif:/container/services/openldap-bootstrap/assets/ldif/data/custom/seed.ldif:ro
     depends_on:
@@ -167,9 +171,9 @@ services:
 
 volumes:
   # Persistent volumes for data storage
-  openldap_data:
+  openldap_example_data:
     driver: local
-  openldap_config:
+  openldap_example_config:
     driver: local
   openldap_certs:
     driver: local

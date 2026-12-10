@@ -39,7 +39,8 @@ docker exec ldap-server ldapsearch -x -H ldap://localhost \
   -b "dc=example,dc=local" "(uid=*)" dn
 ```
 
-If users exist, you can skip the data creation steps. The pre-seeded password for all users is `password`.
+If users exist, you can skip the data creation steps. The pre-seeded password is `password` for every user except
+`admin`, whose password is `admin`.
 
 If the container starts fresh, create realistic test data for better screenshots:
 
