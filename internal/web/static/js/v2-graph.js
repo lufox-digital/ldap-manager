@@ -587,7 +587,11 @@
     if (!hint) return;
     hint.hidden = !dense;
     if (!dense) return;
-    var text = hint.getAttribute(state.edges.length > 0 ? "data-hint-edges" : "data-hint-list") || "";
+    // The Relationships table and the list view hold only the entries the
+    // server rendered; once an expand added more, no list names them all.
+    var expanded = state.nodes.some(function (n) { return n.addedBy; });
+    var attr = expanded ? "data-hint-expanded" : state.edges.length > 0 ? "data-hint-edges" : "data-hint-list";
+    var text = hint.getAttribute(attr) || "";
     hint.textContent = text.replace("{n}", String(state.nodes.length));
   }
 

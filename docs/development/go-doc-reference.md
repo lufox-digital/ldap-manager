@@ -204,7 +204,9 @@ Uses [templ](https://templ.guide/) for type-safe HTML templating with Go. Templa
 - `Login(flashes)` - Login form page
 - `FourOhFour(path, signedIn)` - 404 error page
 - `InvalidLink(path, signedIn)` - 400 page for a detail link whose DN cannot be decoded
-- `FiveHundred(status, reference, signedIn)` - server error page (500, or the status sent, such as 503)
+- `FiveHundred(status, reference, signedIn)` - page for an error a handler returned, with the status sent
+  (500, 503, or a client error such as 413)
+- `FormExpired(signedIn)` - 403 page for a missing or expired CSRF token
 
 ---
 

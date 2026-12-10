@@ -24,6 +24,10 @@ import (
 	"github.com/netresearch/ldap-manager/internal/web/templates"
 )
 
+// unknownBulkActionTitle heads the error page for a bulk request whose action
+// the handler does not know.
+const unknownBulkActionTitle = "Unknown action"
+
 // bulkRedirectAfter computes the post-action redirect target for a bulk
 // handler. It preserves the originating filters (ou=, enabled=, member_of=,
 // …) by reusing the Referer URL's query string. It also keeps or drops
@@ -40,9 +44,6 @@ import (
 //
 // Only same-origin Referer values are honoured to avoid open-redirect
 // risk; cross-origin or unparseable Referer falls back to fallbackList.
-// unknownBulkActionTitle heads the error page for a bulk request whose action
-// the handler does not know.
-const unknownBulkActionTitle = "Unknown action"
 
 func bulkRedirectAfter(c fiber.Ctx, fallbackList string, dropPanel bool) string {
 	ref := c.Get(fiber.HeaderReferer)

@@ -354,7 +354,7 @@ func TestModifyHandlers_DirectNoCSRF(t *testing.T) {
 
 // TestCSRFProtectedModifyHandlers exercises the CSRF failure path on both
 // modify handlers (userModifyHandler, groupModifyHandler). The 403 response
-// renders FourOhThree, exercising that template path too.
+// renders FormExpired, exercising that template path too.
 func TestCSRFProtectedModifyHandlers(t *testing.T) {
 	app, _ := newAppForCoverage(t)
 	swapSessionStore(app)

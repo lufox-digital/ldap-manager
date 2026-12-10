@@ -2,9 +2,9 @@ package templates
 
 // Error pages rendered in the V2 shell (baseV2 + app.css). A signed-in
 // visitor gets the top bar and the command palette, so the whole app stays
-// one step away; a visitor RequireAuth has not admitted (the CSRF 403, which
-// is checked before RequireAuth, and the login rate limit) gets the card
-// alone. An unknown path redirects a signed-out visitor to /login.
+// one step away; a signed-out visitor (the CSRF 403 on /login, the login
+// rate limit) gets the card alone. An unknown path redirects a signed-out
+// visitor to /login.
 
 // ErrorPageVM is the content of the shared error page.
 type ErrorPageVM struct {
@@ -55,19 +55,33 @@ templ InvalidLink(path string, signedIn bool) {
 	@ErrorPage(ErrorPageVM{Status: 400, Title: "Invalid link", Message: "The link " + path + " is malformed. Open the entry from its list instead.", SignedIn: signedIn})
 }
 
-templ FourOhThree(message string) {
-	@ErrorPage(ErrorPageVM{Status: 403, Title: "Access forbidden", Message: message})
+// FormExpired answers a form whose CSRF token is missing or no longer valid
+// (HTTP 403), for example one left open past the token's idle timeout.
+templ FormExpired(signedIn bool) {
+	@ErrorPage(ErrorPageVM{Status: 403, Title: "The form has expired", Message: "Reload the page and try again.", SignedIn: signedIn})
 }
 
 // FiveHundred never shows the underlying error: internal details stay in
 // the server log, which the caller writes under the same reference. status
-// is the code sent, 500 or another server error such as 503.
+// is the code sent: a server error such as 500 or 503, or a client error
+// fiber raised before a handler ran, such as 413 for a body that is too
+// large.
 templ FiveHundred(status int, reference string, signedIn bool) {
-	@ErrorPage(ErrorPageVM{
-		Status:    status,
-		Title:     "Something went wrong",
-		Message:   "The server could not complete the request. Try again; if it keeps failing, give your administrator the reference below.",
-		SignedIn:  signedIn,
-		Reference: reference,
-	})
+	if status < 500 {
+		@ErrorPage(ErrorPageVM{
+			Status:    status,
+			Title:     "Request not accepted",
+			Message:   "The server did not accept this request. Go back and try again; if it keeps failing, give your administrator the reference below.",
+			SignedIn:  signedIn,
+			Reference: reference,
+		})
+	} else {
+		@ErrorPage(ErrorPageVM{
+			Status:    status,
+			Title:     "Something went wrong",
+			Message:   "The server could not complete the request. Try again; if it keeps failing, give your administrator the reference below.",
+			SignedIn:  signedIn,
+			Reference: reference,
+		})
+	}
 }

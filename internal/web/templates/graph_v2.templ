@@ -67,6 +67,7 @@ templ GraphPageV2(vm GraphPageVM) {
 					class="graph-page__hint"
 					data-hint-edges={ graphDenseHintText("{n}", true) }
 					data-hint-list={ graphDenseHintText("{n}", false) }
+					data-hint-expanded={ graphDenseHintExpandedText("{n}") }
 					hidden?={ !graphIsDense(vm.Data) }
 				>
 					if graphIsDense(vm.Data) {
@@ -106,6 +107,13 @@ func graphDenseHintText(count string, hasEdges bool) string {
 	}
 
 	return count + " entries: names appear when you point at or focus a node. " + where
+}
+
+// graphDenseHintExpandedText is the hint once an expand added entries: the
+// server-rendered table and the list view do not name those, so the hint
+// promises no complete list.
+func graphDenseHintExpandedText(count string) string {
+	return count + " entries: names appear when you point at or focus a node. Entries added by expanding are named only here."
 }
 
 // graphDenseNodes is the node count above which labels overlap on the

@@ -102,6 +102,7 @@ func TestGraphDenseThreshold(t *testing.T) {
 		`id="graph-dense-hint"`,
 		`data-hint-edges="{n} entries: names appear`,
 		`data-hint-list="{n} entries: names appear`,
+		`data-hint-expanded="{n} entries: names appear`,
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("graph page lacks %q", want)

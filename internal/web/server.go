@@ -398,7 +398,7 @@ func createCSRFConfig(opts *options.Opts, sessionStore *session.Store) fiber.Han
 			c.Status(fiber.StatusForbidden)
 			c.Set(fiber.HeaderContentType, fiber.MIMETextHTMLCharsetUTF8)
 
-			return templates.FourOhThree("CSRF token validation failed").Render(c.Context(), c.Response().BodyWriter())
+			return templates.FormExpired(isSignedIn(c)).Render(c.Context(), c.Response().BodyWriter())
 		},
 	})
 }

@@ -22,7 +22,7 @@ import (
 //
 // Regression guard for issue #652: submitForm() in v2-bulk.js built
 // its POST form without a csrf_token, so EVERY toolbar action died
-// with 403 "CSRF token validation failed". The server-side half of
+// with a 403 CSRF rejection. The server-side half of
 // the contract (list page exposes the token via data-csrf) is pinned
 // by TestBulkToolbar_ListPageExposesUsableCSRFToken in internal/web;
 // this test covers the client half that only a browser executes.
@@ -120,10 +120,10 @@ func TestBulkToolbarAddMembers_AgainstOpenLDAP(t *testing.T) {
 		playwright.PageLocatorOptions{HasText: "Add members"})))
 
 	// The handler redirects back to /groups; before the #652 fix this
-	// rendered the 403 "Access forbidden" page instead.
+	// rendered the 403 CSRF page ("The form has expired") instead.
 	html, err := page.Content()
 	require.NoError(t, err)
-	require.NotContains(t, html, "CSRF token validation failed",
+	require.NotContains(t, html, "The form has expired",
 		"bulk toolbar POST must carry the CSRF token (issue #652)")
 
 	// End-to-end proof: the membership change actually landed. Assert

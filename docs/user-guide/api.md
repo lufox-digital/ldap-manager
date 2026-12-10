@@ -357,7 +357,8 @@ Custom 404 page for unmatched routes.
 
 Error page in the app shell that names the status sent (500, or another server error such as 503 while the
 directory is unreachable) and a reference. It never shows the underlying error: the server log carries it under the
-same reference (`request_id`). A signed-in visitor keeps the top bar.
+same reference (`request_id`). A signed-in visitor keeps the top bar. A client error raised before a handler runs,
+such as 413 for a request body that is too large, gets the same page titled "Request not accepted".
 
 ## Request/Response Flow
 

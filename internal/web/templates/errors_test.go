@@ -31,6 +31,26 @@ func TestFiveHundredHidesInternalError(t *testing.T) {
 	if !strings.Contains(renderA11y(t, InvalidLink("/users/%zz", false)), "Error 400 · Bad Request") {
 		t.Error("a malformed detail link must say 400 on the card")
 	}
+
+	// A client error fiber raises before a handler (413 for a body that is
+	// too large) reaches the same page; it must not claim a server failure.
+	tooLarge := renderA11y(t, FiveHundred(413, "", false))
+	if !strings.Contains(tooLarge, "Request not accepted") || strings.Contains(tooLarge, "Something went wrong") {
+		t.Error("a 4xx on the server error page must read as a rejected request")
+	}
+}
+
+// TestFormExpiredKeepsTopBar: the CSRF check on app routes runs after
+// RequireAuth, so a signed-in visitor whose form token expired keeps the
+// top bar and gets plain words instead of "CSRF".
+func TestFormExpiredKeepsTopBar(t *testing.T) {
+	html := renderA11y(t, FormExpired(true))
+	if !strings.Contains(html, `class="topnav`) || !strings.Contains(html, "Reload the page and try again.") {
+		t.Error("expired-form page for a signed-in visitor lacks the top bar or the instruction")
+	}
+	if strings.Contains(html, "CSRF") {
+		t.Error("expired-form page must not show the term CSRF")
+	}
 }
 
 // TestErrorPagesShareTheAppCard pins m9: 404 and 403 use the shared,
@@ -38,7 +58,7 @@ func TestFiveHundredHidesInternalError(t *testing.T) {
 func TestErrorPagesShareTheAppCard(t *testing.T) {
 	for name, html := range map[string]string{
 		"404": renderA11y(t, FourOhFour("/nope", false)),
-		"403": renderA11y(t, FourOhThree("CSRF token validation failed")),
+		"403": renderA11y(t, FormExpired(false)),
 	} {
 		if !strings.Contains(html, `<article class="error-card">`) || !strings.Contains(html, `<a href="/">Back to home</a>`) {
 			t.Errorf("%s page does not use the shared error card", name)

@@ -513,8 +513,8 @@ Integration tests use a real OpenLDAP container (`osixia/openldap:2.6.15`):
 6. **Frontend**: `static/app.css` for styles, `static/js/v2-*.js` for plain JS; no build step
 7. **Assets out of date**: Run `make build-assets` (regenerates templ + refreshes `static/vendor/`)
 8. **CSRF errors**: Check `createCSRFConfig` in server.go for configuration. A persistent 403
-   "CSRF token validation failed" on a POST usually means the request carries no `csrf_token` at
-   all — JS-built forms must read the per-session CSRF token from `data-csrf` on `main[data-bulk-scope]`
+   "The form has expired" page (logged as "CSRF validation failed") on a POST usually means the request
+   carries no `csrf_token` at all — JS-built forms must read the per-session CSRF token from `data-csrf` on `main[data-bulk-scope]`
    (see `submitForm` in `static/js/v2-bulk.js`; issue #652). Server-rendered forms embed it as a
    hidden input.
 9. **Slow or DNS-dependent unit tests**: a test client pointed at a made-up host name dials it; use
