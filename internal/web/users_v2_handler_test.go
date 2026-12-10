@@ -4,8 +4,10 @@
 package web
 
 import (
+	"fmt"
 	"net/http"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -152,6 +154,62 @@ func TestPopulateGroupsForUser_EmptyDirectory(t *testing.T) {
 	require.NotNil(t, full)
 	assert.Equal(t, fxAliceDN, full.DN())
 	assert.Empty(t, full.Groups)
+}
+
+func TestHandleUserV2_GroupMembershipDisclosure(t *testing.T) {
+	app, store := setupFullTestApp(t)
+	cookies := createAuthSession(t, app, store)
+	user := cachetest.NewUserWithDN(fxAliceDN, "Alice", "alice", true, nil)
+	path := "/users/" + url.PathEscape(fxAliceDN)
+
+	for _, count := range []int{20, 21} {
+		t.Run(fmt.Sprintf("%d groups", count), func(t *testing.T) {
+			groups := make([]ldap.Group, 0, count+1)
+			for i := count; i > 0; i-- {
+				name := fmt.Sprintf("Group %02d", i)
+				dn := fmt.Sprintf("cn=%s,ou=Groups,dc=test,dc=local", name)
+				groups = append(groups, cachetest.NewGroupWithDN(dn, name, []string{fxAliceDN}))
+			}
+			groups = append(groups, cachetest.NewGroupWithDN("cn=Other,ou=Groups,dc=test,dc=local", "Other", nil))
+			cachetest.Seed(app.ldapCache, []ldap.User{user}, groups, nil)
+
+			for _, view := range []struct {
+				name    string
+				path    string
+				headers map[string]string
+			}{
+				{name: "full page", path: path},
+				{name: "drawer", path: path + "?fragment=drawer", headers: map[string]string{"HX-Request": "true"}},
+			} {
+				t.Run(view.name, func(t *testing.T) {
+					status, body := getBody(t, app, view.path, cookies, view.headers)
+					require.Equal(t, http.StatusOK, status)
+					assert.Contains(t, body, fmt.Sprintf("Groups · %d", count))
+					beforeList, afterList, found := strings.Cut(body, `id="user-group-memberships">`)
+					require.True(t, found)
+					assert.NotContains(t, beforeList, `data-group-preview`)
+					rows, controls, closed := strings.Cut(afterList, "</ul>")
+					require.True(t, closed)
+					assert.Equal(t, count, strings.Count(rows, `class="drawer__tag-row"`))
+					firstGroup := strings.Index(rows, ">Group 01</a>")
+					assert.GreaterOrEqual(t, firstGroup, 0)
+					assert.Less(t, firstGroup, strings.Index(rows, ">Group 20</a>"))
+					if count > 20 {
+						assert.Contains(t, beforeList, `data-group-search hidden`)
+						assert.Contains(t, beforeList, `class="drawer__group-search-input" aria-label="Search group memberships" aria-controls="user-group-memberships"`)
+						assert.Contains(t, beforeList, `class="drawer__group-search-count" role="status"`)
+						assert.Less(t, strings.Index(beforeList, `data-group-search`), strings.Index(beforeList, `class="drawer__add-form"`))
+						assert.Contains(t, controls, `aria-controls="user-group-memberships" aria-expanded="false" data-group-preview="20" hidden>Show more groups (1)</button>`)
+						assert.Contains(t, rows, `href="/groups/`+url.PathEscape(groups[0].DN())+`"`)
+						assert.Contains(t, rows, `name="removegroup" value="`+groups[0].DN()+`"`)
+					} else {
+						assert.NotContains(t, beforeList, `data-group-search`)
+						assert.NotContains(t, controls, `data-group-preview`)
+					}
+				})
+			}
+		})
+	}
 }
 
 func TestHandleUserV2_Detail(t *testing.T) {

@@ -388,41 +388,12 @@ templ userDrawerContentsCtx(vm UserDrawerVM, inDrawer bool) {
 		<h3 class="drawer__section-title">
 			{ fmt.Sprintf("Groups · %d", len(vm.User.Groups)) }
 		</h3>
+		@userGroupSearch(len(vm.User.Groups))
 		@userAddGroupForm(vm)
 		if len(vm.User.Groups) == 0 {
 			<p class="drawer__empty-inline">None.</p>
 		} else {
-			<ul class="drawer__tags">
-				for _, g := range limitGroups(vm.User.Groups, 20) {
-					<li class="drawer__tag-row">
-						<a class="drawer__tag" href={ groupDetailHref(g) } title={ g.DN() }>{ g.CN() }</a>
-						<form
-							class="drawer__tag-remove-form"
-							method="post"
-							action={ templ.SafeURL(userEditHref(vm.User.User)) }
-							hx-post={ userEditHref(vm.User.User) }
-							hx-target="closest .drawer"
-							hx-swap="innerHTML"
-						>
-							<input type="hidden" name="csrf_token" value={ vm.CSRFToken }/>
-							<input type="hidden" name="removegroup" value={ g.DN() }/>
-							<button
-								type="submit"
-								class="drawer__tag-remove"
-								aria-label={ "Remove " + vm.User.CN() + " from " + g.CN() }
-								title={ "Remove from " + g.CN() }
-							>
-								×
-							</button>
-						</form>
-					</li>
-				}
-			</ul>
-			if len(vm.User.Groups) > 20 {
-				<p class="drawer__empty-inline">
-					+ { fmt.Sprintf("%d", len(vm.User.Groups) - 20) } more groups
-				</p>
-			}
+			@userGroupList(vm)
 		}
 	</section>
 
@@ -487,6 +458,64 @@ templ userDrawerContentsCtx(vm UserDrawerVM, inDrawer bool) {
 			}
 		</ul>
 	</section>
+}
+
+const userGroupPreviewCount = 20
+
+templ userGroupSearch(groupCount int) {
+	if groupCount > userGroupPreviewCount {
+		<div class="drawer__group-search" data-group-search hidden>
+			<input
+				type="search"
+				class="drawer__group-search-input"
+				aria-label="Search group memberships"
+				aria-controls="user-group-memberships"
+				placeholder="Filter memberships…"
+				autocomplete="off"
+				spellcheck="false"
+			/>
+			<p class="drawer__group-search-count" role="status"></p>
+		</div>
+	}
+}
+
+templ userGroupList(vm UserDrawerVM) {
+	<ul class="drawer__tags" id="user-group-memberships">
+		for _, group := range vm.User.Groups {
+			<li class="drawer__tag-row">
+				<a class="drawer__tag" href={ groupDetailHref(group) } title={ group.DN() }>{ group.CN() }</a>
+				<form
+					class="drawer__tag-remove-form"
+					method="post"
+					action={ templ.SafeURL(userEditHref(vm.User.User)) }
+					hx-post={ userEditHref(vm.User.User) }
+					hx-target="closest .drawer"
+					hx-swap="innerHTML"
+				>
+					<input type="hidden" name="csrf_token" value={ vm.CSRFToken }/>
+					<input type="hidden" name="removegroup" value={ group.DN() }/>
+					<button
+						type="submit"
+						class="drawer__tag-remove"
+						aria-label={ "Remove " + vm.User.CN() + " from " + group.CN() }
+						title={ "Remove from " + group.CN() }
+					>
+						×
+					</button>
+				</form>
+			</li>
+		}
+	</ul>
+	if len(vm.User.Groups) > userGroupPreviewCount {
+		<button
+			type="button"
+			class="drawer__action drawer__more-groups"
+			aria-controls="user-group-memberships"
+			aria-expanded="false"
+			data-group-preview={ fmt.Sprint(userGroupPreviewCount) }
+			hidden
+		>{ fmt.Sprintf("Show more groups (%d)", len(vm.User.Groups)-userGroupPreviewCount) }</button>
+	}
 }
 
 // userAddGroupForm renders an inline "add to group" form — a native
@@ -715,17 +744,6 @@ func managerLabel(dn string) string {
 	}
 
 	return dn
-}
-
-// limitGroups caps a user's resolved Groups slice at n entries for drawer
-// rendering. Mirrors limitMembers in groups_v2.templ — the same reasoning
-// applies (hundreds of tags swamp the viewport).
-func limitGroups(groups []ldap.Group, n int) []ldap.Group {
-	if len(groups) <= n {
-		return groups
-	}
-
-	return groups[:n]
 }
 
 func groupDetailHref(g ldap.Group) templ.SafeURL {
