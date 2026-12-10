@@ -46,7 +46,7 @@ docker run -d \
   --env-file /opt/ldap-manager/.env \
   -v /opt/ldap-manager/data:/data \
   -v /etc/ssl/certs:/etc/ssl/certs:ro \
-  ghcr.io/netresearch/ldap-manager:latest
+  ghcr.io/lufox-digital/ldap-manager:latest
 ```
 
 #### Docker Compose Production
@@ -56,7 +56,7 @@ docker run -d \
 
 services:
   ldap-manager:
-    image: ghcr.io/netresearch/ldap-manager:latest
+    image: ghcr.io/lufox-digital/ldap-manager:latest
     container_name: ldap-manager
     restart: unless-stopped
 
@@ -198,7 +198,7 @@ spec:
     spec:
       containers:
         - name: ldap-manager
-          image: ghcr.io/netresearch/ldap-manager:latest
+          image: ghcr.io/lufox-digital/ldap-manager:latest
           imagePullPolicy: Always
 
           ports:
@@ -557,7 +557,7 @@ version: "3.8"
 
 services:
   ldap-manager:
-    image: ghcr.io/netresearch/ldap-manager:latest
+    image: ghcr.io/lufox-digital/ldap-manager:latest
     environment:
       # Your LDAP configuration
     networks:
@@ -592,7 +592,7 @@ version: "3.8"
 
 services:
   ldap-manager-1:
-    image: ghcr.io/netresearch/ldap-manager:latest
+    image: ghcr.io/lufox-digital/ldap-manager:latest
     environment: &ldap-env
       LDAP_SERVER: ldaps://dc1.company.com:636
       LDAP_BASE_DN: DC=company,DC=com
@@ -607,7 +607,7 @@ services:
       - ldap-net
 
   ldap-manager-2:
-    image: ghcr.io/netresearch/ldap-manager:latest
+    image: ghcr.io/lufox-digital/ldap-manager:latest
     environment: *ldap-env
     volumes:
       - sessions:/data # Shared session storage
@@ -674,7 +674,7 @@ docker run -d \
   --name ldap-manager \
   -v /nfs/ldap-sessions:/data \
   -e SESSION_PATH=/data/sessions.bbolt \
-  ghcr.io/netresearch/ldap-manager:latest
+  ghcr.io/lufox-digital/ldap-manager:latest
 ```
 
 ## Security Hardening

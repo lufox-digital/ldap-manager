@@ -129,7 +129,7 @@ func createSessionStore(opts *options.Opts) *session.Store {
 // proxy on another network is named explicitly.
 func createFiberApp(opts *options.Opts) *fiber.App {
 	f := fiber.New(fiber.Config{
-		AppName:      "netresearch/ldap-manager",
+		AppName:      "ldap-manager",
 		BodyLimit:    4 * 1024,
 		ErrorHandler: handle500,
 		TrustProxy:   true,

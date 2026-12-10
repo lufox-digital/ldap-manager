@@ -433,7 +433,7 @@ health:
 	@echo "$(BLUE)Checking service health...$(RESET)"
 	@echo ""
 	@echo "$(YELLOW)LDAP Server:$(RESET)"
-	@docker compose exec openldap ldapsearch -x -H ldap://localhost -b "dc=netresearch,dc=local" -D "cn=admin,dc=netresearch,dc=local" -w admin -LLL "(objectClass=*)" dn 2>/dev/null | head -5 && echo "$(GREEN)✓ LDAP healthy$(RESET)" || echo "$(RED)✗ LDAP unhealthy$(RESET)"
+	@docker compose exec openldap ldapsearch -x -H ldap://localhost -b "dc=example,dc=local" -D "cn=admin,dc=example,dc=local" -w admin -LLL "(objectClass=*)" dn 2>/dev/null | head -5 && echo "$(GREEN)✓ LDAP healthy$(RESET)" || echo "$(RED)✗ LDAP unhealthy$(RESET)"
 	@echo ""
 	@echo "$(YELLOW)App Health:$(RESET)"
 	@curl -sf http://localhost:3000/health >/dev/null && echo "$(GREEN)✓ App healthy$(RESET)" || echo "$(RED)✗ App unhealthy$(RESET)"

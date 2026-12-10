@@ -35,8 +35,8 @@ groups. Check if data exists before creating:
 
 ```bash
 docker exec ldap-server ldapsearch -x -H ldap://localhost \
-  -D "cn=admin,dc=netresearch,dc=local" -w admin \
-  -b "dc=netresearch,dc=local" "(uid=*)" dn
+  -D "cn=admin,dc=example,dc=local" -w admin \
+  -b "dc=example,dc=local" "(uid=*)" dn
 ```
 
 If users exist, you can skip the data creation steps. The pre-seeded password for all users is `password`.
@@ -47,12 +47,12 @@ If the container starts fresh, create realistic test data for better screenshots
 
 ```bash
 cat << 'LDIF' | docker exec -i ldap-server ldapadd -x -H ldap://localhost \
-  -D "cn=admin,dc=netresearch,dc=local" -w admin
-dn: ou=Users,dc=netresearch,dc=local
+  -D "cn=admin,dc=example,dc=local" -w admin
+dn: ou=Users,dc=example,dc=local
 objectClass: organizationalUnit
 ou: Users
 
-dn: uid=jsmith,ou=Users,dc=netresearch,dc=local
+dn: uid=jsmith,ou=Users,dc=example,dc=local
 objectClass: inetOrgPerson
 objectClass: organizationalPerson
 objectClass: person
@@ -60,10 +60,10 @@ cn: John Smith
 sn: Smith
 givenName: John
 uid: jsmith
-mail: john.smith@netresearch.de
+mail: john.smith@example.com
 userPassword: password
 
-dn: uid=mmueller,ou=Users,dc=netresearch,dc=local
+dn: uid=mmueller,ou=Users,dc=example,dc=local
 objectClass: inetOrgPerson
 objectClass: organizationalPerson
 objectClass: person
@@ -71,10 +71,10 @@ cn: Maria Mueller
 sn: Mueller
 givenName: Maria
 uid: mmueller
-mail: maria.mueller@netresearch.de
+mail: maria.mueller@example.com
 userPassword: password
 
-dn: uid=tschneider,ou=Users,dc=netresearch,dc=local
+dn: uid=tschneider,ou=Users,dc=example,dc=local
 objectClass: inetOrgPerson
 objectClass: organizationalPerson
 objectClass: person
@@ -82,10 +82,10 @@ cn: Thomas Schneider
 sn: Schneider
 givenName: Thomas
 uid: tschneider
-mail: thomas.schneider@netresearch.de
+mail: thomas.schneider@example.com
 userPassword: password
 
-dn: uid=aweber,ou=Users,dc=netresearch,dc=local
+dn: uid=aweber,ou=Users,dc=example,dc=local
 objectClass: inetOrgPerson
 objectClass: organizationalPerson
 objectClass: person
@@ -93,10 +93,10 @@ cn: Anna Weber
 sn: Weber
 givenName: Anna
 uid: aweber
-mail: anna.weber@netresearch.de
+mail: anna.weber@example.com
 userPassword: password
 
-dn: uid=pfischer,ou=Users,dc=netresearch,dc=local
+dn: uid=pfischer,ou=Users,dc=example,dc=local
 objectClass: inetOrgPerson
 objectClass: organizationalPerson
 objectClass: person
@@ -104,7 +104,7 @@ cn: Peter Fischer
 sn: Fischer
 givenName: Peter
 uid: pfischer
-mail: peter.fischer@netresearch.de
+mail: peter.fischer@example.com
 userPassword: password
 LDIF
 ```
@@ -115,32 +115,32 @@ LDIF
 
 ```bash
 cat << 'LDIF' | docker exec -i ldap-server ldapadd -x -H ldap://localhost \
-  -D "cn=admin,dc=netresearch,dc=local" -w admin
-dn: ou=Groups,dc=netresearch,dc=local
+  -D "cn=admin,dc=example,dc=local" -w admin
+dn: ou=Groups,dc=example,dc=local
 objectClass: organizationalUnit
 ou: Groups
 
-dn: cn=developers,ou=Groups,dc=netresearch,dc=local
+dn: cn=developers,ou=Groups,dc=example,dc=local
 objectClass: groupOfNames
 cn: developers
 description: Development Team
-member: uid=jsmith,ou=Users,dc=netresearch,dc=local
-member: uid=mmueller,ou=Users,dc=netresearch,dc=local
-member: uid=tschneider,ou=Users,dc=netresearch,dc=local
+member: uid=jsmith,ou=Users,dc=example,dc=local
+member: uid=mmueller,ou=Users,dc=example,dc=local
+member: uid=tschneider,ou=Users,dc=example,dc=local
 
-dn: cn=operations,ou=Groups,dc=netresearch,dc=local
+dn: cn=operations,ou=Groups,dc=example,dc=local
 objectClass: groupOfNames
 cn: operations
 description: Operations Team
-member: uid=pfischer,ou=Users,dc=netresearch,dc=local
-member: uid=aweber,ou=Users,dc=netresearch,dc=local
+member: uid=pfischer,ou=Users,dc=example,dc=local
+member: uid=aweber,ou=Users,dc=example,dc=local
 
-dn: cn=administrators,ou=Groups,dc=netresearch,dc=local
+dn: cn=administrators,ou=Groups,dc=example,dc=local
 objectClass: groupOfNames
 cn: administrators
 description: System Administrators
-member: uid=jsmith,ou=Users,dc=netresearch,dc=local
-member: uid=aweber,ou=Users,dc=netresearch,dc=local
+member: uid=jsmith,ou=Users,dc=example,dc=local
+member: uid=aweber,ou=Users,dc=example,dc=local
 LDIF
 ```
 
@@ -164,12 +164,12 @@ Use Playwright MCP or browser automation to capture screenshots:
 
 3. **Capture required screenshots:**
 
-   | Screenshot                      | URL Path                                                  | Description                    |
-   | ------------------------------- | --------------------------------------------------------- | ------------------------------ |
-   | `ldap_manager_users.png`        | `/users`                                                  | Users list showing all users   |
-   | `ldap_manager_user_detail.png`  | `/users/uid=jsmith,ou=Users,dc=netresearch,dc=local`      | User detail page               |
-   | `ldap_manager_groups.png`       | `/groups`                                                 | Groups list showing all groups |
-   | `ldap_manager_group_detail.png` | `/groups/cn=developers,ou=Groups,dc=netresearch,dc=local` | Group detail with members      |
+   | Screenshot                      | URL Path                                              | Description                    |
+   | ------------------------------- | ----------------------------------------------------- | ------------------------------ |
+   | `ldap_manager_users.png`        | `/users`                                              | Users list showing all users   |
+   | `ldap_manager_user_detail.png`  | `/users/uid=jsmith,ou=Users,dc=example,dc=local`      | User detail page               |
+   | `ldap_manager_groups.png`       | `/groups`                                             | Groups list showing all groups |
+   | `ldap_manager_group_detail.png` | `/groups/cn=developers,ou=Groups,dc=example,dc=local` | Group detail with members      |
 
 4. **Save screenshots to** `docs/assets/`
 
@@ -194,8 +194,8 @@ After capturing screenshots, ensure `README.md` references them correctly:
 
 - Verify groups use `objectClass: groupOfNames` (not `posixGroup`)
 - Wait for cache refresh (30 seconds)
-- Check LDAP directly: `docker exec ldap-server ldapsearch -x -H ldap://localhost -D "cn=admin,dc=netresearch,dc=local"
-  -w admin -b "ou=Groups,dc=netresearch,dc=local" "(objectClass=groupOfNames)"`
+- Check LDAP directly: `docker exec ldap-server ldapsearch -x -H ldap://localhost -D "cn=admin,dc=example,dc=local"
+  -w admin -b "ou=Groups,dc=example,dc=local" "(objectClass=groupOfNames)"`
 
 #### User group memberships not showing
 

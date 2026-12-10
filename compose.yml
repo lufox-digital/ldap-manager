@@ -28,12 +28,12 @@ services:
       # 3890/6360, so URLs inside and outside the container stay the same.
       # Docker lets the unprivileged ldap user bind them.
       OPENLDAP_URLS: "ldap://:389 ldaps://:636 ldapi:///"
-      OPENLDAP_BOOTSTRAP_ORGANIZATION: "Netresearch"
-      OPENLDAP_BOOTSTRAP_SUFFIX: "dc=netresearch,dc=local"
+      OPENLDAP_BOOTSTRAP_ORGANIZATION: "Example"
+      OPENLDAP_BOOTSTRAP_SUFFIX: "dc=example,dc=local"
       # The *_HASHED variables take any userPassword value; a value without
       # {SCHEME} prefix would be stored as cleartext. The dev stack keeps
-      # {SSHA} hashes. Plain values: cn=admin,dc=netresearch,dc=local
-      # "admin", cn=admin,cn=config "config", cn=readonly,dc=netresearch,dc=local
+      # {SSHA} hashes. Plain values: cn=admin,dc=example,dc=local
+      # "admin", cn=admin,cn=config "config", cn=readonly,dc=example,dc=local
       # "readonly". Regenerate one with:
       #   docker run --rm --entrypoint "" osixia/openldap:2.6.15 slappasswd -s <password> -h {SSHA}
       OPENLDAP_BOOTSTRAP_DATA_ROOT_PASSWORD_HASHED: "{SSHA}ie005jVWs/hHw5vSI8025HxFKQpSBWSQ" # pragma: allowlist secret
@@ -60,7 +60,7 @@ services:
       test:
         [
           "CMD-SHELL",
-          'ldapsearch -x -H ldap://localhost -b "dc=netresearch,dc=local" -D "cn=readonly,dc=netresearch,dc=local" -w readonly -LLL -s base dn'
+          'ldapsearch -x -H ldap://localhost -b "dc=example,dc=local" -D "cn=readonly,dc=example,dc=local" -w readonly -LLL -s base dn'
         ]
       interval: 10s
       timeout: 5s

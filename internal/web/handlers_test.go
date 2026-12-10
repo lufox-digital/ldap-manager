@@ -739,7 +739,7 @@ func TestDNWithLDAPEscapeSequences(t *testing.T) {
 }
 
 func TestURLEncodingPreservesLDAPBackslash(t *testing.T) {
-	dnWithNewline := `CN=wd-ex\0ACNF:0a3049e5-44d2-4a9e-930a-ae355eda25f5,CN=Computers,DC=netresearch,DC=nr`
+	dnWithNewline := `CN=wd-ex\0ACNF:0a3049e5-44d2-4a9e-930a-ae355eda25f5,CN=Computers,DC=example,DC=com`
 
 	encoded := url.PathEscape(dnWithNewline)
 
