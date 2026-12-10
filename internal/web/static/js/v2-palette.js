@@ -12,7 +12,9 @@
  * Type icons are built with createElementNS from a static spec so the SVG
  * markup never touches innerHTML at all. The shapes mirror
  * internal/web/templates/icons.templ (iconUser / iconGroup / iconComputer)
- * so list rows and palette rows share the same glyph vocabulary.
+ * so list rows and palette rows share the same glyph vocabulary. With the
+ * Lufox preset the page carries server-rendered <template data-entity-icon>
+ * elements instead, and the rows clone those.
  */
 (function () {
   "use strict";
@@ -47,6 +49,12 @@
   function buildIconSVG(kind) {
     var spec = ICON_SPECS[kind];
     if (!spec) return null;
+    // The Lufox preset renders its entity icons on the server
+    // (base_v2.templ); clone those so these rows match the rest of the page.
+    var tpl = document.querySelector('template[data-entity-icon="' + kind + '"]');
+    if (tpl && tpl.content.firstElementChild) {
+      return tpl.content.firstElementChild.cloneNode(true);
+    }
     var svg = document.createElementNS(SVG_NS, "svg");
     svg.setAttribute("viewBox", "0 0 16 16");
     svg.setAttribute("fill", "none");

@@ -223,12 +223,30 @@
   outline-offset: 3px;
 }
 
-/* ───────── generated: overrides of app.css rules the preset replaces ─────────
+/* app.css gives the centred pages (login, errors) a whole viewport of
+ * height, which pushed the footer below the fold. With the preset they
+ * fill the space above the footer instead. */
+:root[data-brand="lufox"] body.has-page-scroll > .page-center {
+  min-height: 0;
+  flex: 1 0 auto;
+}
+
+/* app.css draws the dark-theme focus of these fields in --accent, which
+ * is light ink here; the preset keeps the brand-blue ring. (The palette
+ * input has no outline; its row shows focus in --focus-ring already.) */
+:root[data-brand="lufox"][data-theme="dark"] .login-card input:focus-visible,
+:root[data-brand="lufox"][data-theme="dark"] .list-page__search:focus-visible {
+  border-color: var(--border-control);
+  outline-color: var(--focus-ring);
+}
+
+/* ───────── overrides of app.css rules the preset replaces ─────────
  * Dark-theme personality (monospace chrome, lowercase labels, prompt glyphs,
  * caret blink) is switched off, non-inset shadows are removed, and fixed
- * radii become 4 px. Status dots keep their round shape. Built from app.css
- * selectors so each override has one more attribute than the rule it
- * replaces. */
+ * radii become 4 px. Status dots keep their round shape. Each override uses
+ * the app.css selector with the brand attribute added, so it has one more
+ * attribute than the rule it replaces. TestBrandCSSOverridesAppCSS fails
+ * when an app.css rule of these kinds has no override here. */
 
 :root[data-brand="lufox"][data-theme="dark"] body,
 :root[data-brand="lufox"][data-theme="dark"] html,

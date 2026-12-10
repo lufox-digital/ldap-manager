@@ -59,6 +59,17 @@ templ baseV2Shell(title string, pageScroll bool) {
 			{ children... }
 			if isLufox(ctx) {
 				@lufoxFooter()
+				// v2-palette.js and v2-recents.js build their rows in the
+				// browser; they clone these so the preset's icons appear there too.
+				<template data-entity-icon="user">
+					@iconUser()
+				</template>
+				<template data-entity-icon="group">
+					@iconGroup()
+				</template>
+				<template data-entity-icon="computer">
+					@iconComputer()
+				</template>
 			}
 			// Deferred: handlers wire up after DOM parse.
 			<script defer src="/static/vendor/htmx.min.js"></script>

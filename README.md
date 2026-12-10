@@ -265,4 +265,7 @@ This project uses [Conventional Commits](https://www.conventionalcommits.org/) a
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The Lufox logo files in `internal/web/static/brand/lufox/` (`lufox_*.svg`) contain trademarks of
+Lufox Digital GmbH and are not covered by the MIT licence. The fonts in that directory and the Material Symbols path
+data in `internal/web/templates/material_symbols.go` keep their own licences, listed in
+[`SOURCES.md`](internal/web/static/brand/lufox/SOURCES.md).
