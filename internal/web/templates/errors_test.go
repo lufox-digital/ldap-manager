@@ -8,7 +8,7 @@ import (
 // TestFiveHundredHidesInternalError pins m11: the 500 page shows a fixed
 // message and the request reference, never the error itself.
 func TestFiveHundredHidesInternalError(t *testing.T) {
-	html := renderA11y(t, FiveHundred("ref-123", false))
+	html := renderA11y(t, FiveHundred(500, "ref-123", false))
 	for _, want := range []string{
 		`<h1 class="error-card__title">Something went wrong</h1>`,
 		"Error 500 · Internal Server Error",
@@ -19,8 +19,17 @@ func TestFiveHundredHidesInternalError(t *testing.T) {
 		}
 	}
 
-	if strings.Contains(renderA11y(t, FiveHundred("", false)), "Reference:") {
+	if strings.Contains(renderA11y(t, FiveHundred(500, "", false)), "Reference:") {
 		t.Error("without a request id the reference line must not render")
+	}
+
+	// The card names the status actually sent, for example 503 while the
+	// directory is unreachable.
+	if !strings.Contains(renderA11y(t, FiveHundred(503, "", false)), "Error 503 · Service Unavailable") {
+		t.Error("a 503 response must say 503 on the card")
+	}
+	if !strings.Contains(renderA11y(t, InvalidLink("/users/%zz", false)), "Error 400 · Bad Request") {
+		t.Error("a malformed detail link must say 400 on the card")
 	}
 }
 

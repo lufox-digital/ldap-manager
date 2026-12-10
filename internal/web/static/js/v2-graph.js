@@ -579,7 +579,16 @@
   function syncDensity(state, svg) {
     var limit = parseInt(svg.getAttribute("data-dense-threshold"), 10);
     if (!limit) return;
-    svg.classList.toggle("graph-canvas--dense", state.nodes.length > limit);
+    var dense = state.nodes.length > limit;
+    svg.classList.toggle("graph-canvas--dense", dense);
+    // The hint says where the hidden names can be read; it follows the
+    // class, with the count and the pointer rewritten from the server's text.
+    var hint = document.getElementById("graph-dense-hint");
+    if (!hint) return;
+    hint.hidden = !dense;
+    if (!dense) return;
+    var text = hint.getAttribute(state.edges.length > 0 ? "data-hint-edges" : "data-hint-list") || "";
+    hint.textContent = text.replace("{n}", String(state.nodes.length));
   }
 
   function renderNode(svg, n) {

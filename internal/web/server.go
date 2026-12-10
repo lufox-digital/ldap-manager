@@ -663,7 +663,7 @@ func handle500(c fiber.Ctx, err error) error {
 
 	// The page never shows err: internal details stay in the log above,
 	// findable by the reference the page shows.
-	renderErr := templates.FiveHundred(reference, isSignedIn(c)).
+	renderErr := templates.FiveHundred(c.Response().StatusCode(), reference, isSignedIn(c)).
 		Render(c.Context(), c.Response().BodyWriter())
 	if renderErr != nil {
 		// Fallback: plain text to avoid infinite recursion if template render fails

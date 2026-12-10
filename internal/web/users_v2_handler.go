@@ -227,7 +227,7 @@ func (a *App) handleUserV2(c fiber.Ctx) error {
 		c.Status(fiber.StatusBadRequest)
 		c.Set(fiber.HeaderContentType, fiber.MIMETextHTMLCharsetUTF8)
 
-		return templates.FourOhFour(c.Path(), isSignedIn(c)).Render(c.Context(), c.Response().BodyWriter())
+		return templates.InvalidLink(c.Path(), isSignedIn(c)).Render(c.Context(), c.Response().BodyWriter())
 	}
 
 	dir := viewerDirectoryFor(c)

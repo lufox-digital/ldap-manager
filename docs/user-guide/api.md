@@ -355,26 +355,9 @@ Custom 404 page for unmatched routes.
 
 #### 500 Internal Server Error
 
-Custom error page with optional error details.
-
-**Development Mode:** Shows detailed error information
-**Production Mode:** Shows generic error message
-
-**Example Error Response:**
-
-```html
-<!DOCTYPE html>
-<html>
-  <head>
-    <title>Error - LDAP Manager</title>
-  </head>
-  <body>
-    <h1>Internal Server Error</h1>
-    <p>An error occurred while processing your request.</p>
-    <!-- Error details shown only in debug mode -->
-  </body>
-</html>
-```
+Error page in the app shell that names the status sent (500, or another server error such as 503 while the
+directory is unreachable) and a reference. It never shows the underlying error: the server log carries it under the
+same reference (`request_id`). A signed-in visitor keeps the top bar.
 
 ## Request/Response Flow
 

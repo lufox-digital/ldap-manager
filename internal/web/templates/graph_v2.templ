@@ -62,11 +62,17 @@ templ GraphPageV2(vm GraphPageVM) {
 			<div id="graph-announce" role="status" aria-live="polite" class="sr-only"></div>
 			<section class="graph-canvas-section" aria-labelledby="graph-title-id">
 				<h2 id="graph-title-id" class="sr-only">Relationship canvas</h2>
-				if graphIsDense(vm.Data) {
-					<p class="graph-page__hint">
+				<p
+					id="graph-dense-hint"
+					class="graph-page__hint"
+					data-hint-edges={ graphDenseHintText("{n}", true) }
+					data-hint-list={ graphDenseHintText("{n}", false) }
+					hidden?={ !graphIsDense(vm.Data) }
+				>
+					if graphIsDense(vm.Data) {
 						{ graphDenseHint(vm) }
-					</p>
-				}
+					}
+				</p>
 				@graphSVG(vm.Data, vm.FocusLabel)
 			</section>
 			<section class="graph-table-section" aria-labelledby="graph-table-title">
@@ -83,16 +89,23 @@ templ GraphPageV2(vm GraphPageVM) {
 // graph has edges; a list-mode graph without edges has an empty table, so the
 // hint points to the list view instead.
 func graphDenseHint(vm GraphPageVM) string {
-	where := "The Relationships table below lists every connected entry by name."
-	if vm.Data == nil || len(vm.Data.Edges) == 0 {
-		where = "The list view shows every entry by name."
-	}
-	n := 0
-	if vm.Data != nil {
-		n = len(vm.Data.Nodes)
+	if vm.Data == nil {
+		return graphDenseHintText("0", false)
 	}
 
-	return fmt.Sprintf("%d entries: names appear when you point at or focus a node. %s", n, where)
+	return graphDenseHintText(fmt.Sprint(len(vm.Data.Nodes)), len(vm.Data.Edges) > 0)
+}
+
+// graphDenseHintText is the hint for count entries. The page also carries it
+// with the count "{n}" in data attributes, so v2-graph.js rewrites the hint
+// in the same words after expand or collapse changes the node count.
+func graphDenseHintText(count string, hasEdges bool) string {
+	where := "The list view shows every entry by name."
+	if hasEdges {
+		where = "The Relationships table below lists every connected entry by name."
+	}
+
+	return count + " entries: names appear when you point at or focus a node. " + where
 }
 
 // graphDenseNodes is the node count above which labels overlap on the

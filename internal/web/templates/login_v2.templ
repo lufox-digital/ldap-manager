@@ -43,7 +43,7 @@ templ LoginV2(flashes []Flash, version, csrfToken, username string) {
 						autocomplete="username"
 						value={ username }
 						required
-						autofocus
+						autofocus?={ username == "" }
 						if len(flashes) > 0 {
 							aria-invalid="true"
 							aria-describedby="login-error"
@@ -59,6 +59,7 @@ templ LoginV2(flashes []Flash, version, csrfToken, username string) {
 						name="password"
 						autocomplete="current-password"
 						required
+						autofocus?={ username != "" }
 						if len(flashes) > 0 {
 							aria-invalid="true"
 							aria-describedby="login-error"

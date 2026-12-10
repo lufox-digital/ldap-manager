@@ -53,21 +53,29 @@ func TestSendError_PicksPageOrText(t *testing.T) {
 				t.Errorf("status = %d, want 400", resp.StatusCode)
 			}
 
-			isHTML := strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html")
-			if isHTML != tc.wantHTML {
-				t.Fatalf("Content-Type %q, want HTML=%v", resp.Header.Get("Content-Type"), tc.wantHTML)
-			}
-
-			if tc.wantHTML {
-				for _, want := range []string{"<html lang=", "<title>No entry selected", "<h1 class=\"error-card__title\">No entry selected</h1>", "missing entity", "href=\"/\""} {
-					if !strings.Contains(string(body), want) {
-						t.Errorf("HTML error page lacks %q", want)
-					}
-				}
-			} else if string(body) != "missing entity" {
-				t.Errorf("text body = %q, want %q", body, "missing entity")
-			}
+			checkErrorBody(t, resp.Header.Get("Content-Type"), string(body), tc.wantHTML)
 		})
+	}
+}
+
+// checkErrorBody asserts the form of the error TestSendError_PicksPageOrText
+// expects: the HTML page in the app shell, or the plain-text message.
+func checkErrorBody(t *testing.T, contentType, body string, wantHTML bool) {
+	t.Helper()
+	if isHTML := strings.HasPrefix(contentType, "text/html"); isHTML != wantHTML {
+		t.Fatalf("Content-Type %q, want HTML=%v", contentType, wantHTML)
+	}
+	if !wantHTML {
+		if body != "missing entity" {
+			t.Errorf("text body = %q, want %q", body, "missing entity")
+		}
+
+		return
+	}
+	for _, want := range []string{"<html lang=", "<title>No entry selected", "<h1 class=\"error-card__title\">No entry selected</h1>", "missing entity", "href=\"/\""} {
+		if !strings.Contains(body, want) {
+			t.Errorf("HTML error page lacks %q", want)
+		}
 	}
 }
 
@@ -151,5 +159,60 @@ func TestSendError_SignedInKeepsTopBar(t *testing.T) {
 
 	if !strings.Contains(string(body), `class="topnav`) {
 		t.Error("signed-in error page lacks the top bar")
+	}
+}
+
+// TestUnknownRouteSignedInKeepsTopBar runs the full app: a signed-in visitor
+// who opens an unknown path gets the 404 page with the top bar.
+func TestUnknownRouteSignedInKeepsTopBar(t *testing.T) {
+	app, _ := setupFullTestApp(t)
+	cookies := simulatedSession(t, app)
+
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/no-such-page", nil)
+	req.Header.Set("Accept", "text/html")
+	for _, ck := range cookies {
+		req.AddCookie(ck)
+	}
+
+	resp, err := app.fiber.Test(req)
+	if err != nil {
+		t.Fatalf("request failed: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, _ := io.ReadAll(resp.Body)
+
+	if resp.StatusCode != http.StatusNotFound {
+		t.Errorf("status = %d, want 404", resp.StatusCode)
+	}
+	if !strings.Contains(string(body), `class="topnav`) {
+		t.Error("404 page for a signed-in visitor lacks the top bar")
+	}
+}
+
+// TestHandle500ShowsTheStatusSent: an error that carries a server status,
+// such as 503 while the directory is unreachable, is sent and shown as that
+// status, not as 500.
+func TestHandle500ShowsTheStatusSent(t *testing.T) {
+	f := fiber.New(fiber.Config{ErrorHandler: handle500})
+	f.Get("/", func(_ fiber.Ctx) error {
+		return fiber.NewError(fiber.StatusServiceUnavailable, "directory down")
+	})
+
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
+	resp, err := f.Test(req)
+	if err != nil {
+		t.Fatalf("request failed: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, _ := io.ReadAll(resp.Body)
+
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Errorf("status = %d, want 503", resp.StatusCode)
+	}
+	if !strings.Contains(string(body), "Error 503 · Service Unavailable") {
+		t.Error("the error card must name the status sent (503)")
+	}
+	if strings.Contains(string(body), "directory down") {
+		t.Error("the error page must not show the internal error")
 	}
 }

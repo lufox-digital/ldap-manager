@@ -1,6 +1,8 @@
 package templates
 
 import (
+	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -92,6 +94,23 @@ func TestGraphDenseThreshold(t *testing.T) {
 	if !strings.Contains(html, "graph-canvas--dense") || !strings.Contains(html, "names appear when you point at or focus a node") {
 		t.Error("dense graph page lacks the dense class or the hint")
 	}
+	// v2-graph.js re-applies the rule after expand and collapse: it reads the
+	// threshold from the canvas and rewrites the hint from its data attributes,
+	// so a missing attribute silently turns the re-check off.
+	for _, want := range []string{
+		fmt.Sprintf(`data-dense-threshold="%d"`, graphDenseNodes),
+		`id="graph-dense-hint"`,
+		`data-hint-edges="{n} entries: names appear`,
+		`data-hint-list="{n} entries: names appear`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("graph page lacks %q", want)
+		}
+	}
+	sparse := renderA11y(t, GraphPageV2(GraphPageVM{Data: mk(graphDenseNodes), FocusLabel: "Users"}))
+	if !strings.Contains(sparse, `id="graph-dense-hint"`) || !regexp.MustCompile(`<p id="graph-dense-hint"[^>]*hidden`).MatchString(sparse) {
+		t.Error("a sparse graph must render the hint element hidden, so the script can show it after an expand")
+	}
 
 	// A list-mode graph has nodes but no edges, so its Relationships table
 	// is empty and the hint must point to the list view instead.
@@ -103,5 +122,22 @@ func TestGraphDenseThreshold(t *testing.T) {
 	withEdges.Edges = append(withEdges.Edges, ldap_cache.Edge{})
 	if h := graphDenseHint(GraphPageVM{Data: withEdges}); !strings.Contains(h, "Relationships table") {
 		t.Errorf("hint for a graph with edges = %q, want a pointer to the Relationships table", h)
+	}
+}
+
+// TestLoginFocusAfterFailedSignIn: a failed sign-in keeps the username, so
+// focus starts in the password field; a fresh form starts in the username.
+func TestLoginFocusAfterFailedSignIn(t *testing.T) {
+	user := regexp.MustCompile(`<input id="login-username"[^>]*autofocus`)
+	pass := regexp.MustCompile(`<input id="login-password"[^>]*autofocus`)
+
+	fresh := renderA11y(t, LoginV2(nil, "v", "tok", ""))
+	if !user.MatchString(fresh) || pass.MatchString(fresh) {
+		t.Error("a fresh login form must focus the username field only")
+	}
+
+	again := renderA11y(t, LoginV2(nil, "v", "tok", "alice"))
+	if user.MatchString(again) || !pass.MatchString(again) {
+		t.Error("with the username kept, the login form must focus the password field only")
 	}
 }
