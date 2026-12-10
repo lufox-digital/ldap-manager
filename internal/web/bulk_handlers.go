@@ -40,6 +40,10 @@ import (
 //
 // Only same-origin Referer values are honoured to avoid open-redirect
 // risk; cross-origin or unparseable Referer falls back to fallbackList.
+// unknownBulkActionTitle heads the error page for a bulk request whose action
+// the handler does not know.
+const unknownBulkActionTitle = "Unknown action"
+
 func bulkRedirectAfter(c fiber.Ctx, fallbackList string, dropPanel bool) string {
 	ref := c.Get(fiber.HeaderReferer)
 	if ref == "" {
@@ -124,7 +128,7 @@ func (a *App) handleBulkUsers(c fiber.Ctx) error {
 
 		return a.bulkDisableUsers(c)
 	default:
-		return sendError(c, fiber.StatusBadRequest, "Unknown action", "unknown bulk action")
+		return sendError(c, fiber.StatusBadRequest, unknownBulkActionTitle, "unknown bulk action")
 	}
 }
 
@@ -143,7 +147,7 @@ func (a *App) handleBulkGroups(c fiber.Ctx) error {
 	case "delete":
 		return a.bulkDeleteGroups(c)
 	default:
-		return sendError(c, fiber.StatusBadRequest, "Unknown action", "unknown bulk action")
+		return sendError(c, fiber.StatusBadRequest, unknownBulkActionTitle, "unknown bulk action")
 	}
 }
 
@@ -169,7 +173,7 @@ func (a *App) handleBulkComputers(c fiber.Ctx) error {
 	case "delete":
 		return a.bulkDeleteComputers(c)
 	default:
-		return sendError(c, fiber.StatusBadRequest, "Unknown action", "unknown bulk action")
+		return sendError(c, fiber.StatusBadRequest, unknownBulkActionTitle, "unknown bulk action")
 	}
 }
 
