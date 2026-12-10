@@ -304,6 +304,28 @@ html:has(> body.has-page-scroll) {
     font-weight: 700;
 }
 
+/* ──────────────────────────── dense graphs ────────────────────────── */
+
+/* With many nodes the labels overlap into an unreadable band; show a
+ * label only for the centre entry and for the node under the pointer or
+ * with keyboard focus. The page's Relationships table lists every name. */
+.graph-canvas--dense .graph-node__label {
+    visibility: hidden;
+}
+
+.graph-canvas--dense .graph-node[data-ring="0"] .graph-node__label,
+.graph-canvas--dense .graph-node:hover .graph-node__label,
+.graph-canvas--dense .graph-node:focus .graph-node__label,
+.graph-canvas--dense .graph-node:focus-within .graph-node__label {
+    visibility: visible;
+}
+
+.graph-page__hint {
+    margin: 0 0 0.5rem;
+    color: var(--fg-muted);
+    font-size: 0.875rem;
+}
+
 /* ──────────────────────────── error pages ─────────────────────────── */
 
 .error-card {
@@ -1708,6 +1730,11 @@ input[type="text"].list-page__search {
     min-width: 2rem;
     text-align: center;
     flex: 0 0 auto;
+    /* Pin the pill to trailing slot 1 and to its content width. Without a
+     * description the pill was auto-placed into the 1fr secondary column
+     * and stretched across it. */
+    grid-column: 6;
+    justify-self: start;
 }
 
 /* Last-logon legend under the Users and Computers titles: the same dots as in the rows,

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
-	"time"
 
 	ldap "github.com/netresearch/simple-ldap-go"
 
@@ -91,7 +90,11 @@ templ GroupsListV2(groups []ldap.Group, ouFilter, memberDN, memberCN string, ous
 						@groupRowV2(g)
 					}
 					if len(groups) == 0 {
-						<li class="list-rows__empty">No groups match.</li>
+						if ouFilter == "" && memberDN == "" {
+							<li class="list-rows__empty">No groups in this directory.</li>
+						} else {
+							<li class="list-rows__empty">No groups match this filter.</li>
+						}
 					}
 				</ul>
 
@@ -220,11 +223,11 @@ templ groupDrawerContentsCtx(vm GroupDrawerVM, inDrawer bool) {
 				}
 				if !inDrawer || vm.Group.WhenCreated > 0 {
 					<dt>Created</dt>
-					<dd>{ formatGroupTimestamp(vm.Group.WhenCreated) }</dd>
+					<dd>{ formatRecordTimestamp(vm.Group.WhenCreated) }</dd>
 				}
 				if !inDrawer || vm.Group.WhenChanged > 0 {
 					<dt>Modified</dt>
-					<dd>{ formatGroupTimestamp(vm.Group.WhenChanged) }</dd>
+					<dd>{ formatRecordTimestamp(vm.Group.WhenChanged) }</dd>
 				}
 			</dl>
 		</section>
@@ -464,16 +467,6 @@ func groupManagerLabel(dn string) string {
 	}
 
 	return dn
-}
-
-// formatGroupTimestamp renders a Unix-seconds timestamp, falling back
-// to "(not set)" when absent so the drawer KV row is always readable.
-func formatGroupTimestamp(t int64) string {
-	if t <= 0 {
-		return "(not set)"
-	}
-
-	return time.Unix(t, 0).Format("2006-01-02 15:04:05")
 }
 
 // groupEditHref is the POST target for drawer tag remove/add forms. Mirrors
