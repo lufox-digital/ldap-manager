@@ -11,7 +11,7 @@ import (
 
 func TestLoginWizardProgressiveEnhancement(t *testing.T) {
 	var out bytes.Buffer
-	if err := LoginV2(nil, "test", "test-csrf").Render(context.Background(), &out); err != nil {
+	if err := LoginV2(nil, "test", "test-csrf", "").Render(context.Background(), &out); err != nil {
 		t.Fatal(err)
 	}
 	for _, required := range []string{`character="wizard"`, `action="special"`, `src="/static/logo.webp"`, `src="/static/companion/wizard-login.js"`, `name="csrf_token" value="test-csrf"`, `autocomplete="current-password"`} {

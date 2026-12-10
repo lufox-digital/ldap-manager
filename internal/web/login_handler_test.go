@@ -7,6 +7,7 @@ package web
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -17,6 +18,8 @@ import (
 	"github.com/gofiber/fiber/v3/middleware/session"
 	"github.com/gofiber/storage/memory/v2"
 	ldap "github.com/netresearch/simple-ldap-go"
+
+	"github.com/netresearch/ldap-manager/internal/version"
 )
 
 // buildLoginApp creates a minimal app that mounts only /login, using an
@@ -102,6 +105,68 @@ func TestLoginHandler_EmptyFields(t *testing.T) {
 
 	if resp.StatusCode != http.StatusOK {
 		t.Errorf("expected 200, got %d", resp.StatusCode)
+	}
+
+	// A submitted form with an empty field says what is missing (WCAG
+	// 3.3.1) and keeps the footer of a fresh visit.
+	body, _ := io.ReadAll(resp.Body)
+	for _, want := range []string{
+		`<div id="login-error" class="flash flash--error" role="alert">`,
+		"Enter your username and password.",
+		`aria-invalid="true"`,
+		version.FormatVersion(),
+	} {
+		if !strings.Contains(string(body), want) {
+			t.Errorf("empty submit response lacks %q", want)
+		}
+	}
+}
+
+// A GET shows the form without an error and without invalid fields.
+func TestLoginHandler_GetHasNoError(t *testing.T) {
+	app := buildLoginApp(t)
+
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/login", http.NoBody)
+	resp, err := app.fiber.Test(req)
+	if err != nil {
+		t.Fatalf("GET /login: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, _ := io.ReadAll(resp.Body)
+
+	for _, banned := range []string{"login-error", "aria-invalid", "novalidate"} {
+		if strings.Contains(string(body), banned) {
+			t.Errorf("fresh login page contains %q", banned)
+		}
+	}
+}
+
+// After a failed attempt the form keeps the username, marks both fields
+// invalid and keeps the version in the footer.
+func TestLoginHandler_FailedAttemptKeepsContext(t *testing.T) {
+	app := buildLoginApp(t)
+
+	body := "username=bad%3Dinjected%26test&password=wrong" // pragma: allowlist secret
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/login",
+		strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+
+	resp, err := app.fiber.Test(req)
+	if err != nil {
+		t.Fatalf("POST /login: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	got, _ := io.ReadAll(resp.Body)
+
+	for _, want := range []string{
+		"Invalid username or password.",
+		`value="bad=injected&amp;test"`,
+		`aria-describedby="login-error"`,
+		version.FormatVersion(),
+	} {
+		if !strings.Contains(string(got), want) {
+			t.Errorf("failed-login response lacks %q", want)
+		}
 	}
 }
 

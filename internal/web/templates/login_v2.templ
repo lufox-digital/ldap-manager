@@ -4,7 +4,10 @@ package templates
 // Uses visible labels (WCAG 2.2 AAA) and the hybrid theme. Theme and
 // density toggles delegate to /static/js/v2-toggles.js (CSP-safe — no
 // inline handlers).
-templ LoginV2(flashes []Flash, version, csrfToken string) {
+// LoginV2 renders the sign-in form. username refills the field after a
+// failed attempt; when flashes is not empty both fields are marked invalid
+// and point at the message.
+templ LoginV2(flashes []Flash, version, csrfToken, username string) {
 	@baseV2PageScroll("Login") {
 		<link rel="stylesheet" href="/static/companion/avatar.css"/>
 		<script type="module" src="/static/companion/wizard-login.js"></script>
@@ -14,7 +17,7 @@ templ LoginV2(flashes []Flash, version, csrfToken string) {
 		</div>
 
 		<main class="page-center">
-			<form class="login-card" action="/login" method="post" novalidate>
+			<form class="login-card" action="/login" method="post">
 				<input type="hidden" name="csrf_token" value={ csrfToken }/>
 
 				<login-companion character="wizard" action="special" label="Ask the wizard to guard the entrance. Arrow keys change its gaze.">
@@ -23,9 +26,10 @@ templ LoginV2(flashes []Flash, version, csrfToken string) {
 				<h1 class="login-card__title">LDAP Manager</h1>
 
 				if len(flashes) > 0 {
-					<div role="alert" aria-live="assertive">
+					<div id="login-error" class="flash flash--error" role="alert">
+						<strong class="flash__label">Error:</strong>
 						for _, flash := range flashes {
-							<div class="flash">{ flash.Message }</div>
+							{ " " + flash.Message }
 						}
 					</div>
 				}
@@ -37,8 +41,13 @@ templ LoginV2(flashes []Flash, version, csrfToken string) {
 						type="text"
 						name="username"
 						autocomplete="username"
+						value={ username }
 						required
 						autofocus
+						if len(flashes) > 0 {
+							aria-invalid="true"
+							aria-describedby="login-error"
+						}
 					/>
 				</div>
 
@@ -50,6 +59,10 @@ templ LoginV2(flashes []Flash, version, csrfToken string) {
 						name="password"
 						autocomplete="current-password"
 						required
+						if len(flashes) > 0 {
+							aria-invalid="true"
+							aria-describedby="login-error"
+						}
 					/>
 				</div>
 
