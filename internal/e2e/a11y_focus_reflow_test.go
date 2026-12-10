@@ -119,6 +119,53 @@ func TestPalette_ComboboxAnnouncesActiveOption(t *testing.T) {
 	assert.NoError(t, err, "after Escape the input should report a collapsed combobox with no active option")
 }
 
+// TestPalette_ClosedComboboxStaysCollapsed covers a render that arrives
+// after the palette closed (the 40 ms keystroke debounce or the search
+// index response): it must not set aria-expanded or aria-activedescendant
+// on the closed combobox again.
+func TestPalette_ClosedComboboxStaysCollapsed(t *testing.T) {
+	config := DefaultTestConfig()
+	browser := NewTestBrowser(t, config)
+	defer browser.Close()
+
+	page := browser.NewPage(t)
+	defer page.Close()
+	tp := NewTestPage(t, page, config)
+
+	require.NoError(t, tp.LoginAsTestUser())
+	tp.Navigate("/users")
+
+	// Open once and wait for results, so the index is loaded and a late
+	// render would find matches.
+	require.NoError(t, page.Keyboard().Press("Control+k"))
+	input := page.Locator("#cmd-palette [data-palette-input]")
+	require.NoError(t, input.Fill("a"))
+	require.NoError(t, page.Locator("#cmd-palette [role=option]").First().WaitFor())
+	require.NoError(t, input.Press("Escape"))
+
+	// Type and close in the same task, before the debounce fires.
+	_, err := page.Evaluate(`() => {
+		const dialog = document.getElementById("cmd-palette");
+		const i = dialog.querySelector("[data-palette-input]");
+		dialog.showModal();
+		i.value = "a";
+		i.dispatchEvent(new Event("input", {bubbles: true}));
+		dialog.close();
+	}`)
+	require.NoError(t, err)
+
+	// Read the state after the debounce has had time to fire.
+	res, err := page.Evaluate(`async () => {
+		await new Promise((r) => setTimeout(r, 300));
+		const i = document.querySelector("#cmd-palette [data-palette-input]");
+		return [i.getAttribute("aria-expanded"), i.hasAttribute("aria-activedescendant")];
+	}`)
+	require.NoError(t, err)
+	vals := res.([]interface{})
+	assert.Equal(t, "false", vals[0], "a late render must not expand the closed combobox")
+	assert.Equal(t, false, vals[1], "a late render must not set an active option on the closed combobox")
+}
+
 // TestTopnav_NoHorizontalOverflowOnNarrowViewports guards WCAG 1.4.10
 // (Reflow): at 375 and 320 CSS px the top bar fits, so no control is
 // clipped and the page does not scroll sideways.

@@ -323,6 +323,10 @@
   }
 
   function renderQuery(q) {
+    // The index response and the keystroke debounce can arrive after the
+    // palette closed; rendering then would restore aria-expanded and
+    // aria-activedescendant on a closed combobox. Opening renders afresh.
+    if (!dialog.open) return;
     if (q === "") {
       renderEmptyContent();
       return;
