@@ -124,7 +124,7 @@ func (a *App) handleBulkUsers(c fiber.Ctx) error {
 
 		return a.bulkDisableUsers(c)
 	default:
-		return c.Status(fiber.StatusBadRequest).SendString("unknown bulk action")
+		return sendError(c, fiber.StatusBadRequest, "Unknown action", "unknown bulk action")
 	}
 }
 
@@ -143,7 +143,7 @@ func (a *App) handleBulkGroups(c fiber.Ctx) error {
 	case "delete":
 		return a.bulkDeleteGroups(c)
 	default:
-		return c.Status(fiber.StatusBadRequest).SendString("unknown bulk action")
+		return sendError(c, fiber.StatusBadRequest, "Unknown action", "unknown bulk action")
 	}
 }
 
@@ -169,7 +169,7 @@ func (a *App) handleBulkComputers(c fiber.Ctx) error {
 	case "delete":
 		return a.bulkDeleteComputers(c)
 	default:
-		return c.Status(fiber.StatusBadRequest).SendString("unknown bulk action")
+		return sendError(c, fiber.StatusBadRequest, "Unknown action", "unknown bulk action")
 	}
 }
 
@@ -185,7 +185,7 @@ func bulkNotImplemented(c fiber.Ctx, flavor, extra string) error {
 		Str("extra", extra).
 		Msg("TODO: bulk action stubbed — LDAP op not exposed by simple-ldap-go")
 
-	return c.Status(fiber.StatusNotImplemented).SendString(bulkNotImplementedMessage)
+	return sendError(c, fiber.StatusNotImplemented, "Not available yet", bulkNotImplementedMessage)
 }
 
 // bulkAddToGroup adds each user in target_dn[] to the group_dn.
@@ -201,7 +201,7 @@ func bulkNotImplemented(c fiber.Ctx, flavor, extra string) error {
 func (a *App) bulkAddToGroup(c fiber.Ctx) error {
 	groupDN := c.FormValue("group_dn")
 	if groupDN == "" {
-		return c.Status(fiber.StatusBadRequest).SendString("missing group_dn")
+		return sendError(c, fiber.StatusBadRequest, "No group selected", "missing group_dn")
 	}
 
 	targets := collectTargetDNs(c)
@@ -249,7 +249,7 @@ func (a *App) bulkAddToGroup(c fiber.Ctx) error {
 func (a *App) bulkRemoveFromGroup(c fiber.Ctx) error {
 	groupDN := c.FormValue("group_dn")
 	if groupDN == "" {
-		return c.Status(fiber.StatusBadRequest).SendString("missing group_dn")
+		return sendError(c, fiber.StatusBadRequest, "No group selected", "missing group_dn")
 	}
 
 	targets := collectTargetDNs(c)
@@ -570,7 +570,7 @@ func pluralSuffix(count int) string {
 func (a *App) bulkAddMembersToGroups(c fiber.Ctx) error {
 	userDN := c.FormValue("user_dn")
 	if userDN == "" {
-		return c.Status(fiber.StatusBadRequest).SendString("missing user_dn")
+		return sendError(c, fiber.StatusBadRequest, "No user selected", "missing user_dn")
 	}
 
 	targets := collectTargetDNs(c)

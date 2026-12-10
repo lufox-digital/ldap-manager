@@ -222,9 +222,8 @@ func (rl *RateLimiter) Middleware() fiber.Handler {
 				Str("path", c.Path()).
 				Msg("Rate limited request blocked")
 
-			c.Status(fiber.StatusTooManyRequests)
-
-			return c.SendString("Too many failed login attempts. Please try again later.")
+			return sendError(c, fiber.StatusTooManyRequests, "Too many attempts",
+				"Too many failed login attempts. Please try again later.")
 		}
 
 		return c.Next()

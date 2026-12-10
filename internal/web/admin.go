@@ -69,7 +69,7 @@ func (a *App) RequireAdmin() fiber.Handler {
 				Str("path", c.Path()).
 				Msg("non-admin access attempt to an admin-only route")
 
-			return c.Status(fiber.StatusForbidden).SendString("Forbidden: administrators only")
+			return sendError(c, fiber.StatusForbidden, "Access forbidden", "This page is for administrators only.")
 		}
 
 		return c.Next()

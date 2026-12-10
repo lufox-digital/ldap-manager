@@ -1,41 +1,64 @@
 package templates
 
-// Error pages rendered in the V2 shell (baseV2 + app.css). Kept minimal so
-// they survive the V1 template deletion: no navbar, no flash pipeline, just
-// a headline and a link back to /.
+// Error pages rendered in the V2 shell (baseV2 + app.css). A signed-in
+// visitor gets the top bar and the command palette, so the whole app stays
+// one step away; a signed-out visitor (404 before login, the CSRF 403, the
+// login rate limit) gets the card alone.
 
-templ FourOhFour(path string) {
-	@baseV2PageScroll("404") {
-		<main class="page-center">
-			<article class="error-card" role="alert">
-				<h1>Page not found</h1>
-				<p>The page <code>{ path }</code> does not exist.</p>
-				<p><a href="/">Back to home</a></p>
+// ErrorPageVM is the content of the shared error page.
+type ErrorPageVM struct {
+	// Status is the HTTP status, shown as the card's eyebrow.
+	Status int
+	// Title is the headline.
+	Title string
+	// Message says what happened and what to do next.
+	Message string
+	// SignedIn adds the top bar and the command palette.
+	SignedIn bool
+	// Reference is the request id the server log carries for this request;
+	// empty hides the line.
+	Reference string
+}
+
+// ErrorPage is the shared error page.
+templ ErrorPage(vm ErrorPageVM) {
+	@baseV2PageScroll(vm.Title) {
+		if vm.SignedIn {
+			@topnavV2("")
+		}
+		<main id="main-content" class="page-center">
+			<article class="error-card">
+				<p class="error-card__status">{ errorStatusText(vm.Status) }</p>
+				<h1 class="error-card__title">{ vm.Title }</h1>
+				<p class="error-card__message">{ vm.Message }</p>
+				if vm.Reference != "" {
+					<p class="error-card__ref">Reference: <code>{ vm.Reference }</code></p>
+				}
+				<p class="error-card__actions"><a href="/">Back to home</a></p>
 			</article>
 		</main>
+		if vm.SignedIn {
+			@paletteV2()
+		}
 	}
+}
+
+templ FourOhFour(path string) {
+	@ErrorPage(ErrorPageVM{Status: 404, Title: "Page not found", Message: "The page " + path + " does not exist."})
 }
 
 templ FourOhThree(message string) {
-	@baseV2PageScroll("403") {
-		<main class="page-center">
-			<article class="error-card" role="alert">
-				<h1>Access forbidden</h1>
-				<p>{ message }</p>
-				<p><a href="/">Back to home</a></p>
-			</article>
-		</main>
-	}
+	@ErrorPage(ErrorPageVM{Status: 403, Title: "Access forbidden", Message: message})
 }
 
-templ FiveHundred(err error) {
-	@baseV2PageScroll("Error") {
-		<main class="page-center">
-			<article class="error-card" role="alert">
-				<h1>An error occurred</h1>
-				<p>{ err.Error() }</p>
-				<p><a href="/">Back to home</a></p>
-			</article>
-		</main>
-	}
+// FiveHundred never shows the underlying error: internal details stay in
+// the server log, which the caller writes under the same reference.
+templ FiveHundred(reference string, signedIn bool) {
+	@ErrorPage(ErrorPageVM{
+		Status:    500,
+		Title:     "Something went wrong",
+		Message:   "The server could not complete the request. Try again; if it keeps failing, give your administrator the reference below.",
+		SignedIn:  signedIn,
+		Reference: reference,
+	})
 }

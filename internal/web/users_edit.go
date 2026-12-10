@@ -37,7 +37,7 @@ func (a *App) handleUserV2Edit(c fiber.Ctx, userDN, field, value string) error {
 
 	attr, ok := userInlineEditFields[field]
 	if !ok {
-		return c.Status(fiber.StatusBadRequest).SendString("field not editable")
+		return sendError(c, fiber.StatusBadRequest, "Field not editable", "field not editable")
 	}
 
 	client, err := a.getUserLDAP(c)
@@ -72,7 +72,7 @@ func (a *App) handleUserV2Edit(c fiber.Ctx, userDN, field, value string) error {
 
 	vm, ok := a.buildUserDrawerVM(viewerDirectoryFor(c), userDN, viewerDN)
 	if !ok {
-		return c.Status(fiber.StatusNotFound).SendString("user not found")
+		return sendError(c, fiber.StatusNotFound, "User not found", "user not found")
 	}
 
 	vm.CSRFToken = a.GetCSRFToken(c)

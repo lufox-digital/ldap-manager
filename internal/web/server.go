@@ -14,6 +14,7 @@ import (
 	"github.com/gofiber/fiber/v3/middleware/compress"
 	"github.com/gofiber/fiber/v3/middleware/csrf"
 	"github.com/gofiber/fiber/v3/middleware/helmet"
+	"github.com/gofiber/fiber/v3/middleware/requestid"
 	"github.com/gofiber/fiber/v3/middleware/session"
 	fiberstatic "github.com/gofiber/fiber/v3/middleware/static"
 	"github.com/gofiber/storage/bbolt/v2"
@@ -307,6 +308,10 @@ func NewApp(opts *options.Opts) (*App, error) {
 
 // setupMiddleware configures all middleware for the Fiber app
 func setupMiddleware(f *fiber.App) {
+	// Every request gets an id (X-Request-ID): the 500 page shows it and
+	// handle500 logs it, so a report from a user leads to the log line.
+	f.Use(requestid.New())
+
 	// Security Headers Middleware with full protection
 	// Proxy trust configuration ensures cookies work correctly with HTTPS termination
 	f.Use(helmet.New(helmet.Config{
@@ -651,13 +656,14 @@ func handle500(c fiber.Ctx, err error) error {
 		c.Status(fiber.StatusInternalServerError)
 	}
 
-	log.Error().Err(err).Send()
+	reference := requestid.FromContext(c)
+	log.Error().Err(err).Str("request_id", reference).Send()
 
 	c.Set(fiber.HeaderContentType, fiber.MIMETextHTMLCharsetUTF8)
 
-	// Use a generic error to avoid leaking internal details to the user
-	displayErr := errors.New("an unexpected error occurred")
-	renderErr := templates.FiveHundred(displayErr).
+	// The page never shows err: internal details stay in the log above,
+	// findable by the reference the page shows.
+	renderErr := templates.FiveHundred(reference, isSignedIn(c)).
 		Render(c.Context(), c.Response().BodyWriter())
 	if renderErr != nil {
 		// Fallback: plain text to avoid infinite recursion if template render fails

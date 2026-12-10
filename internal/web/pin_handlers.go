@@ -36,7 +36,7 @@ func (a *App) togglePin(c fiber.Ctx, add bool) error {
 
 	target := c.FormValue("target")
 	if target == "" {
-		return c.Status(fiber.StatusBadRequest).SendString("missing target")
+		return sendError(c, fiber.StatusBadRequest, "Nothing to pin", "missing target")
 	}
 
 	if add {

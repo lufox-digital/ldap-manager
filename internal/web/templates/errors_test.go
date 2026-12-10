@@ -1,0 +1,53 @@
+package templates
+
+import (
+	"strings"
+	"testing"
+)
+
+// TestFiveHundredHidesInternalError pins m11: the 500 page shows a fixed
+// message and the request reference, never the error itself.
+func TestFiveHundredHidesInternalError(t *testing.T) {
+	html := renderA11y(t, FiveHundred("ref-123", false))
+	for _, want := range []string{
+		`<h1 class="error-card__title">Something went wrong</h1>`,
+		"Error 500 · Internal Server Error",
+		"Reference: <code>ref-123</code>",
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("500 page lacks %q", want)
+		}
+	}
+
+	if strings.Contains(renderA11y(t, FiveHundred("", false)), "Reference:") {
+		t.Error("without a request id the reference line must not render")
+	}
+}
+
+// TestErrorPagesShareTheAppCard pins m9: 404 and 403 use the shared,
+// app-styled error card rather than Pico's default article.
+func TestErrorPagesShareTheAppCard(t *testing.T) {
+	for name, html := range map[string]string{
+		"404": renderA11y(t, FourOhFour("/nope")),
+		"403": renderA11y(t, FourOhThree("CSRF token validation failed")),
+	} {
+		if !strings.Contains(html, `<article class="error-card">`) || !strings.Contains(html, `<a href="/">Back to home</a>`) {
+			t.Errorf("%s page does not use the shared error card", name)
+		}
+	}
+}
+
+// TestErrorPageTopBarOnlyWhenSignedIn pins M8: a signed-in visitor keeps
+// the top bar and palette; a signed-out one gets the card alone, since the
+// top bar's links all need a session.
+func TestErrorPageTopBarOnlyWhenSignedIn(t *testing.T) {
+	in := renderA11y(t, ErrorPage(ErrorPageVM{Status: 403, Title: "Access forbidden", Message: "x", SignedIn: true}))
+	if !strings.Contains(in, `class="topnav`) || !strings.Contains(in, "cmd-palette") {
+		t.Error("signed-in error page lacks the top bar or the palette")
+	}
+
+	out := renderA11y(t, ErrorPage(ErrorPageVM{Status: 404, Title: "Page not found", Message: "x"}))
+	if strings.Contains(out, `class="topnav`) {
+		t.Error("signed-out error page must not render the top bar")
+	}
+}

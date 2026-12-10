@@ -294,6 +294,53 @@ html:has(> body.has-page-scroll) {
     border-color: #f87171; /* 7.2:1 on #0d0d0d */
 }
 
+/* ──────────────────────────── error pages ─────────────────────────── */
+
+.error-card {
+    width: min(32rem, 100%);
+    margin: 0;
+    padding: 2rem;
+    background: var(--bg);
+    color: var(--fg);
+    border: 1px solid var(--border);
+    border-radius: 0.75rem;
+    box-shadow: none;
+}
+
+.error-card__status {
+    margin: 0 0 0.5rem;
+    color: var(--fg-muted);
+    font-size: 0.8125rem;
+    letter-spacing: 0.04em;
+}
+
+.error-card__title {
+    margin: 0 0 0.75rem;
+    font-size: 1.5rem;
+}
+
+.error-card__message {
+    margin: 0 0 1.25rem;
+    color: var(--fg-muted);
+    overflow-wrap: anywhere;
+}
+
+.error-card__ref {
+    margin: 0 0 1.25rem;
+    color: var(--fg-muted);
+    font-size: 0.875rem;
+}
+
+.error-card__actions {
+    margin: 0;
+}
+
+.error-card a {
+    color: var(--fg);
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+}
+
 /* ──────────────────────────── icon buttons ──────────────────────────── */
 
 /* The doubled-class selector (`.icon-btn.icon-btn`) boosts specificity
