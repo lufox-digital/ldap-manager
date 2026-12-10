@@ -119,7 +119,7 @@ templ UsersListV2(users []ldap.User, showDisabled bool, ouFilter string, lastLog
 	}
 }
 
-// recencyLegend explains the last-logon dot in each user row. The dot
+// recencyLegend explains the last-logon dot in each user and computer row. The dot
 // differs by shape as well as colour, and each row also carries the
 // level as screen-reader text, so the legend is for sighted readers.
 templ recencyLegend() {

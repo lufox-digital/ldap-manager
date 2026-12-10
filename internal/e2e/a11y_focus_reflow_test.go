@@ -75,14 +75,14 @@ func TestPalette_ComboboxAnnouncesActiveOption(t *testing.T) {
 	assert.Equal(t, true, ok, "aria-activedescendant should point at the selected option in the controlled listbox")
 
 	// Escape closes the dialog natively; the combobox state has to follow.
+	// The close event fires in a later task, so wait for the state.
 	require.NoError(t, input.Press("Escape"))
-	closed, err := page.Evaluate(`() => {
+	_, err = page.WaitForFunction(`() => {
 		const i = document.querySelector("#cmd-palette [data-palette-input]");
 		return !document.getElementById("cmd-palette").open &&
 			i.getAttribute("aria-expanded") === "false" && !i.hasAttribute("aria-activedescendant");
-	}`)
-	require.NoError(t, err)
-	assert.Equal(t, true, closed, "after Escape the input should report a collapsed combobox with no active option")
+	}`, nil)
+	assert.NoError(t, err, "after Escape the input should report a collapsed combobox with no active option")
 }
 
 // TestTopnav_NoHorizontalOverflowOnNarrowViewports guards WCAG 1.4.10
@@ -157,7 +157,9 @@ func TestListRows_SrOnlyTextStaysInsideTheRow(t *testing.T) {
 
 // TestRecencyLegend_MatchesRowDots checks that each legend dot looks like
 // the row dots of the same last-logon level, in both themes, so the
-// legend explains what the rows actually show.
+// legend explains what the rows actually show. The OpenLDAP test directory
+// has no lastLogon, so its rows all show "never"; that level is enough to
+// catch the "enabled" fill overriding the recency rules.
 func TestRecencyLegend_MatchesRowDots(t *testing.T) {
 	config := DefaultTestConfig()
 	browser := NewTestBrowser(t, config)

@@ -25,7 +25,7 @@ func TestAppCSSContrastFocusOutlines(t *testing.T) {
 		}
 	}
 
-	outline := regexp.MustCompile(`outline:\s*[^;]*var\((--[a-z-]+)\)`)
+	outline := regexp.MustCompile(`outline(?:-color)?:\s*[^;]*var\((--[a-z-]+)\)`)
 	matches := outline.FindAllStringSubmatch(css, -1)
 	if len(matches) == 0 {
 		t.Fatal("no outline declarations with a colour token found; the pattern no longer matches app.css")

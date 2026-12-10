@@ -1552,8 +1552,8 @@ input[type="text"].list-page__search {
 }
 
 /* Recency dot — data-recency is set by the row template from lastLogon.
- *   fresh  ≤ 24h  → accent (green/bright)
- *   recent ≤ 7d   → amber (#f59e0b)
+ *   fresh  ≤ 24h  → green (#16a34a)
+ *   recent ≤ 7d   → amber square (#b45309: 5.0:1 on white, 3.9:1 on the dark page)
  *   stale  ≤ 30d  → muted grey
  *   old    > 30d  → faint grey
  *   never  = 0    → hollow ring
@@ -1562,7 +1562,7 @@ input[type="text"].list-page__search {
 .list-row__dot[data-recency="fresh"]  { background: #16a34a; }
 /* "recent" is a square, so it differs from "fresh" by shape as well as
  * colour (WCAG 1.4.1); the row also carries the level as sr-only text. */
-.list-row__dot[data-recency="recent"] { background: #f59e0b; border-radius: 1px; }
+.list-row__dot[data-recency="recent"] { background: #b45309; border-radius: 1px; }
 .list-row__dot[data-recency="stale"]  { background: transparent; border: 2px solid var(--fg-muted); }
 .list-row__dot[data-recency="old"]    { background: transparent; border: 1px solid var(--fg-muted); opacity: 0.6; }
 .list-row__dot[data-recency="never"]  {
@@ -2559,7 +2559,7 @@ button.kv-edit__save {
     border-bottom: 2px solid var(--accent);
 }
 
-/* Status dot — green in dark (already was, just firm it up). */
+/* Status dot of rows without a last-logon level (groups) — accent in dark. */
 :root[data-theme="dark"] .list-row__dot[data-enabled="true"]:not([data-recency]) {
     background: var(--accent);
     box-shadow: 0 0 4px color-mix(in oklab, var(--accent) 60%, transparent);
