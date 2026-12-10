@@ -254,7 +254,7 @@ html:has(> body.has-page-scroll) {
 }
 
 .login-card input:focus-visible {
-    outline: 2px solid var(--border-strong);
+    outline: 2px solid var(--focus-ring);
     outline-offset: 2px;
     border-color: var(--border-strong);
 }
@@ -1452,6 +1452,10 @@ input[type="text"].list-page__search {
 }
 
 .list-row__link {
+    /* Containing block for the row's sr-only text: without it the
+     * absolutely positioned span escapes the list's scroll box and
+     * stretches the page (one span per row). */
+    position: relative;
     display: grid;
     /* Columns, fixed positions so optional markers (admin shield,
      * trailing lock/count/badge) don't shift CN placement row-to-row:
@@ -1540,8 +1544,10 @@ input[type="text"].list-page__search {
     color: var(--accent);
 }
 
-.list-row__link [data-enabled="true"].list-row__dot,
-.list-row__link .list-row__dot[data-enabled="true"] {
+/* Rows with a last-logon level show that level (rules below); the
+ * "enabled" fill is for rows without one, such as groups. */
+.list-row__link [data-enabled="true"].list-row__dot:not([data-recency]),
+.list-row__link .list-row__dot[data-enabled="true"]:not([data-recency]) {
     background: var(--accent);
 }
 
@@ -1551,8 +1557,8 @@ input[type="text"].list-page__search {
  *   stale  ≤ 30d  → muted grey
  *   old    > 30d  → faint grey
  *   never  = 0    → hollow ring
- * Placed after the [data-enabled="true"] rule so recency signal can
- * override the "enabled" default color when useful. */
+ * The "enabled" fill above skips dots that carry data-recency, so the
+ * rows match the legend. */
 .list-row__dot[data-recency="fresh"]  { background: #16a34a; }
 /* "recent" is a square, so it differs from "fresh" by shape as well as
  * colour (WCAG 1.4.1); the row also carries the level as sr-only text. */
@@ -1644,7 +1650,7 @@ input[type="text"].list-page__search {
     flex: 0 0 auto;
 }
 
-/* Last-logon legend under the Users title: the same dots as in the rows,
+/* Last-logon legend under the Users and Computers titles: the same dots as in the rows,
  * each with its meaning in text. */
 .recency-legend {
     display: flex;
@@ -2554,7 +2560,7 @@ button.kv-edit__save {
 }
 
 /* Status dot — green in dark (already was, just firm it up). */
-:root[data-theme="dark"] .list-row__dot[data-enabled="true"] {
+:root[data-theme="dark"] .list-row__dot[data-enabled="true"]:not([data-recency]) {
     background: var(--accent);
     box-shadow: 0 0 4px color-mix(in oklab, var(--accent) 60%, transparent);
 }
@@ -2919,7 +2925,7 @@ button.kv-edit__save {
 .graph-slider input[type="range"] { accent-color: var(--accent); }
 
 .graph-canvas { width: 100%; height: min(70vh, 640px); background: var(--bg-subtle); border: 1px solid var(--border); border-radius: 8px; }
-.graph-canvas:focus-visible { outline: 2px solid var(--border-strong); outline-offset: 2px; }
+.graph-canvas:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 
 .graph-edge { stroke: var(--graph-edge); stroke-width: 1.5; fill: none; }
 .graph-edge:hover,
@@ -2940,7 +2946,7 @@ button.kv-edit__save {
 .graph-table { width: 100%; border-collapse: collapse; font-family: inherit; font-size: 0.9rem; color: var(--fg); }
 .graph-table th, .graph-table td { text-align: left; padding: 0.4rem 0.8rem; border-bottom: 1px solid var(--border); }
 .graph-table th { background: var(--bg-subtle); color: var(--fg); text-transform: uppercase; font-size: 0.8rem; letter-spacing: 0.03em; }
-.graph-table tr:focus-within { outline: 2px solid var(--border-strong); outline-offset: -2px; }
+.graph-table tr:focus-within { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 .graph-table__sort { color: var(--fg); text-decoration: none; }
 .graph-table__sort:hover { text-decoration: underline; }
 
@@ -2958,7 +2964,7 @@ button.kv-edit__save {
    hover instead. */
 .graph-segmented__option:hover:not(.graph-segmented__option--active) { background: var(--bg-subtle); }
 .graph-segmented__option--active { background: var(--accent); color: var(--bg); }
-.graph-segmented__option:focus-visible { outline: 2px solid var(--border-strong); outline-offset: 2px; }
+.graph-segmented__option:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 
 /* ============================================================
    List → Table view (third segment of List | Table | Graph)
@@ -2994,7 +3000,7 @@ button.kv-edit__save {
   border-radius: 6px;
 }
 .list-table-filter__input:focus-visible {
-  outline: 2px solid var(--border-strong);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 
@@ -3012,5 +3018,5 @@ button.kv-edit__save {
   font-weight: 600;
 }
 .list-table__sort-link:hover { background: var(--border); }
-.list-table__sort-link:focus-visible { outline: 2px solid var(--border-strong); outline-offset: -2px; }
+.list-table__sort-link:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 .list-table__sort-indicator { color: var(--fg-muted); font-weight: 400; }

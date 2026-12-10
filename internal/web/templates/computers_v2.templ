@@ -31,6 +31,7 @@ templ ComputersListV2(computers []ldap.Computer, ouFilter string, ous []string, 
 				<div class="list-page__head-titles">
 					<h1 class="list-page__title">Computers</h1>
 					<p class="list-page__count">{ fmt.Sprintf("%d", len(computers)) } computers</p>
+					@recencyLegend()
 				</div>
 				<div class="list-page__head-controls">
 					@listGraphToggle("/computers", currentView, ComputersFilterQS(ouFilter))
@@ -128,6 +129,8 @@ templ computerRowV2(cp ldap.Computer) {
 				</span>
 				<span class="list-row__badge">disabled</span>
 			}
+			// Text equivalent of the recency dot (WCAG 1.4.1), as in user rows.
+			<span class="sr-only">{ ", " + recencyLabel(recencyLevel(cp.LastLogon)) }</span>
 		</a>
 	</li>
 }

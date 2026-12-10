@@ -114,6 +114,13 @@
   function closePalette() {
     if (!dialog.open) return;
     try { dialog.close(); } catch (_e) { dialog.removeAttribute("open"); }
+    resetComboboxState();
+  }
+
+  // resetComboboxState clears the combobox state of the input. It also
+  // runs on the dialog's close event, so Escape (which closes the dialog
+  // natively, without closePalette) leaves no stale state behind.
+  function resetComboboxState() {
     input.setAttribute("aria-expanded", "false");
     input.removeAttribute("aria-activedescendant");
   }
@@ -424,6 +431,8 @@
   dialog.addEventListener("click", function (ev) {
     if (ev.target === dialog) closePalette();
   });
+
+  dialog.addEventListener("close", resetComboboxState);
 
   var t = null;
   input.addEventListener("input", function () {

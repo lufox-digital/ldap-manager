@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/mxschmitt/playwright-go"
@@ -72,6 +73,16 @@ func TestPalette_ComboboxAnnouncesActiveOption(t *testing.T) {
 	}`)
 	require.NoError(t, err)
 	assert.Equal(t, true, ok, "aria-activedescendant should point at the selected option in the controlled listbox")
+
+	// Escape closes the dialog natively; the combobox state has to follow.
+	require.NoError(t, input.Press("Escape"))
+	closed, err := page.Evaluate(`() => {
+		const i = document.querySelector("#cmd-palette [data-palette-input]");
+		return !document.getElementById("cmd-palette").open &&
+			i.getAttribute("aria-expanded") === "false" && !i.hasAttribute("aria-activedescendant");
+	}`)
+	require.NoError(t, err)
+	assert.Equal(t, true, closed, "after Escape the input should report a collapsed combobox with no active option")
 }
 
 // TestTopnav_NoHorizontalOverflowOnNarrowViewports guards WCAG 1.4.10
@@ -79,32 +90,107 @@ func TestPalette_ComboboxAnnouncesActiveOption(t *testing.T) {
 // clipped and the page does not scroll sideways.
 func TestTopnav_NoHorizontalOverflowOnNarrowViewports(t *testing.T) {
 	for _, width := range []int{375, 320} {
-		config := DefaultTestConfig()
-		browser := NewTestBrowser(t, config)
-
-		page, err := browser.browser.NewPage(playwright.BrowserNewPageOptions{
-			Viewport: &playwright.Size{Width: width, Height: 800},
+		t.Run(fmt.Sprintf("%dpx", width), func(t *testing.T) {
+			assertTopnavFits(t, width)
 		})
+	}
+}
+
+func assertTopnavFits(t *testing.T, width int) {
+	t.Helper()
+	config := DefaultTestConfig()
+	browser := NewTestBrowser(t, config)
+	defer browser.Close()
+
+	page, err := browser.browser.NewPage(playwright.BrowserNewPageOptions{
+		Viewport: &playwright.Size{Width: width, Height: 800},
+	})
+	require.NoError(t, err)
+	defer page.Close()
+	tp := NewTestPage(t, page, config)
+	require.NoError(t, tp.LoginAsTestUser())
+
+	for _, path := range []string{"/", "/users?view=list"} {
+		tp.Navigate(path)
+		res, err := page.Evaluate(`() => {
+			let right = 0;
+			document.querySelectorAll(".topnav a, .topnav button").forEach(e => {
+				right = Math.max(right, e.getBoundingClientRect().right);
+			});
+			return [document.documentElement.scrollWidth, Math.ceil(right)];
+		}`)
 		require.NoError(t, err)
-		tp := NewTestPage(t, page, config)
-		require.NoError(t, tp.LoginAsTestUser())
+		vals := res.([]interface{})
+		assert.LessOrEqualf(t, toFloat(vals[0]), float64(width), "%s at %d px: page scrolls sideways", path, width)
+		assert.LessOrEqualf(t, toFloat(vals[1]), float64(width), "%s at %d px: a top bar control is clipped", path, width)
+	}
+}
 
-		for _, path := range []string{"/", "/users?view=list"} {
-			tp.Navigate(path)
-			res, err := page.Evaluate(`() => {
-				let right = 0;
-				document.querySelectorAll(".topnav a, .topnav button").forEach(e => {
-					right = Math.max(right, e.getBoundingClientRect().right);
-				});
-				return [document.documentElement.scrollWidth, Math.ceil(right)];
-			}`)
-			require.NoError(t, err)
-			vals := res.([]interface{})
-			assert.LessOrEqualf(t, toFloat(vals[0]), float64(width), "%s at %d px: page scrolls sideways", path, width)
-			assert.LessOrEqualf(t, toFloat(vals[1]), float64(width), "%s at %d px: a top bar control is clipped", path, width)
-		}
+// TestListRows_SrOnlyTextStaysInsideTheRow guards the page height of the
+// list views: every row carries screen-reader text in an absolutely
+// positioned span, which has to stay inside its row. Without a containing
+// block the spans stretch the page, and html's overflow: hidden then
+// strands the user below the top bar once anything scrolls to them.
+func TestListRows_SrOnlyTextStaysInsideTheRow(t *testing.T) {
+	config := DefaultTestConfig()
+	browser := NewTestBrowser(t, config)
+	defer browser.Close()
 
-		_ = page.Close()
-		browser.Close()
+	page := browser.NewPage(t)
+	defer page.Close()
+	tp := NewTestPage(t, page, config)
+	require.NoError(t, tp.LoginAsTestUser())
+
+	for _, path := range []string{"/users?view=list"} {
+		tp.Navigate(path)
+		res, err := page.Evaluate(`() => [
+			document.documentElement.scrollHeight,
+			document.documentElement.clientHeight,
+			document.querySelectorAll(".list-row .sr-only").length,
+		]`)
+		require.NoError(t, err)
+		vals := res.([]interface{})
+		require.Greaterf(t, toFloat(vals[2]), float64(0), "%s: no rows with sr-only text, the check proves nothing", path)
+		assert.LessOrEqualf(t, toFloat(vals[0]), toFloat(vals[1]), "%s: the page is taller than the viewport", path)
+	}
+}
+
+// TestRecencyLegend_MatchesRowDots checks that each legend dot looks like
+// the row dots of the same last-logon level, in both themes, so the
+// legend explains what the rows actually show.
+func TestRecencyLegend_MatchesRowDots(t *testing.T) {
+	config := DefaultTestConfig()
+	browser := NewTestBrowser(t, config)
+	defer browser.Close()
+
+	page := browser.NewPage(t)
+	defer page.Close()
+	tp := NewTestPage(t, page, config)
+	require.NoError(t, tp.LoginAsTestUser())
+	tp.Navigate("/users?view=list")
+
+	for _, theme := range []string{"light", "dark"} {
+		res, err := page.Evaluate(`(theme) => {
+			document.documentElement.setAttribute("data-theme", theme);
+			const look = (el) => {
+				const cs = getComputedStyle(el);
+				return [cs.backgroundColor, cs.borderTopStyle, cs.borderTopWidth, cs.borderTopLeftRadius].join(" ");
+			};
+			const legend = {};
+			document.querySelectorAll(".recency-legend .list-row__dot").forEach((d) => {
+				legend[d.dataset.recency] = look(d);
+			});
+			const rows = document.querySelectorAll(".list-row__link .list-row__dot[data-recency]");
+			const bad = [];
+			rows.forEach((d) => {
+				const want = legend[d.dataset.recency];
+				if (look(d) !== want) bad.push(d.dataset.recency + ": row " + look(d) + " / legend " + want);
+			});
+			return [rows.length, bad.slice(0, 5)];
+		}`, theme)
+		require.NoError(t, err)
+		vals := res.([]interface{})
+		require.Greaterf(t, toFloat(vals[0]), float64(0), "%s: no row dots found", theme)
+		assert.Emptyf(t, vals[1], "%s: row dots differ from the legend", theme)
 	}
 }

@@ -144,4 +144,13 @@ func TestRecencyHasTextEquivalent(t *testing.T) {
 	if !strings.Contains(html, `<ul class="recency-legend" aria-label="Last logon legend">`) {
 		t.Error("users list lacks the recency legend")
 	}
+
+	cp := ldap.Computer{SAMAccountName: "ws01$"}
+	html = renderA11y(t, ComputersListV2([]ldap.Computer{cp}, "", nil, nil, nil, "list", ""))
+	if !strings.Contains(html, `<span class="sr-only">, Never logged in</span>`) {
+		t.Error("computer row lacks the sr-only recency text")
+	}
+	if !strings.Contains(html, `<ul class="recency-legend" aria-label="Last logon legend">`) {
+		t.Error("computers list lacks the recency legend")
+	}
 }
