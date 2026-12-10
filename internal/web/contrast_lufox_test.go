@@ -1,6 +1,7 @@
 package web
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -77,8 +78,8 @@ func TestAppCSSContrastLufoxPreset(t *testing.T) {
 		}
 	}
 
-	// Every focus outline in app.css, drawn with the preset's tokens.
-	for _, m := range regexp.MustCompile(`outline(?:-color)?:\s*[^;]*var\((--[a-z-]+)\)`).FindAllStringSubmatch(string(app), -1) {
+	// Every focus outline in app.css and brand.css, drawn with the preset's tokens.
+	for _, m := range regexp.MustCompile(`outline(?:-color)?:\s*[^;]*var\((--[a-z-]+)\)`).FindAllStringSubmatch(string(app)+string(brand), -1) {
 		for theme, tokens := range map[string]map[string][3]int{"light": light, "dark": dark} {
 			checkOutlineContrast(t, "lufox "+theme, m[0], m[1], tokens)
 		}
@@ -92,7 +93,19 @@ func TestLufoxPresetStatusMarkers(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read brand.css: %v", err)
 	}
-	bg := tokensFromBlocks(string(brand), reLufoxLightBlock)["--bg"]
+	light := tokensFromBlocks(string(brand), reLufoxLightBlock)
+	bg := light["--bg"]
+
+	// Dark theme: the "recent" square on a hovered or focused row, which
+	// app.css tints with color-mix(in oklab, var(--accent) 8%, var(--bg-subtle)).
+	dark := merge(light, tokensFromBlocks(string(brand), reLufoxDarkBlock))
+	hover := mixOKLab(dark["--accent"], dark["--bg-subtle"], 0.08)
+	m := regexp.MustCompile(`\[data-theme="dark"\] \.list-row__dot\[data-recency="recent"\] \{\s*background: (#[0-9a-fA-F]{6});`).FindStringSubmatch(string(brand))
+	if m == nil {
+		t.Error("recent square: no dark-theme override in brand.css")
+	} else if rgb, _ := parseHex(m[1]); contrast(rgb, hover) < 3.0 || contrast(rgb, dark["--bg"]) < 3.0 {
+		t.Errorf("recent square %s in the dark theme = %.2f:1 on a hovered row, %.2f:1 at rest, want >= 3:1", m[1], contrast(rgb, hover), contrast(rgb, dark["--bg"]))
+	}
 
 	for name, re := range map[string]*regexp.Regexp{
 		"fresh dot":    regexp.MustCompile(`\[data-theme="light"\] \.list-row__dot\[data-recency="fresh"\] \{\s*background: (#[0-9a-fA-F]{6});`),
@@ -134,4 +147,63 @@ func merge(layers ...map[string][3]int) map[string][3]int {
 	}
 
 	return out
+}
+
+// mixOKLab mixes share of a into b in the OKLab space, as CSS
+// color-mix(in oklab, a share, b) does, and returns sRGB 0-255.
+func mixOKLab(a, b [3]int, share float64) [3]int {
+	la, lb := toOKLab(a), toOKLab(b)
+	var m [3]float64
+	for i := range m {
+		m[i] = la[i]*share + lb[i]*(1-share)
+	}
+
+	return fromOKLab(m)
+}
+
+func srgbToLinear(c int) float64 {
+	v := float64(c) / 255
+	if v <= 0.04045 {
+		return v / 12.92
+	}
+
+	return math.Pow((v+0.055)/1.055, 2.4)
+}
+
+func linearToSRGB(v float64) int {
+	if v <= 0.0031308 {
+		v *= 12.92
+	} else {
+		v = 1.055*math.Pow(v, 1/2.4) - 0.055
+	}
+
+	return int(math.Round(math.Max(0, math.Min(1, v)) * 255))
+}
+
+// toOKLab and fromOKLab use the matrices from Björn Ottosson's OKLab
+// definition (https://bottosson.github.io/posts/oklab/).
+func toOKLab(c [3]int) [3]float64 {
+	r, g, b := srgbToLinear(c[0]), srgbToLinear(c[1]), srgbToLinear(c[2])
+	l := math.Cbrt(0.4122214708*r + 0.5363325363*g + 0.0514459929*b)
+	m := math.Cbrt(0.2119034982*r + 0.6806995451*g + 0.1073969566*b)
+	s := math.Cbrt(0.0883024619*r + 0.2817188376*g + 0.6299787005*b)
+
+	return [3]float64{
+		0.2104542553*l + 0.7936177850*m - 0.0040720468*s,
+		1.9779984951*l - 2.4285922050*m + 0.4505937099*s,
+		0.0259040371*l + 0.7827717662*m - 0.8086757660*s,
+	}
+}
+
+func fromOKLab(c [3]float64) [3]int {
+	l := c[0] + 0.3963377774*c[1] + 0.2158037573*c[2]
+	m := c[0] - 0.1055613458*c[1] - 0.0638541728*c[2]
+	s := c[0] - 0.0894841775*c[1] - 1.2914855480*c[2]
+	l, m, s = l*l*l, m*m*m, s*s*s
+
+	return [3]int{
+		linearToSRGB(4.0767416621*l - 3.3077115913*m + 0.2309699292*s),
+		linearToSRGB(-1.2684380046*l + 2.6097574011*m - 0.3413193965*s),
+		linearToSRGB(-0.0041960863*l - 0.5876561346*m + 1.0136652343*s),
+	}
 }

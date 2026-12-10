@@ -244,8 +244,10 @@
 
 /* The other outlines app.css draws in --accent (ink or beige here) take
  * the brand-blue ring too, so every focus outline looks the same. */
+:root[data-brand="lufox"] .skip-link:focus,
 :root[data-brand="lufox"] .skip-link:focus-visible,
 :root[data-brand="lufox"] summary.topnav-secondary__summary:focus-visible,
+:root[data-brand="lufox"] .drawer__add-input:focus-visible,
 :root[data-brand="lufox"] .drawer__group-search-input:focus-visible {
   outline-color: var(--focus-ring);
 }
@@ -260,6 +262,13 @@
 
 :root[data-brand="lufox"][data-theme="light"] .list-row__admin {
   color: #b45309;
+}
+
+/* In the dark theme a hovered or focused row is tinted with --accent,
+ * which is light ink here; the stock "recent" square (#b45309) drops to
+ * about 2.6:1 on it. The lighter amber keeps 3:1 at rest and on hover. */
+:root[data-brand="lufox"][data-theme="dark"] .list-row__dot[data-recency="recent"] {
+  background: #d97706;
 }
 
 /* ───────── overrides of app.css rules the preset replaces ─────────
