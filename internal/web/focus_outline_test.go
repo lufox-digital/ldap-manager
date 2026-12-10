@@ -32,16 +32,23 @@ func TestAppCSSContrastFocusOutlines(t *testing.T) {
 	}
 	for _, m := range matches {
 		for theme, tokens := range map[string]map[string][3]int{"light": light, "dark": dark} {
-			ring, ok := tokens[m[1]]
-			if !ok {
-				t.Errorf("%s: outline token %s not found: %q", theme, m[1], m[0])
-				continue
-			}
-			for _, bg := range []string{"--bg", "--bg-subtle"} {
-				if r := contrast(ring, tokens[bg]); r < 3.0 {
-					t.Errorf("%s: %q on %s = %.2f:1, want >= 3:1", theme, m[0], bg, r)
-				}
-			}
+			checkOutlineContrast(t, theme, m[0], m[1], tokens)
+		}
+	}
+}
+
+// checkOutlineContrast reports an outline whose colour token is missing in
+// a theme or reaches less than 3:1 against either page surface.
+func checkOutlineContrast(t *testing.T, theme, decl, token string, tokens map[string][3]int) {
+	t.Helper()
+	ring, ok := tokens[token]
+	if !ok {
+		t.Errorf("%s: outline token %s not found: %q", theme, token, decl)
+		return
+	}
+	for _, bg := range []string{"--bg", "--bg-subtle"} {
+		if r := contrast(ring, tokens[bg]); r < 3.0 {
+			t.Errorf("%s: %q on %s = %.2f:1, want >= 3:1", theme, decl, bg, r)
 		}
 	}
 }
