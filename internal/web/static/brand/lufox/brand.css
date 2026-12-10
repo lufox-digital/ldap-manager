@@ -305,6 +305,7 @@
 :root[data-brand="lufox"] .drawer__badge,
 :root[data-brand="lufox"] .drawer__add-input,
 :root[data-brand="lufox"] input.drawer__add-input.drawer__add-input,
+:root[data-brand="lufox"] input[type="search"].drawer__group-search-input,
 :root[data-brand="lufox"] .drawer__add-submit,
 :root[data-brand="lufox"] .drawer__add-submit.drawer__add-submit,
 :root[data-brand="lufox"] .drawer__action,
