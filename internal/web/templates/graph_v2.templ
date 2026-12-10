@@ -152,6 +152,7 @@ templ graphSVG(data *ldap_cache.GraphData, focusLabel string) {
 	<svg
 		id="graph-canvas"
 		class={ "graph-canvas", templ.KV("graph-canvas--dense", graphIsDense(data)) }
+		data-dense-threshold={ fmt.Sprint(graphDenseNodes) }
 		viewBox="-500 -500 1000 1000"
 		aria-labelledby="graph-canvas-title"
 		aria-describedby="graph-canvas-desc"

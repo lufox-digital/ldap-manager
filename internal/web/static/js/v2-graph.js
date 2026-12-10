@@ -569,6 +569,17 @@
       );
       if (el) el.setAttribute("r", String(discRadius(newDegree)));
     });
+    syncDensity(state, svg);
+  }
+
+  // syncDensity re-applies the server's dense-graph rule (graph_v2.templ,
+  // graphDenseNodes) after expand or collapse changed the node count, so
+  // labels hide once the graph grows past the threshold and show again
+  // when it shrinks.
+  function syncDensity(state, svg) {
+    var limit = parseInt(svg.getAttribute("data-dense-threshold"), 10);
+    if (!limit) return;
+    svg.classList.toggle("graph-canvas--dense", state.nodes.length > limit);
   }
 
   function renderNode(svg, n) {
