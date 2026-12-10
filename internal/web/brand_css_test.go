@@ -38,40 +38,54 @@ func cssRules(src string) []cssRule {
 			}
 			open += i
 			sel := strings.TrimSpace(s[i:open])
-			depth, j := 1, open+1
-			for ; j < len(s) && depth > 0; j++ {
-				switch s[j] {
-				case '{':
-					depth++
-				case '}':
-					depth--
-				}
-			}
-			body := s[open+1 : j-1]
-			i = j
+			end := blockEnd(s, open)
+			body := s[open+1 : end-1]
+			i = end
 			switch {
 			case strings.HasPrefix(sel, "@media"):
 				walk(body)
 			case strings.HasPrefix(sel, "@"):
 			default:
-				r := cssRule{}
-				for _, s := range strings.Split(sel, ",") {
-					if s = reCSSSpace.ReplaceAllString(strings.TrimSpace(s), " "); s != "" {
-						r.selectors = append(r.selectors, s)
-					}
-				}
-				for _, d := range strings.Split(body, ";") {
-					if k, v, ok := strings.Cut(d, ":"); ok {
-						r.decls = append(r.decls, [2]string{strings.TrimSpace(k), strings.TrimSpace(v)})
-					}
-				}
-				out = append(out, r)
+				out = append(out, parseCSSRule(sel, body))
 			}
 		}
 	}
 	walk(reCSSComment.ReplaceAllString(src, ""))
 
 	return out
+}
+
+// blockEnd returns the index just past the brace that closes the block
+// opened at s[open].
+func blockEnd(s string, open int) int {
+	depth, j := 1, open+1
+	for ; j < len(s) && depth > 0; j++ {
+		switch s[j] {
+		case '{':
+			depth++
+		case '}':
+			depth--
+		}
+	}
+
+	return j
+}
+
+// parseCSSRule splits a rule's selector list and declarations.
+func parseCSSRule(sel, body string) cssRule {
+	r := cssRule{}
+	for _, s := range strings.Split(sel, ",") {
+		if s = reCSSSpace.ReplaceAllString(strings.TrimSpace(s), " "); s != "" {
+			r.selectors = append(r.selectors, s)
+		}
+	}
+	for _, d := range strings.Split(body, ";") {
+		if k, v, ok := strings.Cut(d, ":"); ok {
+			r.decls = append(r.decls, [2]string{strings.TrimSpace(k), strings.TrimSpace(v)})
+		}
+	}
+
+	return r
 }
 
 // lufoxSelector is the selector of the preset's override for an app.css
@@ -141,24 +155,11 @@ func TestBrandCSSOverridesAppCSS(t *testing.T) {
 		t.Fatalf("read brand.css: %v", err)
 	}
 
-	// selector + "|" + property: an override counts only when it sets the
-	// same property, so a brand.css rule for the same selector that sets
-	// something else does not hide a missing one.
-	have := map[string]bool{}
-	for _, r := range cssRules(string(brand)) {
-		for _, s := range r.selectors {
-			for _, d := range r.decls {
-				have[s+"|"+d[0]] = true
-			}
-		}
-	}
+	have := selectorProperties(string(brand))
 
 	checked := 0
 	for _, r := range cssRules(string(app)) {
-		dark := false
-		for _, s := range r.selectors {
-			dark = dark || strings.HasPrefix(s, cssDarkRoot)
-		}
+		dark := isDarkRule(r)
 		for _, d := range r.decls {
 			if !needsLufoxOverride(r, dark, d[0], d[1]) {
 				continue
@@ -174,4 +175,32 @@ func TestBrandCSSOverridesAppCSS(t *testing.T) {
 	if checked == 0 {
 		t.Fatal("no app.css rule needed an override; the parser no longer reads app.css")
 	}
+}
+
+// selectorProperties keys each selector + "|" + property a stylesheet sets:
+// an override counts only when it sets the same property, so a brand.css
+// rule for the same selector that sets something else does not hide a
+// missing one.
+func selectorProperties(css string) map[string]bool {
+	have := map[string]bool{}
+	for _, r := range cssRules(css) {
+		for _, s := range r.selectors {
+			for _, d := range r.decls {
+				have[s+"|"+d[0]] = true
+			}
+		}
+	}
+
+	return have
+}
+
+// isDarkRule reports whether any selector of r is scoped to the dark theme.
+func isDarkRule(r cssRule) bool {
+	for _, s := range r.selectors {
+		if strings.HasPrefix(s, cssDarkRoot) {
+			return true
+		}
+	}
+
+	return false
 }
