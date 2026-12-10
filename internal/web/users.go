@@ -15,7 +15,6 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/netresearch/ldap-manager/internal/ldap_cache"
-	"github.com/netresearch/ldap-manager/internal/web/templates"
 )
 
 type userModifyForm struct {
@@ -86,7 +85,7 @@ func (a *App) userModifyHandler(c fiber.Ctx) error {
 
 		c.Set(fiber.HeaderContentType, fiber.MIMETextHTMLCharsetUTF8)
 
-		return templates.UserDrawerFragment(vm).Render(c.Context(), c.Response().BodyWriter())
+		return userEditResponse(c, vm).Render(c.Context(), c.Response().BodyWriter())
 	}
 
 	return c.Redirect().To(detailURL)

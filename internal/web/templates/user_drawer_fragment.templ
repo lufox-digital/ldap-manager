@@ -7,6 +7,13 @@ templ UserDrawerFragment(vm UserDrawerVM) {
 	@userDrawerContents(vm)
 }
 
+// UserDetailFragment is the response to an edit made on the full-page
+// detail view: htmx swaps it into that page's aside, so it keeps the
+// page's h1 and its "Back to Users" pivot.
+templ UserDetailFragment(vm UserDrawerVM) {
+	@userDrawerContentsCtx(vm, false)
+}
+
 // UserDrawerV2 is an alias kept for readability at call-sites that render
 // the drawer inline (e.g. if we ever need it outside UserFullV2 or the
 // fragment wrapper).

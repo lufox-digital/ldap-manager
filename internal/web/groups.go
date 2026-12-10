@@ -12,7 +12,6 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/netresearch/ldap-manager/internal/ldap_cache"
-	"github.com/netresearch/ldap-manager/internal/web/templates"
 )
 
 type groupModifyForm struct {
@@ -77,7 +76,7 @@ func (a *App) groupModifyHandler(c fiber.Ctx) error {
 
 		c.Set(fiber.HeaderContentType, fiber.MIMETextHTMLCharsetUTF8)
 
-		return templates.GroupDrawerFragment(vm).Render(c.Context(), c.Response().BodyWriter())
+		return groupEditResponse(c, vm).Render(c.Context(), c.Response().BodyWriter())
 	}
 
 	return c.Redirect().To(detailURL)

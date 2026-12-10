@@ -36,20 +36,28 @@
     if (target.id === "drawer") recordRecentFromHead(target.querySelector("[data-recent-type]"));
     var opener = ev.detail.requestConfig && ev.detail.requestConfig.elt;
     if (!opener) return;
-    var title = target.querySelector(".drawer__title[tabindex]");
     if (document.body.contains(opener)) {
       // A list row loaded a new entry into the list page drawer.
       if (target.id !== "drawer" || target.contains(opener)) return;
       drawerOpener = opener;
-      if (title) title.focus();
+      focusTitle(target);
       return;
     }
     // A control inside the drawer (an inline edit, a membership change)
     // caused the swap and is detached now, so focus would fall to <body>.
     // Put it on the heading of the updated entry, so keyboard and screen
     // reader users continue inside the drawer.
-    if (title) title.focus();
+    focusTitle(target);
   });
+
+  // focusTitle focuses the entry heading of a drawer. The list drawer's h2
+  // carries tabindex="-1"; the full-page h1 gets it on first use.
+  function focusTitle(drawer) {
+    var title = drawer.querySelector(".drawer__title");
+    if (!title) return;
+    if (!title.hasAttribute("tabindex")) title.setAttribute("tabindex", "-1");
+    title.focus();
+  }
 
   // The pivots bar is sticky at the bottom of the drawer. When focus lands
   // on a control the bar covers (the Delete button above it, say), scroll

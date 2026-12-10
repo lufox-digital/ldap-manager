@@ -7,8 +7,6 @@ import (
 	"github.com/gofiber/fiber/v3"
 	ldap "github.com/netresearch/simple-ldap-go"
 	"github.com/rs/zerolog/log"
-
-	"github.com/netresearch/ldap-manager/internal/web/templates"
 )
 
 // userInlineEditFields is the whitelist of attributes that can be edited via
@@ -84,7 +82,7 @@ func (a *App) handleUserV2Edit(c fiber.Ctx, userDN, field, value string) error {
 	// When htmx requested the edit we return the fresh drawer fragment. For a
 	// non-htmx fallback we redirect back to the detail page.
 	if c.Get("HX-Request") == "true" {
-		return templates.UserDrawerFragment(vm).
+		return userEditResponse(c, vm).
 			Render(c.Context(), c.Response().BodyWriter())
 	}
 

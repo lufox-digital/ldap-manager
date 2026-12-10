@@ -83,6 +83,15 @@ func TestAddRemoveGroupMembership(t *testing.T) {
 	// Wait for the htmx swap to bring the row count down.
 	waitForTagRowCount(t, page, before-1)
 
+	// The swap keeps the detail page's h1 and moves focus to it, instead of
+	// replacing it with the list drawer's h2 and dropping focus to <body>.
+	if _, err := page.WaitForFunction(`() => document.activeElement && document.activeElement.matches(".drawer--full h1.drawer__title")`, nil); err != nil {
+		t.Fatalf("after the remove, focus should be on the page's h1: %v", err)
+	}
+	if n, err := page.Locator("h1").Count(); err != nil || n != 1 {
+		t.Fatalf("after the remove, want exactly one h1 on the page, got %d (%v)", n, err)
+	}
+
 	// --- ADD ---
 	// Read the first addable group's CN from the datalist AFTER the swap
 	// (the fresh fragment's datalist is what the drawer's picker uses).

@@ -6,3 +6,10 @@ package templates
 templ GroupDrawerFragment(vm GroupDrawerVM) {
 	@groupDrawerContents(vm)
 }
+
+// GroupDetailFragment is the response to an edit made on the full-page
+// detail view: htmx swaps it into that page's aside, so it keeps the
+// page's h1 and its "Back to Groups" pivot.
+templ GroupDetailFragment(vm GroupDrawerVM) {
+	@groupDrawerContentsCtx(vm, false)
+}
