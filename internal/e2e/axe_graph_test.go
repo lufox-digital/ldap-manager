@@ -89,22 +89,30 @@ func TestAxeAA_GraphPages(t *testing.T) {
 			require.NoError(t, json.Unmarshal(raw, &ar), "unmarshal axe result")
 
 			if len(ar.Violations) > 0 {
-				for _, v := range ar.Violations {
-					t.Errorf("axe violation [%s] on %s: %s — %d node(s). help: %s",
-						v.ID, target, v.Description, len(v.Nodes), v.HelpURL)
-					for i, n := range v.Nodes {
-						if i >= 3 {
-							t.Logf("  (and %d more node(s) truncated)", len(v.Nodes)-i)
-
-							break
-						}
-						t.Logf("  %s", n.Target)
-					}
-				}
-				t.Fatalf("%d axe violation(s) on %s", len(ar.Violations), target)
+				reportAxeViolations(t, target, ar.Violations)
 			}
 
 			fmt.Fprintf(os.Stderr, "axe AA pass on %s: 0 violations\n", target)
 		})
 	}
+}
+
+// reportAxeViolations reports each violation on target, logs up to three
+// offending nodes per violation, and fails the test.
+func reportAxeViolations(t *testing.T, target string, violations []axeViolation) {
+	t.Helper()
+
+	for _, v := range violations {
+		t.Errorf("axe violation [%s] on %s: %s — %d node(s). help: %s",
+			v.ID, target, v.Description, len(v.Nodes), v.HelpURL)
+		for i, n := range v.Nodes {
+			if i >= 3 {
+				t.Logf("  (and %d more node(s) truncated)", len(v.Nodes)-i)
+
+				break
+			}
+			t.Logf("  %s", n.Target)
+		}
+	}
+	t.Fatalf("%d axe violation(s) on %s", len(violations), target)
 }

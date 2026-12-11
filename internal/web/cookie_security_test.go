@@ -228,45 +228,10 @@ func TestCSRFTokenValidation(t *testing.T) {
 	csrfHandler := createCSRFConfig(opts, sessionStore)
 
 	// Test endpoint that returns CSRF token on GET and validates on POST
-	f.All("/test-csrf", csrfHandler, func(c fiber.Ctx) error {
-		sess, err := sessionStore.Get(c)
-		if err != nil {
-			return c.Status(fiber.StatusInternalServerError).SendString("Failed to get session")
-		}
-		defer func() { _ = sess.Save() }()
-
-		if c.Method() == "GET" {
-			tokenStr := csrf.TokenFromContext(c)
-			if tokenStr == "" {
-				return c.Status(fiber.StatusInternalServerError).SendString("No CSRF token generated")
-			}
-
-			return c.SendString("csrf_token:" + tokenStr)
-		}
-		// POST - if we get here, CSRF validation passed
-		return c.SendString("CSRF validation passed")
-	})
+	f.All("/test-csrf", csrfHandler, csrfTokenEchoHandler(sessionStore))
 
 	t.Run("GET request returns CSRF token", func(t *testing.T) {
-		req := httptest.NewRequestWithContext(context.Background(), "GET", "/test-csrf", nil)
-		resp, err := f.Test(req)
-		if err != nil {
-			t.Fatalf("Request failed: %v", err)
-		}
-		defer func() { _ = resp.Body.Close() }()
-
-		if resp.StatusCode != http.StatusOK {
-			t.Errorf("Expected status %d, got %d", http.StatusOK, resp.StatusCode)
-		}
-
-		body, err := io.ReadAll(resp.Body)
-		if err != nil {
-			t.Fatalf("Failed to read response body: %v", err)
-		}
-
-		if !strings.HasPrefix(string(body), "csrf_token:") {
-			t.Errorf("Expected CSRF token in response, got: %s", string(body))
-		}
+		assertCSRFTokenIssued(t, f)
 	})
 
 	t.Run("POST without CSRF token returns 403 Forbidden", func(t *testing.T) {
@@ -298,65 +263,121 @@ func TestCSRFTokenValidation(t *testing.T) {
 	})
 
 	t.Run("POST with valid CSRF token succeeds", func(t *testing.T) {
-		// Step 1: GET to obtain CSRF token and session cookie
-		// With session-based CSRF, the token is stored in the session
-		getReq := httptest.NewRequestWithContext(context.Background(), "GET", "/test-csrf", nil)
-		getResp, err := f.Test(getReq)
-		if err != nil {
-			t.Fatalf("GET request failed: %v", err)
-		}
-
-		// Extract CSRF token from response body
-		body, err := io.ReadAll(getResp.Body)
-		if err != nil {
-			t.Fatalf("Failed to read response body: %v", err)
-		}
-		_ = getResp.Body.Close()
-
-		tokenMatch := regexp.MustCompile(`csrf_token:(.+)`).FindStringSubmatch(string(body))
-		if len(tokenMatch) < 2 {
-			t.Fatalf("Could not extract CSRF token from response: %s", string(body))
-		}
-		csrfToken := tokenMatch[1]
-
-		// Extract all cookies (session cookie contains the CSRF token with session-based CSRF)
-		cookies := getResp.Cookies()
-		if len(cookies) == 0 {
-			t.Fatal("No cookies found in response (session cookie required for session-based CSRF)")
-		}
-
-		// Step 2: POST with valid CSRF token and all cookies (including session cookie)
-		postReq := httptest.NewRequestWithContext(context.Background(), "POST", "/test-csrf",
-			strings.NewReader("csrf_token="+csrfToken+"&data=test"))
-		postReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-
-		// Add all cookies from GET response (session-based CSRF needs the session cookie)
-		for _, cookie := range cookies {
-			postReq.AddCookie(cookie)
-		}
-
-		postResp, err := f.Test(postReq)
-		if err != nil {
-			t.Fatalf("POST request failed: %v", err)
-		}
-		defer func() { _ = postResp.Body.Close() }()
-
-		// Read response body once for both assertions
-		respBody, err := io.ReadAll(postResp.Body)
-		if err != nil {
-			t.Fatalf("Failed to read response body: %v", err)
-		}
-
-		// This is the critical test: with the bug (IdleTimeout: 3600 nanoseconds),
-		// the token would expire immediately and this would return 403.
-		// With the fix (IdleTimeout: time.Hour), this should return 200.
-		if postResp.StatusCode != http.StatusOK {
-			t.Errorf("Expected status %d for valid CSRF token, got %d. Response: %s",
-				http.StatusOK, postResp.StatusCode, string(respBody))
-		}
-
-		if string(respBody) != "CSRF validation passed" {
-			t.Errorf("Expected 'CSRF validation passed', got: %s", string(respBody))
-		}
+		assertValidCSRFTokenAccepted(t, f)
 	})
+}
+
+// csrfTokenEchoHandler returns the token on GET and reports success on any
+// request that got past the CSRF middleware.
+func csrfTokenEchoHandler(sessionStore *session.Store) fiber.Handler {
+	return func(c fiber.Ctx) error {
+		sess, err := sessionStore.Get(c)
+		if err != nil {
+			return c.Status(fiber.StatusInternalServerError).SendString("Failed to get session")
+		}
+		defer func() { _ = sess.Save() }()
+
+		if c.Method() == "GET" {
+			tokenStr := csrf.TokenFromContext(c)
+			if tokenStr == "" {
+				return c.Status(fiber.StatusInternalServerError).SendString("No CSRF token generated")
+			}
+
+			return c.SendString("csrf_token:" + tokenStr)
+		}
+		// POST - if we get here, CSRF validation passed
+		return c.SendString("CSRF validation passed")
+	}
+}
+
+// assertCSRFTokenIssued checks that a GET returns 200 with a CSRF token in the body.
+func assertCSRFTokenIssued(t *testing.T, f *fiber.App) {
+	t.Helper()
+
+	req := httptest.NewRequestWithContext(context.Background(), "GET", "/test-csrf", nil)
+	resp, err := f.Test(req)
+	if err != nil {
+		t.Fatalf("Request failed: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("Expected status %d, got %d", http.StatusOK, resp.StatusCode)
+	}
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("Failed to read response body: %v", err)
+	}
+
+	if !strings.HasPrefix(string(body), "csrf_token:") {
+		t.Errorf("Expected CSRF token in response, got: %s", string(body))
+	}
+}
+
+// assertValidCSRFTokenAccepted fetches a token with GET and checks that a POST
+// carrying it and the session cookie passes CSRF validation.
+func assertValidCSRFTokenAccepted(t *testing.T, f *fiber.App) {
+	t.Helper()
+
+	// Step 1: GET to obtain CSRF token and session cookie
+	// With session-based CSRF, the token is stored in the session
+	getReq := httptest.NewRequestWithContext(context.Background(), "GET", "/test-csrf", nil)
+	getResp, err := f.Test(getReq)
+	if err != nil {
+		t.Fatalf("GET request failed: %v", err)
+	}
+
+	// Extract CSRF token from response body
+	body, err := io.ReadAll(getResp.Body)
+	if err != nil {
+		t.Fatalf("Failed to read response body: %v", err)
+	}
+	_ = getResp.Body.Close()
+
+	tokenMatch := regexp.MustCompile(`csrf_token:(.+)`).FindStringSubmatch(string(body))
+	if len(tokenMatch) < 2 {
+		t.Fatalf("Could not extract CSRF token from response: %s", string(body))
+	}
+	csrfToken := tokenMatch[1]
+
+	// Extract all cookies (session cookie contains the CSRF token with session-based CSRF)
+	cookies := getResp.Cookies()
+	if len(cookies) == 0 {
+		t.Fatal("No cookies found in response (session cookie required for session-based CSRF)")
+	}
+
+	// Step 2: POST with valid CSRF token and all cookies (including session cookie)
+	postReq := httptest.NewRequestWithContext(context.Background(), "POST", "/test-csrf",
+		strings.NewReader("csrf_token="+csrfToken+"&data=test"))
+	postReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+
+	// Add all cookies from GET response (session-based CSRF needs the session cookie)
+	for _, cookie := range cookies {
+		postReq.AddCookie(cookie)
+	}
+
+	postResp, err := f.Test(postReq)
+	if err != nil {
+		t.Fatalf("POST request failed: %v", err)
+	}
+	defer func() { _ = postResp.Body.Close() }()
+
+	// Read response body once for both assertions
+	respBody, err := io.ReadAll(postResp.Body)
+	if err != nil {
+		t.Fatalf("Failed to read response body: %v", err)
+	}
+
+	// This is the critical test: with the bug (IdleTimeout: 3600 nanoseconds),
+	// the token would expire immediately and this would return 403.
+	// With the fix (IdleTimeout: time.Hour), this should return 200.
+	if postResp.StatusCode != http.StatusOK {
+		t.Errorf("Expected status %d for valid CSRF token, got %d. Response: %s",
+			http.StatusOK, postResp.StatusCode, string(respBody))
+	}
+
+	if string(respBody) != "CSRF validation passed" {
+		t.Errorf("Expected 'CSRF validation passed', got: %s", string(respBody))
+	}
 }

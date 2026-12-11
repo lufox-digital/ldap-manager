@@ -361,75 +361,36 @@ func TestRequireAuthMiddleware(t *testing.T) {
 	app, _ := setupTestApp()
 
 	t.Run("blocks access without session", func(t *testing.T) {
-		req := httptest.NewRequestWithContext(context.Background(), "GET", "/users", http.NoBody)
-		resp, err := app.fiber.Test(req)
-		if err != nil {
-			t.Fatalf("Request failed: %v", err)
-		}
-		defer closeHTTPResponse(t, resp)
-
-		assertHTTPRedirect(t, resp)
+		testRedirectToLogin(t, app, "/users")
 	})
 
-	t.Run("applies to all protected user routes", func(t *testing.T) {
-		protectedPaths := []string{
+	routeGroups := []struct {
+		name  string
+		paths []string
+	}{
+		{"applies to all protected user routes", []string{
 			"/users",
 			"/users/" + url.PathEscape("cn=test,ou=users,dc=example,dc=com"),
-		}
-
-		for _, path := range protectedPaths {
-			t.Run(path, func(t *testing.T) {
-				req := httptest.NewRequestWithContext(context.Background(), "GET", path, http.NoBody)
-				resp, err := app.fiber.Test(req)
-				if err != nil {
-					t.Fatalf("Request failed: %v", err)
-				}
-				defer closeHTTPResponse(t, resp)
-
-				assertHTTPRedirect(t, resp)
-			})
-		}
-	})
-
-	t.Run("applies to all protected group routes", func(t *testing.T) {
-		protectedPaths := []string{
+		}},
+		{"applies to all protected group routes", []string{
 			"/groups",
 			"/groups/" + url.PathEscape("cn=admins,ou=groups,dc=example,dc=com"),
-		}
-
-		for _, path := range protectedPaths {
-			t.Run(path, func(t *testing.T) {
-				req := httptest.NewRequestWithContext(context.Background(), "GET", path, http.NoBody)
-				resp, err := app.fiber.Test(req)
-				if err != nil {
-					t.Fatalf("Request failed: %v", err)
-				}
-				defer closeHTTPResponse(t, resp)
-
-				assertHTTPRedirect(t, resp)
-			})
-		}
-	})
-
-	t.Run("applies to all protected computer routes", func(t *testing.T) {
-		protectedPaths := []string{
+		}},
+		{"applies to all protected computer routes", []string{
 			"/computers",
 			"/computers/" + url.PathEscape("cn=workstation-01,ou=computers,dc=example,dc=com"),
-		}
+		}},
+	}
 
-		for _, path := range protectedPaths {
-			t.Run(path, func(t *testing.T) {
-				req := httptest.NewRequestWithContext(context.Background(), "GET", path, http.NoBody)
-				resp, err := app.fiber.Test(req)
-				if err != nil {
-					t.Fatalf("Request failed: %v", err)
-				}
-				defer closeHTTPResponse(t, resp)
-
-				assertHTTPRedirect(t, resp)
-			})
-		}
-	})
+	for _, rg := range routeGroups {
+		t.Run(rg.name, func(t *testing.T) {
+			for _, path := range rg.paths {
+				t.Run(path, func(t *testing.T) {
+					testRedirectToLogin(t, app, path)
+				})
+			}
+		})
+	}
 }
 
 // Test the standalone filter functions
@@ -536,28 +497,7 @@ func TestCacheDataAvailability(t *testing.T) {
 	})
 
 	t.Run("show-disabled filter works for computers", func(t *testing.T) {
-		enabledOnly := app.ldapCache.FindComputers(false)
-		allComputers := app.ldapCache.FindComputers(true)
-
-		if len(enabledOnly) > len(allComputers) {
-			t.Error("Enabled-only computers should be <= all computers")
-		}
-
-		// Verify we have both enabled and disabled in mock data
-		if len(enabledOnly) == len(allComputers) && len(mockClient.computers) > 1 {
-			// If they're equal, check if we actually have disabled computers
-			hasDisabled := false
-			for _, c := range mockClient.computers {
-				if !c.Enabled {
-					hasDisabled = true
-
-					break
-				}
-			}
-			if hasDisabled {
-				t.Log("Note: show-disabled filter may not be filtering correctly")
-			}
-		}
+		assertComputerShowDisabledFilter(t, app, mockClient)
 	})
 
 	t.Run("show-disabled filter works for users", func(t *testing.T) {
@@ -568,6 +508,35 @@ func TestCacheDataAvailability(t *testing.T) {
 			t.Error("Enabled-only users should be <= all users")
 		}
 	})
+}
+
+// assertComputerShowDisabledFilter checks that the enabled-only computer list
+// is never longer than the full list.
+func assertComputerShowDisabledFilter(t *testing.T, app *App, mockClient *testLDAPClient) {
+	t.Helper()
+
+	enabledOnly := app.ldapCache.FindComputers(false)
+	allComputers := app.ldapCache.FindComputers(true)
+
+	if len(enabledOnly) > len(allComputers) {
+		t.Error("Enabled-only computers should be <= all computers")
+	}
+
+	// Verify we have both enabled and disabled in mock data
+	if len(enabledOnly) == len(allComputers) && len(mockClient.computers) > 1 {
+		// If they're equal, check if we actually have disabled computers
+		hasDisabled := false
+		for _, c := range mockClient.computers {
+			if !c.Enabled {
+				hasDisabled = true
+
+				break
+			}
+		}
+		if hasDisabled {
+			t.Log("Note: show-disabled filter may not be filtering correctly")
+		}
+	}
 }
 
 // Test helper function behavior

@@ -131,68 +131,45 @@ func TestGroupModifyHandler_AuthenticatedPaths(t *testing.T) {
 	groupDN := "cn=admins,ou=groups,dc=example,dc=com"
 	escapedDN := url.PathEscape(groupDN)
 
-	t.Run("empty form redirects", func(t *testing.T) {
-		req := httptest.NewRequestWithContext(context.Background(), http.MethodPost,
-			"/groups/"+escapedDN, strings.NewReader(""))
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	tests := []struct {
+		name string
+		body string
+	}{
+		{"empty form redirects", ""},
+		{"with adduser triggers LDAP path", "adduser=" + url.QueryEscape("cn=alice,ou=users,dc=example,dc=com")},
+		{"with removeuser triggers LDAP path", "removeuser=" + url.QueryEscape("cn=bob,ou=users,dc=example,dc=com")},
+	}
 
-		for _, c := range cookies {
-			req.AddCookie(c)
-		}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			postGroupFormExpectRedirectOrForbidden(t, app, cookies, escapedDN, tt.body)
+		})
+	}
+}
 
-		resp, err := app.fiber.Test(req)
-		if err != nil {
-			t.Fatalf("POST: %v", err)
-		}
-		defer func() { _ = resp.Body.Close() }()
+// postGroupFormExpectRedirectOrForbidden posts body to the group page and
+// accepts either a CSRF rejection (403) or a redirect to the detail page or
+// login (303).
+func postGroupFormExpectRedirectOrForbidden(t *testing.T, app *App, cookies []*http.Cookie, escapedDN, body string) {
+	t.Helper()
 
-		// CSRF rejection (403) or redirect to detail page / login (302).
-		if resp.StatusCode != http.StatusForbidden && resp.StatusCode != http.StatusSeeOther {
-			t.Errorf("expected 302 or 403, got %d", resp.StatusCode)
-		}
-	})
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost,
+		"/groups/"+escapedDN, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
-	t.Run("with adduser triggers LDAP path", func(t *testing.T) {
-		body := "adduser=" + url.QueryEscape("cn=alice,ou=users,dc=example,dc=com")
-		req := httptest.NewRequestWithContext(context.Background(), http.MethodPost,
-			"/groups/"+escapedDN, strings.NewReader(body))
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	for _, c := range cookies {
+		req.AddCookie(c)
+	}
 
-		for _, c := range cookies {
-			req.AddCookie(c)
-		}
+	resp, err := app.fiber.Test(req)
+	if err != nil {
+		t.Fatalf("POST: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
 
-		resp, err := app.fiber.Test(req)
-		if err != nil {
-			t.Fatalf("POST: %v", err)
-		}
-		defer func() { _ = resp.Body.Close() }()
-
-		if resp.StatusCode != http.StatusForbidden && resp.StatusCode != http.StatusSeeOther {
-			t.Errorf("expected 302 or 403, got %d", resp.StatusCode)
-		}
-	})
-
-	t.Run("with removeuser triggers LDAP path", func(t *testing.T) {
-		body := "removeuser=" + url.QueryEscape("cn=bob,ou=users,dc=example,dc=com")
-		req := httptest.NewRequestWithContext(context.Background(), http.MethodPost,
-			"/groups/"+escapedDN, strings.NewReader(body))
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-
-		for _, c := range cookies {
-			req.AddCookie(c)
-		}
-
-		resp, err := app.fiber.Test(req)
-		if err != nil {
-			t.Fatalf("POST: %v", err)
-		}
-		defer func() { _ = resp.Body.Close() }()
-
-		if resp.StatusCode != http.StatusForbidden && resp.StatusCode != http.StatusSeeOther {
-			t.Errorf("expected 302 or 403, got %d", resp.StatusCode)
-		}
-	})
+	if resp.StatusCode != http.StatusForbidden && resp.StatusCode != http.StatusSeeOther {
+		t.Errorf("expected 302 or 403, got %d", resp.StatusCode)
+	}
 }
 
 // postWithCSRF performs a POST after first fetching a CSRF token via GET on
@@ -288,13 +265,7 @@ func TestModifyHandlers_DirectNoCSRF(t *testing.T) {
 		resp := postTo("/users/"+url.PathEscape(userDN), "")
 		defer func() { _ = resp.Body.Close() }()
 
-		if resp.StatusCode != http.StatusSeeOther {
-			t.Errorf("expected 303 redirect, got %d", resp.StatusCode)
-		}
-
-		if loc := resp.Header.Get("Location"); !strings.Contains(loc, url.PathEscape(userDN)) {
-			t.Errorf("expected location to contain encoded userDN, got %q", loc)
-		}
+		expectSeeOtherTo(t, resp, url.PathEscape(userDN), "userDN")
 	})
 
 	t.Run("user addgroup triggers LDAP failure 503", func(t *testing.T) {
@@ -304,9 +275,7 @@ func TestModifyHandlers_DirectNoCSRF(t *testing.T) {
 
 		// getUserLDAP can't connect → 503; the session stays, because an
 		// unreachable directory is no reason to sign in again.
-		if resp.StatusCode != http.StatusServiceUnavailable {
-			t.Errorf("expected 503, got %d", resp.StatusCode)
-		}
+		expectServiceUnavailable(t, resp)
 	})
 
 	t.Run("user removegroup triggers LDAP failure 503", func(t *testing.T) {
@@ -314,22 +283,14 @@ func TestModifyHandlers_DirectNoCSRF(t *testing.T) {
 			"removegroup="+url.QueryEscape(groupDN))
 		defer func() { _ = resp.Body.Close() }()
 
-		if resp.StatusCode != http.StatusServiceUnavailable {
-			t.Errorf("expected 503, got %d", resp.StatusCode)
-		}
+		expectServiceUnavailable(t, resp)
 	})
 
 	t.Run("group empty form redirects to group detail", func(t *testing.T) {
 		resp := postTo("/groups/"+url.PathEscape(groupDN), "")
 		defer func() { _ = resp.Body.Close() }()
 
-		if resp.StatusCode != http.StatusSeeOther {
-			t.Errorf("expected 303 redirect, got %d", resp.StatusCode)
-		}
-
-		if loc := resp.Header.Get("Location"); !strings.Contains(loc, url.PathEscape(groupDN)) {
-			t.Errorf("expected location to contain encoded groupDN, got %q", loc)
-		}
+		expectSeeOtherTo(t, resp, url.PathEscape(groupDN), "groupDN")
 	})
 
 	t.Run("group adduser triggers LDAP failure 503", func(t *testing.T) {
@@ -337,9 +298,7 @@ func TestModifyHandlers_DirectNoCSRF(t *testing.T) {
 			"adduser="+url.QueryEscape(userDN))
 		defer func() { _ = resp.Body.Close() }()
 
-		if resp.StatusCode != http.StatusServiceUnavailable {
-			t.Errorf("expected 503, got %d", resp.StatusCode)
-		}
+		expectServiceUnavailable(t, resp)
 	})
 
 	t.Run("group removeuser triggers LDAP failure 503", func(t *testing.T) {
@@ -347,10 +306,31 @@ func TestModifyHandlers_DirectNoCSRF(t *testing.T) {
 			"removeuser="+url.QueryEscape(userDN))
 		defer func() { _ = resp.Body.Close() }()
 
-		if resp.StatusCode != http.StatusServiceUnavailable {
-			t.Errorf("expected 503, got %d", resp.StatusCode)
-		}
+		expectServiceUnavailable(t, resp)
 	})
+}
+
+// expectSeeOtherTo asserts a 303 redirect whose Location contains escapedDN;
+// label names the DN in the failure message.
+func expectSeeOtherTo(t *testing.T, resp *http.Response, escapedDN, label string) {
+	t.Helper()
+
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Errorf("expected 303 redirect, got %d", resp.StatusCode)
+	}
+
+	if loc := resp.Header.Get("Location"); !strings.Contains(loc, escapedDN) {
+		t.Errorf("expected location to contain encoded %s, got %q", label, loc)
+	}
+}
+
+// expectServiceUnavailable asserts a 503 response.
+func expectServiceUnavailable(t *testing.T, resp *http.Response) {
+	t.Helper()
+
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Errorf("expected 503, got %d", resp.StatusCode)
+	}
 }
 
 // TestCSRFProtectedModifyHandlers exercises the CSRF failure path on both
