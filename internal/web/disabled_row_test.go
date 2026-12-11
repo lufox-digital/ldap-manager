@@ -19,27 +19,38 @@ func TestDisabledRowsAreNotFaded(t *testing.T) {
 		filepath.Join("static", "app.css"),
 		filepath.Join("static", "brand", "lufox", "brand.css"),
 	} {
-		raw, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatalf("read %s: %v", path, err)
-		}
-
-		disabledRules := 0
-		for _, r := range cssRules(string(raw)) {
-			if !strings.Contains(strings.Join(r.selectors, ","), "list-row--disabled") {
-				continue
-			}
-			disabledRules++
-
-			for _, d := range r.decls {
-				if d[0] == "opacity" || d[0] == "filter" {
-					t.Errorf("%s: %s sets %s: %s", path, strings.Join(r.selectors, ", "), d[0], d[1])
-				}
-			}
-		}
+		disabledRules := checkDisabledRulesDoNotFade(t, path)
 
 		if path == filepath.Join("static", "app.css") && disabledRules == 0 {
 			t.Errorf("%s: no .list-row--disabled rule found; the disabled row needs its own look", path)
 		}
 	}
+}
+
+// checkDisabledRulesDoNotFade reports every .list-row--disabled rule in the
+// stylesheet at path that sets opacity or filter, and returns how many
+// .list-row--disabled rules it found.
+func checkDisabledRulesDoNotFade(t *testing.T, path string) int {
+	t.Helper()
+
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+
+	disabledRules := 0
+	for _, r := range cssRules(string(raw)) {
+		if !strings.Contains(strings.Join(r.selectors, ","), "list-row--disabled") {
+			continue
+		}
+		disabledRules++
+
+		for _, d := range r.decls {
+			if d[0] == "opacity" || d[0] == "filter" {
+				t.Errorf("%s: %s sets %s: %s", path, strings.Join(r.selectors, ", "), d[0], d[1])
+			}
+		}
+	}
+
+	return disabledRules
 }
