@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 
@@ -208,20 +209,7 @@ func (m *Manager) buildGraphFromGroup(g ldap.Group, depth int) *GraphData {
 		addRingMember(data, seen, m, memberDN, 1, Edge{Source: memberDN, Target: g.DN(), Kind: EdgeMemberOf})
 	}
 
-	for _, parent := range m.Groups.Get() {
-		for _, memDN := range parent.Members {
-			if memDN == g.DN() {
-				if _, dup := seen[parent.DN()]; !dup {
-					data.Nodes = append(data.Nodes, groupNode(parent, 1, true))
-					seen[parent.DN()] = 1
-				}
-
-				data.Edges = append(data.Edges, Edge{Source: g.DN(), Target: parent.DN(), Kind: EdgeMemberOf})
-
-				break
-			}
-		}
-	}
+	m.addParentGroups(data, seen, g.DN())
 
 	if depth >= 2 {
 		for _, n := range nodesInRing(data, 1) {
@@ -238,6 +226,24 @@ func (m *Manager) buildGraphFromGroup(g ldap.Group, depth int) *GraphData {
 	applyCaps(data)
 
 	return data
+}
+
+// addParentGroups adds every cached group whose Members contains childDN
+// as a ring-1 node, plus a memberOf edge from childDN to it. The edge is
+// appended without a duplicate check: each parent is visited once.
+func (m *Manager) addParentGroups(data *GraphData, seen map[string]int, childDN string) {
+	for _, parent := range m.Groups.Get() {
+		if !slices.Contains(parent.Members, childDN) {
+			continue
+		}
+
+		if _, dup := seen[parent.DN()]; !dup {
+			data.Nodes = append(data.Nodes, groupNode(parent, 1, true))
+			seen[parent.DN()] = 1
+		}
+
+		data.Edges = append(data.Edges, Edge{Source: childDN, Target: parent.DN(), Kind: EdgeMemberOf})
+	}
 }
 
 func (m *Manager) buildGraphFromComputer(c ldap.Computer, depth int) *GraphData {
@@ -383,50 +389,7 @@ func assignConcentric(d *GraphData) {
 // arc's width scales with the child count so a parent with many
 // children doesn't crowd a parent with few.
 func assignParentAnchoredAngles(d *GraphData, nodes []*Node, ring int, ringOf map[string]int) {
-	// Group ring-N nodes by parent DN. A node may have multiple parents
-	// (e.g. a user that's a member of two visible groups); pick the
-	// parent with the smallest DN for stability across renders.
-	type child struct {
-		node     *Node
-		parentDN string
-	}
-
-	children := make([]child, 0, len(nodes))
-
-	for _, n := range nodes {
-		var bestParent string
-
-		for _, e := range d.Edges {
-			var candidate string
-
-			switch {
-			case e.Source == n.DN && ringOf[e.Target] == ring-1:
-				candidate = e.Target
-			case e.Target == n.DN && ringOf[e.Source] == ring-1:
-				candidate = e.Source
-			}
-
-			if candidate != "" && (bestParent == "" || candidate < bestParent) {
-				bestParent = candidate
-			}
-		}
-
-		children = append(children, child{node: n, parentDN: bestParent})
-	}
-
-	// Group by parent, preserving deterministic order. Orphaned nodes
-	// (no parent in the previous ring — shouldn't happen but defensive)
-	// land in a single residual bucket placed at angle 0.
-	groups := map[string][]*Node{}
-	parentOrder := []string{}
-
-	for _, c := range children {
-		if _, ok := groups[c.parentDN]; !ok {
-			parentOrder = append(parentOrder, c.parentDN)
-		}
-
-		groups[c.parentDN] = append(groups[c.parentDN], c.node)
-	}
+	groups, parentOrder := groupByParent(d.Edges, nodes, ring, ringOf)
 
 	// Sort parents by their own angle so children inherit the same
 	// circular order. Orphans (parentDN=="") sort last.
@@ -436,16 +399,7 @@ func assignParentAnchoredAngles(d *GraphData, nodes []*Node, ring int, ringOf ma
 		parentAngle[n.DN] = n.Angle
 	}
 
-	sort.SliceStable(parentOrder, func(i, j int) bool {
-		ai, oi := parentAngle[parentOrder[i]], parentOrder[i] == ""
-		aj, oj := parentAngle[parentOrder[j]], parentOrder[j] == ""
-
-		if oi != oj {
-			return !oi
-		}
-
-		return ai < aj
-	})
+	sortParentsByAngle(parentOrder, parentAngle)
 
 	// Allocate each parent an arc proportional to its child count, then
 	// distribute children evenly inside that arc, centred on the
@@ -457,14 +411,7 @@ func assignParentAnchoredAngles(d *GraphData, nodes []*Node, ring int, ringOf ma
 		group := groups[parent]
 		// Sort within group for stability.
 		sort.Slice(group, func(i, j int) bool {
-			if group[i].Type != group[j].Type {
-				return group[i].Type < group[j].Type
-			}
-			if group[i].Label != group[j].Label {
-				return group[i].Label < group[j].Label
-			}
-
-			return group[i].DN < group[j].DN
+			return nodeLess(group[i], group[j])
 		})
 
 		arcWidth := arcPerChild * float64(len(group))
@@ -476,6 +423,77 @@ func assignParentAnchoredAngles(d *GraphData, nodes []*Node, ring int, ringOf ma
 			n.Angle = centre - arcWidth/2 + offset
 		}
 	}
+}
+
+// groupByParent groups ring-N nodes by their ring-(N-1) parent DN and
+// returns the parents in first-seen order. Orphaned nodes (no parent in
+// the previous ring — shouldn't happen but defensive) share the "" key.
+func groupByParent(edges []Edge, nodes []*Node, ring int, ringOf map[string]int) (map[string][]*Node, []string) {
+	groups := map[string][]*Node{}
+	parentOrder := []string{}
+
+	for _, n := range nodes {
+		parentDN := ringParentDN(edges, n.DN, ring, ringOf)
+		if _, ok := groups[parentDN]; !ok {
+			parentOrder = append(parentOrder, parentDN)
+		}
+
+		groups[parentDN] = append(groups[parentDN], n)
+	}
+
+	return groups, parentOrder
+}
+
+// ringParentDN returns the ring-(ring-1) node that shares an edge with
+// dn. A node may have multiple parents (e.g. a user that's a member of
+// two visible groups); the parent with the smallest DN wins for
+// stability across renders. Returns "" when there is none.
+func ringParentDN(edges []Edge, dn string, ring int, ringOf map[string]int) string {
+	var bestParent string
+
+	for _, e := range edges {
+		var candidate string
+
+		switch {
+		case e.Source == dn && ringOf[e.Target] == ring-1:
+			candidate = e.Target
+		case e.Target == dn && ringOf[e.Source] == ring-1:
+			candidate = e.Source
+		}
+
+		if candidate != "" && (bestParent == "" || candidate < bestParent) {
+			bestParent = candidate
+		}
+	}
+
+	return bestParent
+}
+
+// sortParentsByAngle orders parent DNs by their angle; the orphan key ""
+// sorts last. The sort is stable so equal angles keep first-seen order.
+func sortParentsByAngle(parentOrder []string, parentAngle map[string]float64) {
+	sort.SliceStable(parentOrder, func(i, j int) bool {
+		ai, oi := parentAngle[parentOrder[i]], parentOrder[i] == ""
+		aj, oj := parentAngle[parentOrder[j]], parentOrder[j] == ""
+
+		if oi != oj {
+			return !oi
+		}
+
+		return ai < aj
+	})
+}
+
+// nodeLess orders nodes by (Type, Label, DN).
+func nodeLess(a, b *Node) bool {
+	if a.Type != b.Type {
+		return a.Type < b.Type
+	}
+	if a.Label != b.Label {
+		return a.Label < b.Label
+	}
+
+	return a.DN < b.DN
 }
 
 func (m *Manager) buildGraphFromUser(user ldap.User, depth int) *GraphData {
@@ -536,29 +554,53 @@ func (m *Manager) buildGraphFromUser(user ldap.User, depth int) *GraphData {
 func (m *Manager) expandNode(data *GraphData, seen map[string]int, n Node, targetRing int) {
 	switch n.Type {
 	case NodeUser:
-		if u, ok := m.Users.FindByDN(n.DN); ok {
-			for _, gDN := range u.Groups {
-				addRingMember(data, seen, m, gDN, targetRing, Edge{Source: u.DN(), Target: gDN, Kind: EdgeMemberOf})
-			}
-
-			if ouDN := immediateOUFromDN(u.DN()); ouDN != "" {
-				addOU(data, seen, ouDN, targetRing, Edge{Source: ouDN, Target: u.DN(), Kind: EdgeContains})
-			}
-		}
+		m.expandUser(data, seen, n.DN, targetRing)
 	case NodeGroup:
-		if g, ok := m.Groups.FindByDN(n.DN); ok {
-			for _, memberDN := range g.Members {
-				addRingMember(data, seen, m, memberDN, targetRing, Edge{Source: memberDN, Target: g.DN(), Kind: EdgeMemberOf})
-			}
-		}
+		m.expandGroup(data, seen, n.DN, targetRing)
 	case NodeComputer:
-		if c, ok := m.Computers.FindByDN(n.DN); ok {
-			for _, gDN := range c.Groups {
-				addRingMember(data, seen, m, gDN, targetRing, Edge{Source: c.DN(), Target: gDN, Kind: EdgeMemberOf})
-			}
-		}
+		m.expandComputer(data, seen, n.DN, targetRing)
 	case NodeOU:
 		m.addOUChildren(data, seen, n.DN, targetRing)
+	}
+}
+
+// expandUser adds the cached user's groups and immediate OU at targetRing.
+func (m *Manager) expandUser(data *GraphData, seen map[string]int, dn string, targetRing int) {
+	u, ok := m.Users.FindByDN(dn)
+	if !ok {
+		return
+	}
+
+	for _, gDN := range u.Groups {
+		addRingMember(data, seen, m, gDN, targetRing, Edge{Source: u.DN(), Target: gDN, Kind: EdgeMemberOf})
+	}
+
+	if ouDN := immediateOUFromDN(u.DN()); ouDN != "" {
+		addOU(data, seen, ouDN, targetRing, Edge{Source: ouDN, Target: u.DN(), Kind: EdgeContains})
+	}
+}
+
+// expandGroup adds the cached group's members at targetRing.
+func (m *Manager) expandGroup(data *GraphData, seen map[string]int, dn string, targetRing int) {
+	g, ok := m.Groups.FindByDN(dn)
+	if !ok {
+		return
+	}
+
+	for _, memberDN := range g.Members {
+		addRingMember(data, seen, m, memberDN, targetRing, Edge{Source: memberDN, Target: g.DN(), Kind: EdgeMemberOf})
+	}
+}
+
+// expandComputer adds the cached computer's groups at targetRing.
+func (m *Manager) expandComputer(data *GraphData, seen map[string]int, dn string, targetRing int) {
+	c, ok := m.Computers.FindByDN(dn)
+	if !ok {
+		return
+	}
+
+	for _, gDN := range c.Groups {
+		addRingMember(data, seen, m, gDN, targetRing, Edge{Source: c.DN(), Target: gDN, Kind: EdgeMemberOf})
 	}
 }
 
@@ -655,48 +697,46 @@ func (m *Manager) addOUChildren(data *GraphData, seen map[string]int, ouDN strin
 		return
 	}
 
-	isImmediateChild := func(childDN string) bool {
-		p, err := goldap.ParseDN(childDN)
-		if err != nil || len(p.RDNs) != len(ouParsed.RDNs)+1 {
-			return false
-		}
-
-		for i, rdn := range ouParsed.RDNs {
-			if !rdn.Equal(p.RDNs[i+1]) {
-				return false
-			}
-		}
-
-		return true
-	}
-
 	for _, u := range m.Users.Get() {
-		if !isImmediateChild(u.DN()) {
-			continue
+		if isImmediateChildDN(ouParsed, u.DN()) {
+			addContainedChild(data, seen, ouDN, userNode(u, ring, false))
 		}
-
-		if _, dup := seen[u.DN()]; dup {
-			continue
-		}
-
-		data.Nodes = append(data.Nodes, userNode(u, ring, false))
-		seen[u.DN()] = ring
-		data.Edges = append(data.Edges, Edge{Source: ouDN, Target: u.DN(), Kind: EdgeContains})
 	}
 
 	for _, c := range m.Computers.Get() {
-		if !isImmediateChild(c.DN()) {
-			continue
+		if isImmediateChildDN(ouParsed, c.DN()) {
+			addContainedChild(data, seen, ouDN, computerNode(c, ring))
 		}
-
-		if _, dup := seen[c.DN()]; dup {
-			continue
-		}
-
-		data.Nodes = append(data.Nodes, computerNode(c, ring))
-		seen[c.DN()] = ring
-		data.Edges = append(data.Edges, Edge{Source: ouDN, Target: c.DN(), Kind: EdgeContains})
 	}
+}
+
+// isImmediateChildDN reports whether childDN sits directly below parent:
+// one RDN longer, with parent's RDNs as its tail.
+func isImmediateChildDN(parent *goldap.DN, childDN string) bool {
+	p, err := goldap.ParseDN(childDN)
+	if err != nil || len(p.RDNs) != len(parent.RDNs)+1 {
+		return false
+	}
+
+	for i, rdn := range parent.RDNs {
+		if !rdn.Equal(p.RDNs[i+1]) {
+			return false
+		}
+	}
+
+	return true
+}
+
+// addContainedChild adds child (unless already seen) plus a contains
+// edge from ouDN to it.
+func addContainedChild(data *GraphData, seen map[string]int, ouDN string, child Node) {
+	if _, dup := seen[child.DN]; dup {
+		return
+	}
+
+	data.Nodes = append(data.Nodes, child)
+	seen[child.DN] = child.Ring
+	data.Edges = append(data.Edges, Edge{Source: ouDN, Target: child.DN, Kind: EdgeContains})
 }
 
 func hasEdge(data *GraphData, e Edge) bool {
@@ -728,25 +768,9 @@ func applyCaps(data *GraphData) {
 			continue
 		}
 
-		sort.Slice(b, func(i, j int) bool {
-			if b[i].Type != b[j].Type {
-				return b[i].Type < b[j].Type
-			}
-			if b[i].Label != b[j].Label {
-				return b[i].Label < b[j].Label
-			}
-
-			return b[i].DN < b[j].DN
-		})
-
-		ringCap := graphMaxNodesPerRing
-		if ring == 0 {
-			ringCap = 1
-		}
-
-		if len(b) > ringCap {
+		b, cut := capRing(b, ring)
+		if cut {
 			truncated = true
-			b = b[:ringCap]
 		}
 
 		kept = append(kept, b...)
@@ -758,25 +782,49 @@ func applyCaps(data *GraphData) {
 		kept = kept[:graphMaxNodesTotal]
 	}
 
-	// Drop edges whose endpoints didn't survive the cap.
-	keptDN := make(map[string]bool, len(kept))
-	for _, n := range kept {
-		keptDN[n.DN] = true
-	}
-
-	filteredEdges := make([]Edge, 0, len(data.Edges))
-
-	for _, e := range data.Edges {
-		if keptDN[e.Source] && keptDN[e.Target] {
-			filteredEdges = append(filteredEdges, e)
-		}
-	}
-
 	data.Nodes = kept
-	data.Edges = filteredEdges
+	data.Edges = edgesWithin(data.Edges, kept)
 	data.Overflow = Overflow{
 		Truncated: truncated,
 		Rendered:  len(kept),
 		Available: available,
 	}
+}
+
+// capRing sorts one ring's nodes by (Type, Label, DN) and cuts them to
+// the ring's cap (1 for the focus ring, graphMaxNodesPerRing otherwise).
+// The bool reports whether nodes were dropped.
+func capRing(b []Node, ring int) ([]Node, bool) {
+	sort.Slice(b, func(i, j int) bool {
+		return nodeLess(&b[i], &b[j])
+	})
+
+	ringCap := graphMaxNodesPerRing
+	if ring == 0 {
+		ringCap = 1
+	}
+
+	if len(b) > ringCap {
+		return b[:ringCap], true
+	}
+
+	return b, false
+}
+
+// edgesWithin drops edges whose endpoints didn't survive the cap.
+func edgesWithin(edges []Edge, kept []Node) []Edge {
+	keptDN := make(map[string]bool, len(kept))
+	for _, n := range kept {
+		keptDN[n.DN] = true
+	}
+
+	filteredEdges := make([]Edge, 0, len(edges))
+
+	for _, e := range edges {
+		if keptDN[e.Source] && keptDN[e.Target] {
+			filteredEdges = append(filteredEdges, e)
+		}
+	}
+
+	return filteredEdges
 }

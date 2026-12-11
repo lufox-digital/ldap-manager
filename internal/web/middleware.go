@@ -4,6 +4,7 @@ import (
 	"errors"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/gofiber/fiber/v3/middleware/session"
 	"github.com/rs/zerolog/log"
 
 	"github.com/netresearch/ldap-manager/internal/web/templates"
@@ -49,16 +50,7 @@ func (a *App) RequireAuth() fiber.Handler {
 		// account out.
 		password, _ := sess.Get("password").(string)
 		if err := a.attachViewerDirectory(c, userDN, password); err != nil {
-			log.Warn().Err(err).Str("userDN", userDN).Str("path", c.Path()).Msg("directory read with the user's credentials failed")
-
-			var fiberErr *fiber.Error
-			if errors.As(err, &fiberErr) && fiberErr.Code == fiber.StatusUnauthorized {
-				if destroyErr := sess.Destroy(); destroyErr != nil {
-					log.Error().Err(destroyErr).Msg("failed to end session after rejected credentials")
-				}
-			}
-
-			return handle500(c, err)
+			return failViewerDirectory(c, sess, userDN, err)
 		}
 
 		log.Debug().
@@ -75,6 +67,22 @@ func (a *App) RequireAuth() fiber.Handler {
 
 		return c.Next()
 	}
+}
+
+// failViewerDirectory handles a failed directory read with the user's own
+// credentials: it logs the failure, ends the session when the directory
+// rejected the credentials (401), and renders the error response.
+func failViewerDirectory(c fiber.Ctx, sess *session.Session, userDN string, err error) error {
+	log.Warn().Err(err).Str("userDN", userDN).Str("path", c.Path()).Msg("directory read with the user's credentials failed")
+
+	var fiberErr *fiber.Error
+	if errors.As(err, &fiberErr) && fiberErr.Code == fiber.StatusUnauthorized {
+		if destroyErr := sess.Destroy(); destroyErr != nil {
+			log.Error().Err(destroyErr).Msg("failed to end session after rejected credentials")
+		}
+	}
+
+	return handle500(c, err)
 }
 
 // GetUserDN is a helper function to retrieve authenticated user DN from context
