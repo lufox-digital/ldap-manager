@@ -13,7 +13,7 @@ for i in $(seq 1 $MAX_RETRIES); do
         echo "OpenLDAP is ready."
         break
     fi
-    if [ "$i" = "$MAX_RETRIES" ]; then
+    if [[ "$i" = "$MAX_RETRIES" ]]; then
         echo "OpenLDAP not ready after $MAX_RETRIES attempts, giving up."
         exit 1
     fi

@@ -39,16 +39,15 @@
         function filter() {
             var query = (input.value || "").toLowerCase().trim();
             var visible = 0;
-            for (var i = 0; i < items.length; i++) {
-                var item = items[i];
+            for (const item of items) {
                 // Prefer data-search-text when present — rows use it to
                 // include hidden fields like email, sAMAccountName, and
                 // description so the filter matches attributes that
                 // aren't displayed on the row itself. Falls back to the
                 // row's textContent for rows without the attribute.
-                var haystack = item.getAttribute("data-search-text") || item.textContent || "";
+                var haystack = item.dataset.searchText || item.textContent || "";
                 haystack = haystack.toLowerCase();
-                var matches = query === "" || haystack.indexOf(query) !== -1;
+                var matches = query === "" || haystack.includes(query);
                 item.hidden = !matches;
                 if (matches) visible++;
             }
@@ -71,7 +70,7 @@
 
     function init() {
         var inputs = document.querySelectorAll("[data-search-input]");
-        for (var i = 0; i < inputs.length; i++) initFilter(inputs[i]);
+        for (const input of inputs) initFilter(input);
     }
 
     if (document.readyState === "loading") {
