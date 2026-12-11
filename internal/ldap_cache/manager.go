@@ -482,24 +482,37 @@ func (m *Manager) OnRemoveUserFromGroup(userDN, groupDN string) {
 			return
 		}
 
-		for idx, group := range user.Groups {
-			if group == groupDN {
-				user.Groups = append(user.Groups[:idx], user.Groups[idx+1:]...)
-
-				break
-			}
-		}
+		user.Groups = withoutDN(user.Groups, groupDN)
 	})
 
 	m.Groups.update(func(group *ldap.Group) {
 		switch group.DN() {
 		case groupDN:
-			group.Members = slices.DeleteFunc(group.Members, func(member string) bool { return member == userDN })
+			group.Members = withoutDN(group.Members, userDN)
 		case userDN:
 			// The member is a nested group; drop the parent from its memberOf.
-			group.MemberOf = slices.DeleteFunc(group.MemberOf, func(parent string) bool { return parent == groupDN })
+			group.MemberOf = withoutDN(group.MemberOf, groupDN)
 		}
 	})
+}
+
+// withoutDN returns list without dn. It builds a new slice instead of
+// shifting list in place: entries handed out by Cache.Get and FindByDN
+// share their slices' backing arrays with the cache, and a reader still
+// holding one must keep seeing what it read.
+func withoutDN(list []string, dn string) []string {
+	if !slices.Contains(list, dn) {
+		return list
+	}
+
+	out := make([]string, 0, len(list)-1)
+	for _, v := range list {
+		if v != dn {
+			out = append(out, v)
+		}
+	}
+
+	return out
 }
 
 // OnDeleteUser drops a user entry from the cache by DN and scrubs any
@@ -514,9 +527,7 @@ func (m *Manager) OnDeleteUser(userDN string) {
 	m.Users.remove(userDN)
 
 	m.Groups.update(func(group *ldap.Group) {
-		group.Members = slices.DeleteFunc(group.Members, func(member string) bool {
-			return member == userDN
-		})
+		group.Members = withoutDN(group.Members, userDN)
 	})
 }
 
@@ -527,15 +538,11 @@ func (m *Manager) OnDeleteGroup(groupDN string) {
 	m.Groups.remove(groupDN)
 
 	m.Users.update(func(user *ldap.User) {
-		user.Groups = slices.DeleteFunc(user.Groups, func(g string) bool {
-			return g == groupDN
-		})
+		user.Groups = withoutDN(user.Groups, groupDN)
 	})
 
 	m.Computers.update(func(computer *ldap.Computer) {
-		computer.Groups = slices.DeleteFunc(computer.Groups, func(g string) bool {
-			return g == groupDN
-		})
+		computer.Groups = withoutDN(computer.Groups, groupDN)
 	})
 }
 
@@ -549,9 +556,7 @@ func (m *Manager) OnDeleteComputer(computerDN string) {
 	m.Computers.remove(computerDN)
 
 	m.Groups.update(func(group *ldap.Group) {
-		group.Members = slices.DeleteFunc(group.Members, func(member string) bool {
-			return member == computerDN
-		})
+		group.Members = withoutDN(group.Members, computerDN)
 	})
 }
 
