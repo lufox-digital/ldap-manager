@@ -30,14 +30,17 @@ func (a *App) buildComputerDrawerVM(dir *ldap_cache.Manager, computerDN, viewerD
 
 	ouName := immediateOU(computerDN)
 
-	var groups []ldap.Group
-	for _, g := range dir.FindGroups() {
-		for _, memberDN := range computer.Groups {
-			if g.DN() == memberDN {
-				groups = append(groups, g)
+	allGroups := dir.FindGroups()
 
-				break
-			}
+	inGroup := make(map[string]struct{})
+	for _, groupDN := range ldap_cache.MemberGroupDNs(computer.DN(), computer.Groups, allGroups) {
+		inGroup[groupDN] = struct{}{}
+	}
+
+	var groups []ldap.Group
+	for _, g := range allGroups {
+		if _, ok := inGroup[g.DN()]; ok {
+			groups = append(groups, g)
 		}
 	}
 

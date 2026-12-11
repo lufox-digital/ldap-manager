@@ -107,22 +107,24 @@ func (m *Manager) BuildGraph(focusDN string, depth int) (*GraphData, error) {
 	}
 
 	// Resolve focus type.
+	parents := memberGroupIndex(m.Groups.Get())
+
 	if u, ok := m.Users.FindByDN(focusDN); ok {
-		data := m.buildGraphFromUser(*u, depth)
+		data := m.buildGraphFromUser(*u, depth, parents)
 		assignDegrees(data)
 		assignConcentric(data)
 
 		return data, nil
 	}
 	if g, ok := m.Groups.FindByDN(focusDN); ok {
-		data := m.buildGraphFromGroup(*g, depth)
+		data := m.buildGraphFromGroup(*g, depth, parents)
 		assignDegrees(data)
 		assignConcentric(data)
 
 		return data, nil
 	}
 	if c, ok := m.Computers.FindByDN(focusDN); ok {
-		data := m.buildGraphFromComputer(*c, depth)
+		data := m.buildGraphFromComputer(*c, depth, parents)
 		assignDegrees(data)
 		assignConcentric(data)
 
@@ -132,7 +134,7 @@ func (m *Manager) BuildGraph(focusDN string, depth int) (*GraphData, error) {
 	if parsed, err := goldap.ParseDN(focusDN); err == nil &&
 		len(parsed.RDNs) > 0 &&
 		strings.EqualFold(parsed.RDNs[0].Attributes[0].Type, "ou") {
-		data := m.buildGraphFromOU(focusDN, depth)
+		data := m.buildGraphFromOU(focusDN, depth, parents)
 		assignDegrees(data)
 		assignConcentric(data)
 
@@ -149,6 +151,7 @@ func (m *Manager) BuildGraph(focusDN string, depth int) (*GraphData, error) {
 func (m *Manager) BuildListGraph(filtered []ldap.User, filteredComputers []ldap.Computer) *GraphData {
 	data := &GraphData{Focus: "", Depth: 1}
 	seen := map[string]int{}
+	parents := memberGroupIndex(m.Groups.Get())
 
 	for _, u := range filtered {
 		if _, dup := seen[u.DN()]; !dup {
@@ -156,7 +159,7 @@ func (m *Manager) BuildListGraph(filtered []ldap.User, filteredComputers []ldap.
 			seen[u.DN()] = 2
 		}
 
-		m.addListGroupMemberships(data, seen, u.DN(), u.Groups)
+		m.addListGroupMemberships(data, seen, u.DN(), memberGroupDNs(u.DN(), u.Groups, parents))
 	}
 
 	for _, c := range filteredComputers {
@@ -165,7 +168,7 @@ func (m *Manager) BuildListGraph(filtered []ldap.User, filteredComputers []ldap.
 			seen[c.DN()] = 2
 		}
 
-		m.addListGroupMemberships(data, seen, c.DN(), c.Groups)
+		m.addListGroupMemberships(data, seen, c.DN(), memberGroupDNs(c.DN(), c.Groups, parents))
 	}
 
 	applyCaps(data)
@@ -198,7 +201,7 @@ func (m *Manager) addListGroupMemberships(data *GraphData, seen map[string]int, 
 	}
 }
 
-func (m *Manager) buildGraphFromGroup(g ldap.Group, depth int) *GraphData {
+func (m *Manager) buildGraphFromGroup(g ldap.Group, depth int, parents map[string][]string) *GraphData {
 	data := &GraphData{Focus: g.DN(), Depth: depth}
 	data.Nodes = append(data.Nodes, groupNode(g, 0, false))
 	seen := map[string]int{g.DN(): 0}
@@ -213,13 +216,13 @@ func (m *Manager) buildGraphFromGroup(g ldap.Group, depth int) *GraphData {
 
 	if depth >= 2 {
 		for _, n := range nodesInRing(data, 1) {
-			m.expandNode(data, seen, n, 2)
+			m.expandNode(data, seen, n, 2, parents)
 		}
 	}
 
 	if depth >= 3 {
 		for _, n := range nodesInRing(data, 2) {
-			m.expandNode(data, seen, n, 3)
+			m.expandNode(data, seen, n, 3, parents)
 		}
 	}
 
@@ -246,12 +249,12 @@ func (m *Manager) addParentGroups(data *GraphData, seen map[string]int, childDN 
 	}
 }
 
-func (m *Manager) buildGraphFromComputer(c ldap.Computer, depth int) *GraphData {
+func (m *Manager) buildGraphFromComputer(c ldap.Computer, depth int, parents map[string][]string) *GraphData {
 	data := &GraphData{Focus: c.DN(), Depth: depth}
 	data.Nodes = append(data.Nodes, computerNode(c, 0))
 	seen := map[string]int{c.DN(): 0}
 
-	for _, gDN := range c.Groups {
+	for _, gDN := range memberGroupDNs(c.DN(), c.Groups, parents) {
 		if _, dup := seen[gDN]; dup {
 			continue
 		}
@@ -268,13 +271,13 @@ func (m *Manager) buildGraphFromComputer(c ldap.Computer, depth int) *GraphData 
 
 	if depth >= 2 {
 		for _, n := range nodesInRing(data, 1) {
-			m.expandNode(data, seen, n, 2)
+			m.expandNode(data, seen, n, 2, parents)
 		}
 	}
 
 	if depth >= 3 {
 		for _, n := range nodesInRing(data, 2) {
-			m.expandNode(data, seen, n, 3)
+			m.expandNode(data, seen, n, 3, parents)
 		}
 	}
 
@@ -283,7 +286,7 @@ func (m *Manager) buildGraphFromComputer(c ldap.Computer, depth int) *GraphData 
 	return data
 }
 
-func (m *Manager) buildGraphFromOU(dn string, depth int) *GraphData {
+func (m *Manager) buildGraphFromOU(dn string, depth int, parents map[string][]string) *GraphData {
 	data := &GraphData{Focus: dn, Depth: depth}
 	data.Nodes = append(data.Nodes, Node{DN: dn, Type: NodeOU, Label: labelForOU(dn), Ring: 0, Expandable: false})
 	seen := map[string]int{dn: 0}
@@ -292,13 +295,13 @@ func (m *Manager) buildGraphFromOU(dn string, depth int) *GraphData {
 
 	if depth >= 2 {
 		for _, n := range nodesInRing(data, 1) {
-			m.expandNode(data, seen, n, 2)
+			m.expandNode(data, seen, n, 2, parents)
 		}
 	}
 
 	if depth >= 3 {
 		for _, n := range nodesInRing(data, 2) {
-			m.expandNode(data, seen, n, 3)
+			m.expandNode(data, seen, n, 3, parents)
 		}
 	}
 
@@ -496,14 +499,14 @@ func nodeLess(a, b *Node) bool {
 	return a.DN < b.DN
 }
 
-func (m *Manager) buildGraphFromUser(user ldap.User, depth int) *GraphData {
+func (m *Manager) buildGraphFromUser(user ldap.User, depth int, parents map[string][]string) *GraphData {
 	data := &GraphData{Focus: user.DN(), Depth: depth}
 	data.Nodes = append(data.Nodes, userNode(user, 0, true))
 
 	seen := map[string]int{user.DN(): 0}
 
 	// Ring 1: direct groups + immediate OU.
-	for _, groupDN := range user.Groups {
+	for _, groupDN := range memberGroupDNs(user.DN(), user.Groups, parents) {
 		if _, dup := seen[groupDN]; dup {
 			continue
 		}
@@ -528,7 +531,7 @@ func (m *Manager) buildGraphFromUser(user ldap.User, depth int) *GraphData {
 
 	// Ring 2: per-ring-1 expansion.
 	for _, n1 := range nodesInRing(data, 1) {
-		m.expandNode(data, seen, n1, 2)
+		m.expandNode(data, seen, n1, 2, parents)
 	}
 
 	if depth < 3 {
@@ -539,7 +542,7 @@ func (m *Manager) buildGraphFromUser(user ldap.User, depth int) *GraphData {
 
 	// Ring 3: one more hop.
 	for _, n2 := range nodesInRing(data, 2) {
-		m.expandNode(data, seen, n2, 3)
+		m.expandNode(data, seen, n2, 3, parents)
 	}
 
 	applyCaps(data)
@@ -551,27 +554,27 @@ func (m *Manager) buildGraphFromUser(user ldap.User, depth int) *GraphData {
 // Skips nodes already in `seen`. Source/target on edges reflects the
 // underlying relationship direction (memberOf or contains), not the walk
 // direction.
-func (m *Manager) expandNode(data *GraphData, seen map[string]int, n Node, targetRing int) {
+func (m *Manager) expandNode(data *GraphData, seen map[string]int, n Node, targetRing int, parents map[string][]string) {
 	switch n.Type {
 	case NodeUser:
-		m.expandUser(data, seen, n.DN, targetRing)
+		m.expandUser(data, seen, n.DN, targetRing, parents)
 	case NodeGroup:
 		m.expandGroup(data, seen, n.DN, targetRing)
 	case NodeComputer:
-		m.expandComputer(data, seen, n.DN, targetRing)
+		m.expandComputer(data, seen, n.DN, targetRing, parents)
 	case NodeOU:
 		m.addOUChildren(data, seen, n.DN, targetRing)
 	}
 }
 
 // expandUser adds the cached user's groups and immediate OU at targetRing.
-func (m *Manager) expandUser(data *GraphData, seen map[string]int, dn string, targetRing int) {
+func (m *Manager) expandUser(data *GraphData, seen map[string]int, dn string, targetRing int, parents map[string][]string) {
 	u, ok := m.Users.FindByDN(dn)
 	if !ok {
 		return
 	}
 
-	for _, gDN := range u.Groups {
+	for _, gDN := range memberGroupDNs(u.DN(), u.Groups, parents) {
 		addRingMember(data, seen, m, gDN, targetRing, Edge{Source: u.DN(), Target: gDN, Kind: EdgeMemberOf})
 	}
 
@@ -593,13 +596,13 @@ func (m *Manager) expandGroup(data *GraphData, seen map[string]int, dn string, t
 }
 
 // expandComputer adds the cached computer's groups at targetRing.
-func (m *Manager) expandComputer(data *GraphData, seen map[string]int, dn string, targetRing int) {
+func (m *Manager) expandComputer(data *GraphData, seen map[string]int, dn string, targetRing int, parents map[string][]string) {
 	c, ok := m.Computers.FindByDN(dn)
 	if !ok {
 		return
 	}
 
-	for _, gDN := range c.Groups {
+	for _, gDN := range memberGroupDNs(c.DN(), c.Groups, parents) {
 		addRingMember(data, seen, m, gDN, targetRing, Edge{Source: c.DN(), Target: gDN, Kind: EdgeMemberOf})
 	}
 }

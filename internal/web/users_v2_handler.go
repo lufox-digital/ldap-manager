@@ -19,8 +19,8 @@ import (
 // Returns (vm, found). The result is safe to render in both drawer-fragment
 // and full-page contexts — the caller chooses the wrapper.
 //
-// Groups are resolved from the viewer's directory snapshot dir against the
-// user's memberOf DN list so the template can render them as tags with proper
+// Groups are the groups in the viewer's directory snapshot dir whose member
+// list names the user, so the template can render them as tags with proper
 // CN/DN. Groups the viewer may not read are left out.
 func (a *App) buildUserDrawerVM(dir *ldap_cache.Manager, userDN, viewerDN string) (templates.UserDrawerVM, bool) {
 	user, ok := lookupUserByDN(dir, userDN)
@@ -51,8 +51,8 @@ func (a *App) buildUserDrawerVM(dir *ldap_cache.Manager, userDN, viewerDN string
 	}, true
 }
 
-// populateGroupsForUser resolves the user's memberOf DN list into a
-// FullLDAPUser with []ldap.Group from the viewer's directory snapshot.
+// populateGroupsForUser collects the groups whose member list names the user
+// into a FullLDAPUser with []ldap.Group from the viewer's directory snapshot.
 func populateGroupsForUser(dir *ldap_cache.Manager, user *ldap.User) *ldap_cache.FullLDAPUser {
 	return ldap_cache.PopulateGroupsForUserFromData(user, dir.FindGroups())
 }

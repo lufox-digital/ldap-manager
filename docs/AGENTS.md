@@ -201,10 +201,10 @@ After capturing screenshots, ensure `README.md` references them correctly:
 
 #### User group memberships not showing
 
-- The development OpenLDAP has no `memberOf` overlay, so user entries carry no `memberOf` values
-- User detail pages and the `/users?memberOf=` filter read the groups' member lists and are not affected
-- The relationship graph centred on a user or computer shows no groups without the overlay
-  ([#788](https://github.com/lufox-digital/ldap-manager/issues/788))
+- The development OpenLDAP has no `memberOf` overlay, so user and computer entries carry no `memberOf` values
+- User and computer detail pages, the relationship graph and the `/users?memberOf=` filter read the groups' member
+  lists and are not affected
+- If a group is still missing, check that its `member` attribute names the entry's full DN
 
 #### Port conflicts
 
