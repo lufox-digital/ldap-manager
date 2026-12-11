@@ -20,10 +20,13 @@ type groupModifyForm struct {
 	AddChild    *string `form:"addchild"`  // DN of a group to add as a child (member) of this group
 	AddParent   *string `form:"addparent"` // DN of a group to add THIS group to as a parent
 	RemoveChild *string `form:"removechild"`
+	// DN of a parent group to remove THIS group from. Posted to this group's
+	// own URL, so the response renders this group, not the parent.
+	RemoveParent *string `form:"removeparent"`
 }
 
 // groupModifyHandler applies an add/remove-user / add/remove-child /
-// add-parent action. On success with HX-Request it re-renders the drawer
+// add/remove-parent action. On success with HX-Request it re-renders the drawer
 // fragment so the updated membership shows inline; on failure the same
 // fragment carries vm.FlashError so the drawer surfaces the humanised
 // LDAP error banner (drawer__flash--error). Non-HX requests redirect
@@ -45,22 +48,25 @@ func (a *App) groupModifyHandler(c fiber.Ctx) error {
 	}
 
 	if form.RemoveUser == nil && form.AddUser == nil &&
-		form.AddChild == nil && form.AddParent == nil && form.RemoveChild == nil {
+		form.AddChild == nil && form.AddParent == nil && form.RemoveChild == nil && form.RemoveParent == nil {
 		return c.Redirect().To(detailURL)
 	}
 
-	userLDAP, err := a.getUserLDAP(c)
-	if err != nil {
-		return handle500(c, err)
-	}
-	defer func() { _ = userLDAP.Close() }()
+	flashErr := noChoiceMessage
+	if !hasBlankChoice(form.AddUser, form.RemoveUser, form.AddChild, form.AddParent, form.RemoveChild, form.RemoveParent) {
+		userLDAP, err := a.getUserLDAP(c)
+		if err != nil {
+			return handle500(c, err)
+		}
+		defer func() { _ = userLDAP.Close() }()
 
-	var flashErr string
-	if err := a.performGroupModification(c, userLDAP, &form, groupDN); err != nil {
-		log.Warn().Err(err).Str("groupDN", groupDN).Msg("failed to modify group")
-		flashErr = humaniseLDAPError(err)
-	} else {
-		a.invalidateTemplateCacheOnModification()
+		flashErr = ""
+		if err := a.performGroupModification(c, userLDAP, &form, groupDN); err != nil {
+			log.Warn().Err(err).Str("groupDN", groupDN).Msg("failed to modify group")
+			flashErr = humaniseLDAPError(err)
+		} else {
+			a.invalidateTemplateCacheOnModification()
+		}
 	}
 
 	if c.Get("HX-Request") == "true" {
@@ -154,6 +160,13 @@ func (a *App) performGroupModification(
 		}
 
 		a.applyDirectoryChange(c, func(m *ldap_cache.Manager) { m.OnAddUserToGroup(groupDN, *form.AddParent) })
+	case form.RemoveParent != nil:
+		// Remove THIS group from the member list of the parent group.
+		if err := ldapClient.RemoveUserFromGroup(groupDN, *form.RemoveParent); err != nil {
+			return err
+		}
+
+		a.applyDirectoryChange(c, func(m *ldap_cache.Manager) { m.OnRemoveUserFromGroup(groupDN, *form.RemoveParent) })
 	}
 
 	return nil

@@ -425,7 +425,7 @@ func (m *Manager) PopulateGroupsForUser(user *ldap.User) *FullLDAPUser {
 
 // PopulateUsersForGroup creates a FullLDAPGroup with populated member list.
 // Takes a group and resolves all member DNs to full user objects from the cache.
-// Also resolves parent groups from the MemberOf field.
+// Also resolves parent groups (see ParentGroupDNs).
 // When showDisabled is false, filters out disabled users from membership.
 // Returns a complete group object with expanded member and parent group information.
 func (m *Manager) PopulateUsersForGroup(group *ldap.Group, showDisabled bool) *FullLDAPGroup {
@@ -458,12 +458,17 @@ func (m *Manager) OnAddUserToGroup(userDN, groupDN string) {
 	})
 
 	m.Groups.update(func(group *ldap.Group) {
-		if group.DN() != groupDN {
-			return
-		}
-
-		if !slices.Contains(group.Members, userDN) {
-			group.Members = append(group.Members, userDN)
+		switch group.DN() {
+		case groupDN:
+			if !slices.Contains(group.Members, userDN) {
+				group.Members = append(group.Members, userDN)
+			}
+		case userDN:
+			// The member is a nested group; directories that fill memberOf
+			// list the new parent there.
+			if !slices.Contains(group.MemberOf, groupDN) {
+				group.MemberOf = append(group.MemberOf, groupDN)
+			}
 		}
 	})
 }
@@ -487,16 +492,12 @@ func (m *Manager) OnRemoveUserFromGroup(userDN, groupDN string) {
 	})
 
 	m.Groups.update(func(group *ldap.Group) {
-		if group.DN() != groupDN {
-			return
-		}
-
-		for idx, member := range group.Members {
-			if member == userDN {
-				group.Members = append(group.Members[:idx], group.Members[idx+1:]...)
-
-				break
-			}
+		switch group.DN() {
+		case groupDN:
+			group.Members = slices.DeleteFunc(group.Members, func(member string) bool { return member == userDN })
+		case userDN:
+			// The member is a nested group; drop the parent from its memberOf.
+			group.MemberOf = slices.DeleteFunc(group.MemberOf, func(parent string) bool { return parent == groupDN })
 		}
 	})
 }
@@ -658,13 +659,43 @@ func PopulateUsersForGroupFromData(
 		groupsByDN[allGroups[i].DN()] = &allGroups[i]
 	}
 
-	for _, parentDN := range group.MemberOf {
+	for _, parentDN := range ParentGroupDNs(group, allGroups) {
 		if parentGroup, ok := groupsByDN[parentDN]; ok {
 			full.ParentGroups = append(full.ParentGroups, *parentGroup)
 		}
 	}
 
 	return full
+}
+
+// ParentGroupDNs returns the DNs of the groups that group is a member of:
+// its memberOf values, then every group in allGroups whose member list
+// names it, each DN once. OpenLDAP fills memberOf only with the memberof
+// overlay; the parents' member lists record the nesting on every directory.
+func ParentGroupDNs(group *ldap.Group, allGroups []ldap.Group) []string {
+	seen := make(map[string]struct{}, len(group.MemberOf))
+	out := make([]string, 0, len(group.MemberOf))
+
+	add := func(dn string) {
+		if _, dup := seen[dn]; dup {
+			return
+		}
+
+		seen[dn] = struct{}{}
+		out = append(out, dn)
+	}
+
+	for _, dn := range group.MemberOf {
+		add(dn)
+	}
+
+	for i := range allGroups {
+		if slices.Contains(allGroups[i].Members, group.DN()) {
+			add(allGroups[i].DN())
+		}
+	}
+
+	return out
 }
 
 // PopulateGroupsForComputerFromData creates a FullLDAPComputer with populated group memberships
