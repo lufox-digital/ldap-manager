@@ -361,10 +361,9 @@ Set `LDAP_TLS_CA_FILE` to a PEM file with the CA certificate or bundle. The syst
 Alternatively, replace the container's trust store:
 
 ```bash
-# Mount custom CA certificates
+# Mount custom CA certificates; add your other options before the image name
 docker run -d \
   -v /path/to/ca-certificates:/etc/ssl/certs:ro \
-  # ... other options
   ghcr.io/lufox-digital/ldap-manager
 ```
 

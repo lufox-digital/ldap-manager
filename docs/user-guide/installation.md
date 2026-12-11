@@ -343,9 +343,9 @@ When connecting to LDAP servers with self-signed certificates:
 #### Docker Volume Mount
 
 ```bash
+# Add your other options before the image name
 docker run -d \
   -v /path/to/certs:/etc/ssl/certs:ro \
-  # ... other options
   ghcr.io/lufox-digital/ldap-manager
 ```
 
