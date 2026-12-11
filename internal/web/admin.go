@@ -45,15 +45,22 @@ func (a *App) adminGroupListsMember(userDN string) bool {
 		return false
 	}
 
-	for _, g := range a.ldapCache.FindGroups() {
-		if !strings.EqualFold(g.DN(), a.adminGroupDN) {
-			continue
-		}
+	// The DN index answers the usual case without copying the group list;
+	// the scan covers a configured DN whose case differs from the directory's.
+	group, found := a.ldapCache.Groups.FindByDN(a.adminGroupDN)
+	if !found {
+		group, found = a.ldapCache.Groups.Find(func(g ldap.Group) bool {
+			return strings.EqualFold(g.DN(), a.adminGroupDN)
+		})
+	}
 
-		for _, member := range g.Members {
-			if strings.EqualFold(member, userDN) {
-				return true
-			}
+	if !found {
+		return false
+	}
+
+	for _, member := range group.Members {
+		if strings.EqualFold(member, userDN) {
+			return true
 		}
 	}
 

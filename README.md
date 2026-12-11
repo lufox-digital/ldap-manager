@@ -183,9 +183,8 @@ An admin is a member of `LDAP_ADMIN_GROUP` **or** an account carrying Active Dir
 `adminCount` is *sticky*: Active Directory sets it when an account joins a protected group and never clears it on
 removal, so an account that was ever privileged keeps roster access. Prefer `LDAP_ADMIN_GROUP` membership where you want
 access to track current privilege. On OpenLDAP there is no `adminCount`, so `LDAP_ADMIN_GROUP` is the only way to grant
-access — without it, the roster is reachable by no one. Group membership is read from the user's `memberOf`, which
-Active Directory populates automatically; an OpenLDAP deployment must have the `memberof` overlay enabled for the group
-gate to work.
+access — without it, the roster is reachable by no one. Group membership counts when either the user's `memberOf` or
+the group's own member list names the user, so the gate also works on OpenLDAP without the `memberof` overlay.
 
 The default view shows accounts due within a window (`?days=`, default 30, capped at 366); a **Show all accounts**
 toggle adds the never-expires and unknown accounts with a status badge. On OpenLDAP, expiry needs the `ppolicy` overlay;
