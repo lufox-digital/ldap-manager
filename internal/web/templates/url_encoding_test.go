@@ -12,15 +12,18 @@ import (
 // URL-encoded, causing browsers to convert backslashes to forward slashes.
 // =============================================================================
 
+// computerURLCase is one DN checked by TestComputerUrlEncoding.
+type computerURLCase struct {
+	name    string
+	dn      string
+	wantEnc string // Expected substring in encoded URL
+	notWant string // Should NOT be present in encoded URL
+}
+
 // TestComputerUrlEncoding tests that computerUrl properly URL-encodes DNs
 // containing LDAP escape sequences.
 func TestComputerUrlEncoding(t *testing.T) {
-	testCases := []struct {
-		name    string
-		dn      string
-		wantEnc string // Expected substring in encoded URL
-		notWant string // Should NOT be present in encoded URL
-	}{
+	testCases := []computerURLCase{
 		{
 			name:    "DN with newline escape sequence",
 			dn:      `CN=wd-ex\0ACNF:guid,CN=Computers,DC=example,DC=com`,
@@ -43,36 +46,43 @@ func TestComputerUrlEncoding(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			// Test the URL encoding logic directly since we can't easily
-			// set the DN on an ldap.Computer (it's derived from the Object)
-			encoded := url.PathEscape(tc.dn)
-
-			if tc.wantEnc != "" && !strings.Contains(encoded, tc.wantEnc) {
-				t.Errorf("Encoded URL should contain %q\nDN: %s\nEncoded: %s",
-					tc.wantEnc, tc.dn, encoded)
-			}
-
-			if tc.notWant != "" && strings.Contains(encoded, tc.notWant) {
-				t.Errorf("Encoded URL should NOT contain %q\nDN: %s\nEncoded: %s",
-					tc.notWant, tc.dn, encoded)
-			}
-
-			// Verify round-trip
-			decoded, err := url.PathUnescape(encoded)
-			if err != nil {
-				t.Fatalf("Failed to decode: %v", err)
-			}
-			if decoded != tc.dn {
-				t.Errorf("Round-trip failed\nOriginal: %s\nDecoded:  %s", tc.dn, decoded)
-			}
-
-			// Simulate what the template generates
-			generatedURL := "/computers/" + encoded
-			if tc.notWant != "" && strings.Contains(generatedURL, tc.notWant) {
-				t.Errorf("Generated URL contains unsafe character %q: %s",
-					tc.notWant, generatedURL)
-			}
+			checkComputerURLEncoding(t, tc)
 		})
+	}
+}
+
+// checkComputerURLEncoding checks escaping and round-trip of one DN.
+func checkComputerURLEncoding(t *testing.T, tc computerURLCase) {
+	t.Helper()
+
+	// Test the URL encoding logic directly since we can't easily
+	// set the DN on an ldap.Computer (it's derived from the Object)
+	encoded := url.PathEscape(tc.dn)
+
+	if tc.wantEnc != "" && !strings.Contains(encoded, tc.wantEnc) {
+		t.Errorf("Encoded URL should contain %q\nDN: %s\nEncoded: %s",
+			tc.wantEnc, tc.dn, encoded)
+	}
+
+	if tc.notWant != "" && strings.Contains(encoded, tc.notWant) {
+		t.Errorf("Encoded URL should NOT contain %q\nDN: %s\nEncoded: %s",
+			tc.notWant, tc.dn, encoded)
+	}
+
+	// Verify round-trip
+	decoded, err := url.PathUnescape(encoded)
+	if err != nil {
+		t.Fatalf("Failed to decode: %v", err)
+	}
+	if decoded != tc.dn {
+		t.Errorf("Round-trip failed\nOriginal: %s\nDecoded:  %s", tc.dn, decoded)
+	}
+
+	// Simulate what the template generates
+	generatedURL := "/computers/" + encoded
+	if tc.notWant != "" && strings.Contains(generatedURL, tc.notWant) {
+		t.Errorf("Generated URL contains unsafe character %q: %s",
+			tc.notWant, generatedURL)
 	}
 }
 

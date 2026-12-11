@@ -23,59 +23,66 @@ func TestForwardBuildMetadata(t *testing.T) {
 		internalversion.BuildTimestamp = origT
 	})
 
-	t.Run("all values forwarded", func(t *testing.T) {
-		internalversion.Version = "dev"
-		internalversion.CommitHash = "n/a"
-		internalversion.BuildTimestamp = "n/a"
+	t.Run("all values forwarded", testForwardAllValues)
+	t.Run("empty inputs preserve existing values", testForwardEmptyInputsPreserve)
+	t.Run("partial injection", testForwardPartialInjection)
+}
 
-		forwardBuildMetadata("v1.2.3", "abc123", "2026-04-20T00:00:00Z")
+// testForwardAllValues: every non-empty input overwrites its version variable.
+func testForwardAllValues(t *testing.T) {
+	internalversion.Version = "dev"
+	internalversion.CommitHash = "n/a"
+	internalversion.BuildTimestamp = "n/a"
 
-		if got, want := internalversion.Version, "v1.2.3"; got != want {
-			t.Errorf("Version = %q, want %q", got, want)
-		}
-		if got, want := internalversion.CommitHash, "abc123"; got != want {
-			t.Errorf("CommitHash = %q, want %q", got, want)
-		}
-		if got, want := internalversion.BuildTimestamp, "2026-04-20T00:00:00Z"; got != want {
-			t.Errorf("BuildTimestamp = %q, want %q", got, want)
-		}
-	})
+	forwardBuildMetadata("v1.2.3", "abc123", "2026-04-20T00:00:00Z")
 
-	t.Run("empty inputs preserve existing values", func(t *testing.T) {
-		internalversion.Version = "preserved-v"
-		internalversion.CommitHash = "preserved-c"
-		internalversion.BuildTimestamp = "preserved-t"
+	if got, want := internalversion.Version, "v1.2.3"; got != want {
+		t.Errorf("Version = %q, want %q", got, want)
+	}
+	if got, want := internalversion.CommitHash, "abc123"; got != want {
+		t.Errorf("CommitHash = %q, want %q", got, want)
+	}
+	if got, want := internalversion.BuildTimestamp, "2026-04-20T00:00:00Z"; got != want {
+		t.Errorf("BuildTimestamp = %q, want %q", got, want)
+	}
+}
 
-		forwardBuildMetadata("", "", "")
+// testForwardEmptyInputsPreserve: empty inputs leave the version variables untouched.
+func testForwardEmptyInputsPreserve(t *testing.T) {
+	internalversion.Version = "preserved-v"
+	internalversion.CommitHash = "preserved-c"
+	internalversion.BuildTimestamp = "preserved-t"
 
-		if got := internalversion.Version; got != "preserved-v" {
-			t.Errorf("Version mutated to %q", got)
-		}
-		if got := internalversion.CommitHash; got != "preserved-c" {
-			t.Errorf("CommitHash mutated to %q", got)
-		}
-		if got := internalversion.BuildTimestamp; got != "preserved-t" {
-			t.Errorf("BuildTimestamp mutated to %q", got)
-		}
-	})
+	forwardBuildMetadata("", "", "")
 
-	t.Run("partial injection", func(t *testing.T) {
-		internalversion.Version = "preserved"
-		internalversion.CommitHash = "preserved"
-		internalversion.BuildTimestamp = "preserved"
+	if got := internalversion.Version; got != "preserved-v" {
+		t.Errorf("Version mutated to %q", got)
+	}
+	if got := internalversion.CommitHash; got != "preserved-c" {
+		t.Errorf("CommitHash mutated to %q", got)
+	}
+	if got := internalversion.BuildTimestamp; got != "preserved-t" {
+		t.Errorf("BuildTimestamp mutated to %q", got)
+	}
+}
 
-		forwardBuildMetadata("v9.9.9", "", "2026-01-01T00:00:00Z")
+// testForwardPartialInjection: only the non-empty inputs are forwarded.
+func testForwardPartialInjection(t *testing.T) {
+	internalversion.Version = "preserved"
+	internalversion.CommitHash = "preserved"
+	internalversion.BuildTimestamp = "preserved"
 
-		if got, want := internalversion.Version, "v9.9.9"; got != want {
-			t.Errorf("Version = %q, want %q", got, want)
-		}
-		if got := internalversion.CommitHash; got != "preserved" {
-			t.Errorf("CommitHash mutated to %q", got)
-		}
-		if got, want := internalversion.BuildTimestamp, "2026-01-01T00:00:00Z"; got != want {
-			t.Errorf("BuildTimestamp = %q, want %q", got, want)
-		}
-	})
+	forwardBuildMetadata("v9.9.9", "", "2026-01-01T00:00:00Z")
+
+	if got, want := internalversion.Version, "v9.9.9"; got != want {
+		t.Errorf("Version = %q, want %q", got, want)
+	}
+	if got := internalversion.CommitHash; got != "preserved" {
+		t.Errorf("CommitHash mutated to %q", got)
+	}
+	if got, want := internalversion.BuildTimestamp, "2026-01-01T00:00:00Z"; got != want {
+		t.Errorf("BuildTimestamp = %q, want %q", got, want)
+	}
 }
 
 func TestIsValidPort(t *testing.T) {

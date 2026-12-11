@@ -118,62 +118,64 @@ func FuzzTemplateCacheConcurrent(f *testing.F) {
 	f.Add("k", "v", 100, 50)
 	f.Add(strings.Repeat("x", 100), strings.Repeat("y", 1000), 5, 5)
 
-	f.Fuzz(func(t *testing.T, key, value string, numWriters, numReaders int) {
-		// Limit goroutine count
-		if numWriters < 1 {
-			numWriters = 1
-		}
-		if numWriters > 20 {
-			numWriters = 20
-		}
-		if numReaders < 1 {
-			numReaders = 1
-		}
-		if numReaders > 20 {
-			numReaders = 20
-		}
+	f.Fuzz(fuzzTemplateCacheConcurrent)
+}
 
-		cache := NewTemplateCache(TemplateCacheConfig{
-			DefaultTTL:      time.Second,
-			MaxSize:         100,
-			CleanupInterval: 100 * time.Millisecond,
-		})
-		defer cache.Stop()
+// fuzzTemplateCacheConcurrent is the FuzzTemplateCacheConcurrent target:
+// concurrent writers and readers must leave the cache functional.
+func fuzzTemplateCacheConcurrent(t *testing.T, key, value string, numWriters, numReaders int) {
+	t.Helper()
 
-		done := make(chan bool)
+	// Limit goroutine count
+	numWriters = min(max(numWriters, 1), 20)
+	numReaders = min(max(numReaders, 1), 20)
 
-		// Writers
-		for range numWriters {
-			go func() {
-				for range 10 {
-					cache.Set(key, []byte(value), 0)
-				}
-				done <- true
-			}()
-		}
-
-		// Readers
-		for range numReaders {
-			go func() {
-				for range 10 {
-					cache.Get(key)
-				}
-				done <- true
-			}()
-		}
-
-		// Wait for all goroutines
-		for range numWriters + numReaders {
-			<-done
-		}
-
-		// Cache should still be functional
-		cache.Set("final", []byte("test"), 0)
-		_, found := cache.Get("final")
-		if !found {
-			t.Error("Cache not functional after concurrent access")
-		}
+	cache := NewTemplateCache(TemplateCacheConfig{
+		DefaultTTL:      time.Second,
+		MaxSize:         100,
+		CleanupInterval: 100 * time.Millisecond,
 	})
+	defer cache.Stop()
+
+	done := make(chan bool)
+
+	// Writers
+	for range numWriters {
+		go templateCacheWriter(cache, key, value, done)
+	}
+
+	// Readers
+	for range numReaders {
+		go templateCacheReader(cache, key, done)
+	}
+
+	// Wait for all goroutines
+	for range numWriters + numReaders {
+		<-done
+	}
+
+	// Cache should still be functional
+	cache.Set("final", []byte("test"), 0)
+	_, found := cache.Get("final")
+	if !found {
+		t.Error("Cache not functional after concurrent access")
+	}
+}
+
+// templateCacheWriter sets key ten times, then signals done.
+func templateCacheWriter(cache *TemplateCache, key, value string, done chan<- bool) {
+	for range 10 {
+		cache.Set(key, []byte(value), 0)
+	}
+	done <- true
+}
+
+// templateCacheReader reads key ten times, then signals done.
+func templateCacheReader(cache *TemplateCache, key string, done chan<- bool) {
+	for range 10 {
+		cache.Get(key)
+	}
+	done <- true
 }
 
 // FuzzTemplateCacheEviction tests cache eviction under pressure

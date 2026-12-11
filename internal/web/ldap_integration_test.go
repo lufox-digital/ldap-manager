@@ -477,10 +477,7 @@ func runDetailHandlerTests(
 	t *testing.T,
 	app *App,
 	cookies []*http.Cookie,
-	basePath string,
-	existingDN string,
-	nonexistentDN string,
-	expectedContent string,
+	basePath, existingDN, nonexistentDN, expectedContent string,
 ) {
 	t.Helper()
 

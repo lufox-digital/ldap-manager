@@ -300,7 +300,7 @@ func (tp *TestPage) TableRowCount(tableSelector string) int {
 }
 
 // SelectOption selects an option in a dropdown
-func (tp *TestPage) SelectOption(selector string, value string) error {
+func (tp *TestPage) SelectOption(selector, value string) error {
 	_, err := tp.page.Locator(selector).SelectOption(playwright.SelectOptionValues{
 		Values: playwright.StringSlice(value),
 	})

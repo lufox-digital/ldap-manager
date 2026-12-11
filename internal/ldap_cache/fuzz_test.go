@@ -34,41 +34,47 @@ func FuzzCacheFindByDN(f *testing.F) {
 	f.Add(strings.Repeat("a", 1000)) // Long string
 	f.Add("cn=用户,dc=example,dc=com") // Unicode
 
-	f.Fuzz(func(t *testing.T, dn string) {
-		if !utf8.ValidString(dn) {
-			return // Skip invalid UTF-8
-		}
+	f.Fuzz(fuzzFindByDN)
+}
 
-		cache := NewCached[fuzzCacheable]()
+// fuzzFindByDN is the FuzzCacheFindByDN target: lookups on an empty and a
+// one-item cache must not panic and must return consistent results.
+func fuzzFindByDN(t *testing.T, dn string) {
+	t.Helper()
 
-		// Test FindByDN doesn't panic on empty cache
-		result, found := cache.FindByDN(dn)
-		if found {
-			t.Error("Found item in empty cache")
-		}
-		if result != nil {
-			t.Error("Result should be nil for empty cache")
-		}
+	if !utf8.ValidString(dn) {
+		return // Skip invalid UTF-8
+	}
 
-		// Add an item and test lookup
-		item := fuzzCacheable{dn: dn, data: "test"}
-		cache.setAll([]fuzzCacheable{item})
+	cache := NewCached[fuzzCacheable]()
 
-		result, found = cache.FindByDN(dn)
-		if dn != "" {
-			if !found {
-				t.Errorf("Should find item with DN: %s", dn)
-			}
-			if result != nil && result.DN() != dn {
-				t.Errorf("DN mismatch: got %s, want %s", result.DN(), dn)
-			}
-		}
+	// Test FindByDN doesn't panic on empty cache
+	result, found := cache.FindByDN(dn)
+	if found {
+		t.Error("Found item in empty cache")
+	}
+	if result != nil {
+		t.Error("Result should be nil for empty cache")
+	}
 
-		// Verify cache count
-		if cache.Count() != 1 {
-			t.Errorf("Expected count 1, got %d", cache.Count())
+	// Add an item and test lookup
+	item := fuzzCacheable{dn: dn, data: "test"}
+	cache.setAll([]fuzzCacheable{item})
+
+	result, found = cache.FindByDN(dn)
+	if dn != "" {
+		if !found {
+			t.Errorf("Should find item with DN: %s", dn)
 		}
-	})
+		if result != nil && result.DN() != dn {
+			t.Errorf("DN mismatch: got %s, want %s", result.DN(), dn)
+		}
+	}
+
+	// Verify cache count
+	if cache.Count() != 1 {
+		t.Errorf("Expected count 1, got %d", cache.Count())
+	}
 }
 
 // FuzzCacheFindBySAMAccountName tests cache with fuzzed SAMAccountName values
@@ -258,66 +264,69 @@ func FuzzCacheConcurrent(f *testing.F) {
 	f.Add("key", "value", 5, 5)
 	f.Add("k", "v", 10, 10)
 
-	f.Fuzz(func(t *testing.T, dn, data string, numWriters, numReaders int) {
-		if !utf8.ValidString(dn) || !utf8.ValidString(data) {
-			return
-		}
+	f.Fuzz(fuzzCacheConcurrent)
+}
 
-		// Limit goroutine count
-		if numWriters < 1 {
-			numWriters = 1
-		}
-		if numWriters > 10 {
-			numWriters = 10
-		}
-		if numReaders < 1 {
-			numReaders = 1
-		}
-		if numReaders > 10 {
-			numReaders = 10
-		}
+// fuzzCacheConcurrent is the FuzzCacheConcurrent target: concurrent writers
+// and readers must leave the cache functional.
+func fuzzCacheConcurrent(t *testing.T, dn, data string, numWriters, numReaders int) {
+	t.Helper()
 
-		cache := NewCached[fuzzCacheable]()
-		done := make(chan bool)
+	if !utf8.ValidString(dn) || !utf8.ValidString(data) {
+		return
+	}
 
-		// Writers
-		for i := range numWriters {
-			go func(id int) {
-				// id is guaranteed 0..9 (numWriters capped at 10 above); convert
-				// via byte to keep the int→rune conversion in a safe range.
-				idByte := byte('A') + byte(id&0x7F)
-				for j := range 5 {
-					jByte := byte('0') + byte(j&0x7F)
-					items := []fuzzCacheable{
-						{dn: dn + "_" + string(rune(idByte)) + string(rune(jByte)), data: data},
-					}
-					cache.setAll(items)
-				}
-				done <- true
-			}(i)
-		}
+	// Limit goroutine count
+	numWriters = min(max(numWriters, 1), 10)
+	numReaders = min(max(numReaders, 1), 10)
 
-		// Readers
-		for range numReaders {
-			go func() {
-				for range 5 {
-					cache.Get()
-					cache.Count()
-					cache.FindByDN(dn)
-				}
-				done <- true
-			}()
-		}
+	cache := NewCached[fuzzCacheable]()
+	done := make(chan bool)
 
-		// Wait for all goroutines
-		for range numWriters + numReaders {
-			<-done
-		}
+	// Writers
+	for i := range numWriters {
+		go fuzzCacheWriter(&cache, dn, data, i, done)
+	}
 
-		// Cache should still be functional
-		cache.setAll([]fuzzCacheable{{dn: "final", data: "test"}})
-		if cache.Count() != 1 {
-			t.Error("Cache not functional after concurrent access")
+	// Readers
+	for range numReaders {
+		go fuzzCacheReader(&cache, dn, done)
+	}
+
+	// Wait for all goroutines
+	for range numWriters + numReaders {
+		<-done
+	}
+
+	// Cache should still be functional
+	cache.setAll([]fuzzCacheable{{dn: "final", data: "test"}})
+	if cache.Count() != 1 {
+		t.Error("Cache not functional after concurrent access")
+	}
+}
+
+// fuzzCacheWriter stores five items derived from dn and writer id, then
+// signals done.
+func fuzzCacheWriter(cache *Cache[fuzzCacheable], dn, data string, id int, done chan<- bool) {
+	// id is guaranteed 0..9 (numWriters capped at 10 above); convert
+	// via byte to keep the int→rune conversion in a safe range.
+	idByte := byte('A') + byte(id&0x7F)
+	for j := range 5 {
+		jByte := byte('0') + byte(j&0x7F)
+		items := []fuzzCacheable{
+			{dn: dn + "_" + string(rune(idByte)) + string(rune(jByte)), data: data},
 		}
-	})
+		cache.setAll(items)
+	}
+	done <- true
+}
+
+// fuzzCacheReader runs five rounds of read operations, then signals done.
+func fuzzCacheReader(cache *Cache[fuzzCacheable], dn string, done chan<- bool) {
+	for range 5 {
+		cache.Get()
+		cache.Count()
+		cache.FindByDN(dn)
+	}
+	done <- true
 }

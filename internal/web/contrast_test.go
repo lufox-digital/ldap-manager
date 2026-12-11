@@ -106,40 +106,48 @@ var (
 )
 
 func parseTokens(css, theme string) map[string][3]int {
-	var blocks []string
-	switch theme {
-	case "dark":
+	// Default: merge every plain ":root { ... }" block (colour tokens +
+	// density tokens live in separate :root blocks).
+	blockRe := reLightBlock
+	if theme == "dark" {
 		// Merge every ":root[data-theme=\"dark\"] { ... }" block; like
 		// :root these are split across the file (colour tokens, radius
 		// overrides, terminal-personality block at the end).
-		for _, m := range reDarkBlock.FindAllStringSubmatch(css, -1) {
-			if len(m) == 2 {
-				blocks = append(blocks, m[1])
-			}
-		}
-	default:
-		// Merge every plain ":root { ... }" block (colour tokens +
-		// density tokens live in separate :root blocks).
-		for _, m := range reLightBlock.FindAllStringSubmatch(css, -1) {
-			if len(m) == 2 {
-				blocks = append(blocks, m[1])
-			}
-		}
+		blockRe = reDarkBlock
 	}
 
 	out := map[string][3]int{}
-	for _, block := range blocks {
+	for _, block := range rootBlockBodies(css, blockRe) {
 		for _, line := range strings.Split(block, "\n") {
-			m := reTokenLine.FindStringSubmatch(line)
-			if len(m) != 3 {
-				continue
-			}
-			if rgb, ok := parseHex(m[2]); ok {
-				out[m[1]] = rgb
-			}
+			addTokenLine(out, line)
 		}
 	}
+
 	return out
+}
+
+// rootBlockBodies returns the body of every block in css matched by re.
+func rootBlockBodies(css string, re *regexp.Regexp) []string {
+	var blocks []string
+	for _, m := range re.FindAllStringSubmatch(css, -1) {
+		if len(m) == 2 {
+			blocks = append(blocks, m[1])
+		}
+	}
+
+	return blocks
+}
+
+// addTokenLine records the colour of a "--token: #hex;" line in out; any
+// other line is ignored.
+func addTokenLine(out map[string][3]int, line string) {
+	m := reTokenLine.FindStringSubmatch(line)
+	if len(m) != 3 {
+		return
+	}
+	if rgb, ok := parseHex(m[2]); ok {
+		out[m[1]] = rgb
+	}
 }
 
 func parseHex(h string) ([3]int, bool) {

@@ -536,28 +536,7 @@ func TestCacheDataAvailability(t *testing.T) {
 	})
 
 	t.Run("show-disabled filter works for computers", func(t *testing.T) {
-		enabledOnly := app.ldapCache.FindComputers(false)
-		allComputers := app.ldapCache.FindComputers(true)
-
-		if len(enabledOnly) > len(allComputers) {
-			t.Error("Enabled-only computers should be <= all computers")
-		}
-
-		// Verify we have both enabled and disabled in mock data
-		if len(enabledOnly) == len(allComputers) && len(mockClient.computers) > 1 {
-			// If they're equal, check if we actually have disabled computers
-			hasDisabled := false
-			for _, c := range mockClient.computers {
-				if !c.Enabled {
-					hasDisabled = true
-
-					break
-				}
-			}
-			if hasDisabled {
-				t.Log("Note: show-disabled filter may not be filtering correctly")
-			}
-		}
+		assertComputerShowDisabledFilter(t, app, mockClient)
 	})
 
 	t.Run("show-disabled filter works for users", func(t *testing.T) {
@@ -568,6 +547,35 @@ func TestCacheDataAvailability(t *testing.T) {
 			t.Error("Enabled-only users should be <= all users")
 		}
 	})
+}
+
+// assertComputerShowDisabledFilter checks that the enabled-only computer list
+// is never longer than the full list.
+func assertComputerShowDisabledFilter(t *testing.T, app *App, mockClient *testLDAPClient) {
+	t.Helper()
+
+	enabledOnly := app.ldapCache.FindComputers(false)
+	allComputers := app.ldapCache.FindComputers(true)
+
+	if len(enabledOnly) > len(allComputers) {
+		t.Error("Enabled-only computers should be <= all computers")
+	}
+
+	// Verify we have both enabled and disabled in mock data
+	if len(enabledOnly) == len(allComputers) && len(mockClient.computers) > 1 {
+		// If they're equal, check if we actually have disabled computers
+		hasDisabled := false
+		for _, c := range mockClient.computers {
+			if !c.Enabled {
+				hasDisabled = true
+
+				break
+			}
+		}
+		if hasDisabled {
+			t.Log("Note: show-disabled filter may not be filtering correctly")
+		}
+	}
 }
 
 // Test helper function behavior

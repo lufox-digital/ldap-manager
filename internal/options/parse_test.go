@@ -190,6 +190,14 @@ func TestParse_DefaultValues(t *testing.T) {
 	}
 
 	// Verify default values (catches mutations that change arithmetic operations)
+	assertDefaultFlagValues(t, opts)
+	assertDefaultPoolValues(t, opts)
+}
+
+// assertDefaultFlagValues checks the logging, session, cookie and TLS defaults applied by Parse().
+func assertDefaultFlagValues(t *testing.T, opts *Opts) {
+	t.Helper()
+
 	if opts.LogLevel != zerolog.InfoLevel {
 		t.Errorf("LogLevel: expected InfoLevel (default), got %v", opts.LogLevel)
 	}
@@ -214,6 +222,12 @@ func TestParse_DefaultValues(t *testing.T) {
 	if opts.HasLDAPTLSSettings() {
 		t.Errorf("HasLDAPTLSSettings: expected false (default), got opts %+v", opts)
 	}
+}
+
+// assertDefaultPoolValues checks the LDAP connection pool defaults applied by Parse().
+func assertDefaultPoolValues(t *testing.T, opts *Opts) {
+	t.Helper()
+
 	if opts.PoolMaxConnections != 10 {
 		t.Errorf("PoolMaxConnections: expected 10 (default), got %d", opts.PoolMaxConnections)
 	}
@@ -315,6 +329,14 @@ func TestParse_Success(t *testing.T) {
 	}
 
 	// Verify all parsed options
+	assertParsedLDAPAndSessionOptions(t, opts)
+	assertParsedTLSAndPoolOptions(t, opts)
+}
+
+// assertParsedLDAPAndSessionOptions checks the LDAP, logging and session options TestParse_Success sets.
+func assertParsedLDAPAndSessionOptions(t *testing.T, opts *Opts) {
+	t.Helper()
+
 	if opts.LogLevel != zerolog.DebugLevel {
 		t.Errorf("LogLevel: expected DebugLevel, got %v", opts.LogLevel)
 	}
@@ -354,6 +376,12 @@ func TestParse_Success(t *testing.T) {
 	if opts.CookieSecure {
 		t.Error("CookieSecure: expected false")
 	}
+}
+
+// assertParsedTLSAndPoolOptions checks the TLS and pool options TestParse_Success sets.
+func assertParsedTLSAndPoolOptions(t *testing.T, opts *Opts) {
+	t.Helper()
+
 	if !opts.TLSSkipVerify {
 		t.Error("TLSSkipVerify: expected true")
 	}

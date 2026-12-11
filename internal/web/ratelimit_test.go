@@ -23,17 +23,17 @@ func TestRateLimiter_RecordAttempt(t *testing.T) {
 	ip := "192.168.1.1"
 
 	// First attempt should not block
-	if blocked := rl.RecordAttempt(ip); blocked {
+	if rl.RecordAttempt(ip) {
 		t.Error("First attempt should not block")
 	}
 
 	// Second attempt should not block
-	if blocked := rl.RecordAttempt(ip); blocked {
+	if rl.RecordAttempt(ip) {
 		t.Error("Second attempt should not block")
 	}
 
 	// Third attempt should block (maxAttempts = 3)
-	if blocked := rl.RecordAttempt(ip); !blocked {
+	if !rl.RecordAttempt(ip) {
 		t.Error("Third attempt should block")
 	}
 
@@ -159,7 +159,7 @@ func TestRateLimiter_WindowExpiry(t *testing.T) {
 	time.Sleep(150 * time.Millisecond)
 
 	// Next attempt should reset the counter
-	if blocked := rl.RecordAttempt(ip); blocked {
+	if rl.RecordAttempt(ip) {
 		t.Error("Attempt after window expiry should not block")
 	}
 
