@@ -101,6 +101,13 @@ func bulkRedirectAfter(c fiber.Ctx, fallbackList string, dropPanel bool) string 
 	return path + "?" + q.Encode()
 }
 
+// List pages the bulk handlers redirect back to.
+const (
+	usersListPath     = "/users"
+	groupsListPath    = "/groups"
+	computersListPath = "/computers"
+)
+
 // bulkNotImplementedMessage is the response body for bulk actions that
 // require LDAP operations simple-ldap-go does not yet expose. The HTTP
 // status is 501.
@@ -182,9 +189,11 @@ func (a *App) handleBulkComputers(c fiber.Ctx) error {
 	}
 }
 
-// bulkNotImplemented logs a TODO breadcrumb and returns 501 with a short
+// bulkNotImplemented logs a breadcrumb and returns 501 with a short
 // human-readable message. The flavor string is only used for the log line
-// so operators can grep for which branch fired.
+// so operators can grep for which branch fired. Disable on non-AD
+// directories is the open case:
+// https://github.com/lufox-digital/ldap-manager/issues/796
 func bulkNotImplemented(c fiber.Ctx, flavor, extra string) error {
 	targets := collectTargetDNs(c)
 
@@ -215,7 +224,7 @@ func (a *App) bulkAddToGroup(c fiber.Ctx) error {
 
 	targets := collectTargetDNs(c)
 	if len(targets) == 0 {
-		return c.Redirect().Status(fiber.StatusSeeOther).To(bulkRedirectAfter(c, "/users", false))
+		return c.Redirect().Status(fiber.StatusSeeOther).To(bulkRedirectAfter(c, usersListPath, false))
 	}
 
 	client, err := a.getUserLDAP(c)
@@ -247,7 +256,7 @@ func (a *App) bulkAddToGroup(c fiber.Ctx) error {
 		Str("group", groupDN).
 		Msg("bulk add-to-group complete")
 
-	return c.Redirect().Status(fiber.StatusSeeOther).To(bulkRedirectAfter(c, "/users", false))
+	return c.Redirect().Status(fiber.StatusSeeOther).To(bulkRedirectAfter(c, usersListPath, false))
 }
 
 // bulkRemoveFromGroup removes each user in target_dn[] from the group_dn.
@@ -263,7 +272,7 @@ func (a *App) bulkRemoveFromGroup(c fiber.Ctx) error {
 
 	targets := collectTargetDNs(c)
 	if len(targets) == 0 {
-		return c.Redirect().Status(fiber.StatusSeeOther).To(bulkRedirectAfter(c, "/users", false))
+		return c.Redirect().Status(fiber.StatusSeeOther).To(bulkRedirectAfter(c, usersListPath, false))
 	}
 
 	client, err := a.getUserLDAP(c)
@@ -295,7 +304,7 @@ func (a *App) bulkRemoveFromGroup(c fiber.Ctx) error {
 		Str("group", groupDN).
 		Msg("bulk remove-from-group complete")
 
-	return c.Redirect().Status(fiber.StatusSeeOther).To(bulkRedirectAfter(c, "/users", false))
+	return c.Redirect().Status(fiber.StatusSeeOther).To(bulkRedirectAfter(c, usersListPath, false))
 }
 
 // bulkDeleteUsers deletes each user in target_dn[]. Per-entry failures
@@ -304,7 +313,7 @@ func (a *App) bulkRemoveFromGroup(c fiber.Ctx) error {
 func (a *App) bulkDeleteUsers(c fiber.Ctx) error {
 	targets := collectTargetDNs(c)
 	if len(targets) == 0 {
-		return c.Redirect().Status(fiber.StatusSeeOther).To(bulkRedirectAfter(c, "/users", true))
+		return c.Redirect().Status(fiber.StatusSeeOther).To(bulkRedirectAfter(c, usersListPath, true))
 	}
 
 	client, err := a.getUserLDAP(c)
@@ -338,14 +347,14 @@ func (a *App) bulkDeleteUsers(c fiber.Ctx) error {
 
 	a.finaliseBulkDelete(c, "user", deleted, len(targets), firstErr)
 
-	return c.Redirect().Status(fiber.StatusSeeOther).To(bulkRedirectAfter(c, "/users", true))
+	return c.Redirect().Status(fiber.StatusSeeOther).To(bulkRedirectAfter(c, usersListPath, true))
 }
 
 // bulkDeleteGroups deletes each DN in target_dn[] as an LDAP entry
 // via simple-ldap-go's generic DeleteByDN (which performs a raw
 // ldap.Del on the DN). Flash summarises the result on the list page.
 func (a *App) bulkDeleteGroups(c fiber.Ctx) error {
-	return a.bulkDeleteByDN(c, "group", "/groups", func(dn string) {
+	return a.bulkDeleteByDN(c, "group", groupsListPath, func(dn string) {
 		a.applyDirectoryChange(c, func(m *ldap_cache.Manager) { m.OnDeleteGroup(dn) })
 	})
 }
@@ -354,7 +363,7 @@ func (a *App) bulkDeleteGroups(c fiber.Ctx) error {
 // list. Uses the same generic DeleteByDN because computers and groups
 // are both single-entry deletes without a type-specific helper.
 func (a *App) bulkDeleteComputers(c fiber.Ctx) error {
-	return a.bulkDeleteByDN(c, "computer", "/computers", func(dn string) {
+	return a.bulkDeleteByDN(c, "computer", computersListPath, func(dn string) {
 		a.applyDirectoryChange(c, func(m *ldap_cache.Manager) { m.OnDeleteComputer(dn) })
 	})
 }
@@ -414,7 +423,7 @@ func (a *App) bulkDeleteByDN(c fiber.Ctx, kind, redirectTo string, onCacheSucces
 // only — the caller in handleBulkUsers gates this on
 // a.ldapConfig.IsActiveDirectory so non-AD deployments never reach here.
 func (a *App) bulkDisableUsers(c fiber.Ctx) error {
-	return a.bulkUACDisable(c, "user", "/users",
+	return a.bulkUACDisable(c, "user", usersListPath,
 		func(client *ldap.LDAP, dn string) error {
 			return client.DisableUserContext(c.Context(), dn)
 		},
@@ -426,7 +435,7 @@ func (a *App) bulkDisableUsers(c fiber.Ctx) error {
 // bulkDisableComputers mirrors bulkDisableUsers for computer entries.
 // AD-only, same gating in handleBulkComputers.
 func (a *App) bulkDisableComputers(c fiber.Ctx) error {
-	return a.bulkUACDisable(c, "computer", "/computers",
+	return a.bulkUACDisable(c, "computer", computersListPath,
 		func(client *ldap.LDAP, dn string) error {
 			return client.DisableComputerContext(c.Context(), dn)
 		},
@@ -584,7 +593,7 @@ func (a *App) bulkAddMembersToGroups(c fiber.Ctx) error {
 
 	targets := collectTargetDNs(c)
 	if len(targets) == 0 {
-		return c.Redirect().Status(fiber.StatusSeeOther).To(bulkRedirectAfter(c, "/groups", false))
+		return c.Redirect().Status(fiber.StatusSeeOther).To(bulkRedirectAfter(c, groupsListPath, false))
 	}
 
 	client, err := a.getUserLDAP(c)
@@ -616,7 +625,7 @@ func (a *App) bulkAddMembersToGroups(c fiber.Ctx) error {
 		Str("user", userDN).
 		Msg("bulk add-members complete")
 
-	return c.Redirect().Status(fiber.StatusSeeOther).To(bulkRedirectAfter(c, "/groups", false))
+	return c.Redirect().Status(fiber.StatusSeeOther).To(bulkRedirectAfter(c, groupsListPath, false))
 }
 
 // collectTargetDNs extracts the target_dn[] list from both URL-encoded
