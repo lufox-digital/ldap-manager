@@ -45,6 +45,14 @@ LDAP Manager supports two operating modes based on whether a service account is 
 - Requires Active Directory with UPN-based authentication (`user@domain`)
 - Users must have sufficient LDAP permissions to read directory data
 
+### Global Read-Only Mode
+
+Set `LDAP_READ_ONLY_MODE=true` or pass `--read-only-mode` to disable LDAP writes through the web app, including for
+users with write access in the directory. The default is `false`.
+
+The app hides LDAP write controls and rejects requests to its LDAP write routes with HTTP 403. Sign-in, browsing,
+searching, and personal pins stay available. This setting works with either service-account configuration.
+
 ### LDAP Server URI Format
 
 The LDAP server must be specified as a complete URI:

@@ -25,6 +25,7 @@ type Opts struct {
 	LDAP             ldap.Config
 	ReadonlyUser     string
 	ReadonlyPassword string
+	ReadOnlyMode     bool // Disables directory writes throughout the web app.
 
 	// AdminGroupDN gates the password-expiry roster. A viewer is treated as an
 	// admin when they are a member of this group OR carry AD's adminCount=1.
@@ -318,6 +319,10 @@ func Parse() (*Opts, error) {
 	if err != nil {
 		return nil, err
 	}
+	readOnlyMode, err := envBoolOrDefault("LDAP_READ_ONLY_MODE", false)
+	if err != nil {
+		return nil, err
+	}
 
 	persistSessions, err := envBoolOrDefault("PERSIST_SESSIONS", false)
 	if err != nil {
@@ -388,7 +393,8 @@ func Parse() (*Opts, error) {
 			"User that can read all users in your LDAP directory.")
 		fReadonlyPassword = flag.String("readonly-password", envStringOrDefault("LDAP_READONLY_PASSWORD", ""),
 			"Password for the readonly user.")
-		fAdminGroup = flag.String("admin-group", envStringOrDefault("LDAP_ADMIN_GROUP", ""),
+		fReadOnlyMode = flag.Bool("read-only-mode", readOnlyMode, "Disable all LDAP write operations in the web app.")
+		fAdminGroup   = flag.String("admin-group", envStringOrDefault("LDAP_ADMIN_GROUP", ""),
 			"DN of the group whose members may view the password-expiry roster. "+
 				"Members of this group, or accounts with AD adminCount=1, are admins. "+
 				"Required to grant access on OpenLDAP, which has no adminCount.")
@@ -524,6 +530,7 @@ func Parse() (*Opts, error) {
 		LDAP:             ldapConfig,
 		ReadonlyUser:     *fReadonlyUser,
 		ReadonlyPassword: *fReadonlyPassword,
+		ReadOnlyMode:     *fReadOnlyMode,
 		AdminGroupDN:     *fAdminGroup,
 
 		PersistSessions: *fPersistSessions,

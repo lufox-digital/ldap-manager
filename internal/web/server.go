@@ -46,6 +46,7 @@ type App struct {
 	viewerDirs      *viewerDirectories
 	directoryLoader directoryLoader
 	adminGroupDN    string // Group whose members may see the password-expiry roster (empty => adminCount only)
+	readOnlyMode    bool
 
 	// adminCheck resolves whether a viewer DN is an admin. Nil in production,
 	// where isAdmin is used. Tests inject it to exercise the admit path and
@@ -289,6 +290,7 @@ func NewApp(opts *options.Opts) (*App, error) {
 		ldapCache:     ldapCache,
 		viewerDirs:    newViewerDirectories(viewerDirectoryTTL),
 		adminGroupDN:  opts.AdminGroupDN,
+		readOnlyMode:  opts.ReadOnlyMode,
 		templateCache: templateCache,
 		sessionStore:  sessionStore,
 		csrfHandler:   csrfHandler,
@@ -460,15 +462,7 @@ func (a *App) setupRoutes() {
 	// stale roster.
 	protected.Get("/password-expiry", a.RequireAdmin(), a.handlePasswordExpiryV2)
 
-	// Bulk actions (Phase 3 + 4) — registered BEFORE each /<kind>/* wildcard
-	// POST so Fiber matches the exact /<kind>/bulk path first.
-	protected.Post("/users/bulk", a.handleBulkUsers)
-	protected.Post("/groups/bulk", a.handleBulkGroups)
-	protected.Post("/computers/bulk", a.handleBulkComputers)
-
-	// POST routes without caching (these invalidate cache)
-	protected.Post("/users/*", a.userModifyHandler)
-	protected.Post("/groups/*", a.groupModifyHandler)
+	a.registerDirectoryWriteRoutes(protected)
 
 	// Pin / unpin (spec §6.5) — CSRF-protected via the `protected` group
 	protected.Post("/pin", a.handlePin)
@@ -478,6 +472,23 @@ func (a *App) setupRoutes() {
 
 	// Log template cache stats periodically
 	go a.periodicCacheLogging()
+}
+
+func (a *App) registerDirectoryWriteRoutes(protected fiber.Router) {
+	// Register the exact bulk routes before the wildcard routes.
+	protected.Post("/users/bulk", a.requireDirectoryWrites, a.handleBulkUsers)
+	protected.Post("/groups/bulk", a.requireDirectoryWrites, a.handleBulkGroups)
+	protected.Post("/computers/bulk", a.requireDirectoryWrites, a.handleBulkComputers)
+	protected.Post("/users/*", a.requireDirectoryWrites, a.userModifyHandler)
+	protected.Post("/groups/*", a.requireDirectoryWrites, a.groupModifyHandler)
+}
+
+func (a *App) requireDirectoryWrites(c fiber.Ctx) error {
+	if a.readOnlyMode {
+		return c.Status(fiber.StatusForbidden).SendString("LDAP Manager is in read-only mode.")
+	}
+
+	return c.Next()
 }
 
 // Listen starts the web application server on the specified address.

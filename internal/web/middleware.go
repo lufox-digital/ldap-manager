@@ -5,6 +5,8 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/rs/zerolog/log"
+
+	"github.com/netresearch/ldap-manager/internal/web/templates"
 )
 
 // RequireAuth middleware ensures user is authenticated before accessing protected routes
@@ -67,6 +69,9 @@ func (a *App) RequireAuth() fiber.Handler {
 		// Each page holds what this user's bind reads, so no shared cache may
 		// store it. A handler can set its own private caching.
 		c.Set(fiber.HeaderCacheControl, "private, no-store")
+		if a.readOnlyMode {
+			c.SetContext(templates.WithReadOnlyMode(c.Context()))
+		}
 
 		return c.Next()
 	}

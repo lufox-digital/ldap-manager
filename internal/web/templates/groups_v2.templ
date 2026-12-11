@@ -19,23 +19,29 @@ import (
 // can range over resolved []ldap.User member tags — the raw ldap.Group.Members
 // is a []string of DNs which is not enough to render CN/DN links.
 type GroupDrawerVM struct {
-	Group             *ldap_cache.FullLDAPGroup
-	Pinned            bool
-	OUName            string       // plain-text OU name, e.g. "ou=Groups" (for display)
-	OUPivotHref       string       // URL-encoded pivot link, e.g. "/groups?ou=ou%3DGroups"
-	CSRFToken         string       // current-session CSRF token used by embedded POST forms
-	UnassignedUsers   []ldap.User  // users NOT in this group, for the "add user" datalist
-	ChildGroups       []ldap.Group // groups whose DN appears in this group's `member` attribute
-	AddableChildren   []ldap.Group // groups eligible to become children (not self, not current children, not ancestors)
-	AddableParents    []ldap.Group // groups eligible to become parents (not self, not current parents, not descendants)
-	FlashError        string       // set by modify handlers when an LDAP op fails; shown inline
+	Group           *ldap_cache.FullLDAPGroup
+	Pinned          bool
+	OUName          string       // plain-text OU name, e.g. "ou=Groups" (for display)
+	OUPivotHref     string       // URL-encoded pivot link, e.g. "/groups?ou=ou%3DGroups"
+	CSRFToken       string       // current-session CSRF token used by embedded POST forms
+	UnassignedUsers []ldap.User  // users NOT in this group, for the "add user" datalist
+	ChildGroups     []ldap.Group // groups whose DN appears in this group's `member` attribute
+	AddableChildren []ldap.Group // groups eligible to become children (not self, not current children, not ancestors)
+	AddableParents  []ldap.Group // groups eligible to become parents (not self, not current parents, not descendants)
+	FlashError      string       // set by modify handlers when an LDAP op fails; shown inline
 }
 
 templ GroupsListV2(groups []ldap.Group, ouFilter, memberDN, memberCN string, ous []string, flashes []Flash, palettePinned []PinnedEntry, currentView, csrfToken string) {
 	@baseV2("Groups") {
 		@topnavV2("/groups")
-
-		<main id="main-content" class="list-page" data-bulk-scope="groups" data-csrf={ csrfToken }>
+		<main
+			id="main-content"
+			class="list-page"
+			if directoryWritesAllowed(ctx) {
+				data-bulk-scope="groups"
+				data-csrf={ csrfToken }
+			}
+		>
 			<header class="list-page__head">
 				<div class="list-page__head-titles">
 					<h1 class="list-page__title">Groups</h1>
@@ -45,14 +51,14 @@ templ GroupsListV2(groups []ldap.Group, ouFilter, memberDN, memberCN string, ous
 					@listGraphToggle("/groups", currentView, GroupsFilterQS(ouFilter, memberDN))
 				</div>
 			</header>
-
 			@listFlashes(flashes)
-
 			<div class="list-page__filters" data-search-filter>
-				<label class="list-page__select-all" title="Select all groups currently visible in the list (after filtering)">
-					<input type="checkbox" data-select-all-visible aria-label="Select all visible groups"/>
-					<span>all</span>
-				</label>
+				if directoryWritesAllowed(ctx) {
+					<label class="list-page__select-all" title="Select all groups currently visible in the list (after filtering)">
+						<input type="checkbox" data-select-all-visible aria-label="Select all visible groups"/>
+						<span>all</span>
+					</label>
+				}
 				<input
 					type="search"
 					class="list-page__search"
@@ -82,10 +88,8 @@ templ GroupsListV2(groups []ldap.Group, ouFilter, memberDN, memberCN string, ous
 					</a>
 				}
 			</div>
-
 			<div class={ listPanePaneClass(ous) }>
 				@ouRail("/groups", ous, ouFilter, groupOUHrefFactory(memberDN))
-
 				<ul class="list-rows" data-search-list aria-label="Groups">
 					for _, g := range groups {
 						@groupRowV2(g)
@@ -94,27 +98,27 @@ templ GroupsListV2(groups []ldap.Group, ouFilter, memberDN, memberCN string, ous
 						<li class="list-rows__empty">No groups match.</li>
 					}
 				</ul>
-
 				<aside class="drawer" id="drawer" aria-label="Detail">
 					<div class="drawer__empty">Select a group to see details.</div>
 				</aside>
 			</div>
 		</main>
-
 		@paletteV2WithPinned(palettePinned)
 	}
 }
 
 templ groupRowV2(g ldap.Group) {
-	<li class="list-row list-row--selectable" data-search-item data-search-text={ groupSearchText(g) }>
-		<label class="list-row__check-wrap" aria-label={ "Select " + g.CN() }>
-			<input
-				type="checkbox"
-				class="list-row__check"
-				data-bulk
-				value={ g.DN() }
-			/>
-		</label>
+	<li class={ "list-row", templ.KV("list-row--selectable", directoryWritesAllowed(ctx)) } data-search-item data-search-text={ groupSearchText(g) }>
+		if directoryWritesAllowed(ctx) {
+			<label class="list-row__check-wrap" aria-label={ "Select " + g.CN() }>
+				<input
+					type="checkbox"
+					class="list-row__check"
+					data-bulk
+					value={ g.DN() }
+				/>
+			</label>
+		}
 		<a
 			class="list-row__link"
 			href={ groupDetailHref(g) }
@@ -147,7 +151,6 @@ templ groupRowV2(g ldap.Group) {
 templ GroupFullV2(vm GroupDrawerVM, palettePinned []PinnedEntry) {
 	@baseV2PageScroll(vm.Group.CN()) {
 		@topnavV2("/groups")
-
 		<main id="main-content" class="list-page list-page--single">
 			<div class="list-page__pane">
 				<aside class="drawer drawer--full" aria-label="Group detail">
@@ -155,7 +158,6 @@ templ GroupFullV2(vm GroupDrawerVM, palettePinned []PinnedEntry) {
 				</aside>
 			</div>
 		</main>
-
 		@paletteV2WithPinned(palettePinned)
 	}
 }
@@ -186,13 +188,10 @@ templ groupDrawerContentsCtx(vm GroupDrawerVM, inDrawer bool) {
 		</div>
 		@pinStarButton("group", vm.Group.DN(), vm.Pinned, vm.CSRFToken)
 	</header>
-
 	<p class="drawer__dn">{ vm.Group.DN() }</p>
-
 	if vm.FlashError != "" {
 		<div class="drawer__flash drawer__flash--error" role="alert">{ vm.FlashError }</div>
 	}
-
 	if !inDrawer || vm.Group.Scope() != "" || vm.Group.Description != "" || vm.Group.ManagedByDN != "" || vm.Group.WhenCreated > 0 {
 		<section class="drawer__section">
 			<h3 class="drawer__section-title">Attributes</h3>
@@ -229,13 +228,14 @@ templ groupDrawerContentsCtx(vm GroupDrawerVM, inDrawer bool) {
 			</dl>
 		</section>
 	}
-
-	if !inDrawer || len(vm.Group.ParentGroups) > 0 || len(vm.AddableParents) > 0 {
+	if !inDrawer || len(vm.Group.ParentGroups) > 0 || (directoryWritesAllowed(ctx) && len(vm.AddableParents) > 0) {
 		<section class="drawer__section">
 			<h3 class="drawer__section-title">
 				{ fmt.Sprintf("Parent groups · %d", len(vm.Group.ParentGroups)) }
 			</h3>
-			@groupAddParentForm(vm)
+			if directoryWritesAllowed(ctx) {
+				@groupAddParentForm(vm)
+			}
 			if len(vm.Group.ParentGroups) == 0 {
 				<p class="drawer__empty-inline">None.</p>
 			} else {
@@ -243,36 +243,39 @@ templ groupDrawerContentsCtx(vm GroupDrawerVM, inDrawer bool) {
 					for _, pg := range vm.Group.ParentGroups {
 						<li class="drawer__tag-row">
 							<a class="drawer__tag" href={ groupDetailHref(pg) } title={ pg.DN() }>{ pg.CN() }</a>
-							<form
-								class="drawer__tag-remove-form"
-								method="post"
-								action={ templ.SafeURL("/groups/" + url.PathEscape(pg.DN())) }
-								hx-post={ "/groups/" + url.PathEscape(pg.DN()) }
-								hx-target="closest .drawer"
-								hx-swap="innerHTML"
-							>
-								<input type="hidden" name="csrf_token" value={ vm.CSRFToken }/>
-								<input type="hidden" name="removechild" value={ vm.Group.DN() }/>
-								<button
-									type="submit"
-									class="drawer__tag-remove"
-									aria-label={ "Remove parent link to " + pg.CN() }
-									title={ "Remove parent link to " + pg.CN() }
-								>×</button>
-							</form>
+							if directoryWritesAllowed(ctx) {
+								<form
+									class="drawer__tag-remove-form"
+									method="post"
+									action={ templ.SafeURL("/groups/" + url.PathEscape(pg.DN())) }
+									hx-post={ "/groups/" + url.PathEscape(pg.DN()) }
+									hx-target="closest .drawer"
+									hx-swap="innerHTML"
+								>
+									<input type="hidden" name="csrf_token" value={ vm.CSRFToken }/>
+									<input type="hidden" name="removechild" value={ vm.Group.DN() }/>
+									<button
+										type="submit"
+										class="drawer__tag-remove"
+										aria-label={ "Remove parent link to " + pg.CN() }
+										title={ "Remove parent link to " + pg.CN() }
+									>×</button>
+								</form>
+							}
 						</li>
 					}
 				</ul>
 			}
 		</section>
 	}
-
-	if !inDrawer || len(vm.ChildGroups) > 0 || len(vm.AddableChildren) > 0 {
+	if !inDrawer || len(vm.ChildGroups) > 0 || (directoryWritesAllowed(ctx) && len(vm.AddableChildren) > 0) {
 		<section class="drawer__section">
 			<h3 class="drawer__section-title">
 				{ fmt.Sprintf("Child groups · %d", len(vm.ChildGroups)) }
 			</h3>
-			@groupAddChildForm(vm)
+			if directoryWritesAllowed(ctx) {
+				@groupAddChildForm(vm)
+			}
 			if len(vm.ChildGroups) == 0 {
 				<p class="drawer__empty-inline">None.</p>
 			} else {
@@ -280,6 +283,46 @@ templ groupDrawerContentsCtx(vm GroupDrawerVM, inDrawer bool) {
 					for _, cg := range vm.ChildGroups {
 						<li class="drawer__tag-row">
 							<a class="drawer__tag" href={ groupDetailHref(cg) } title={ cg.DN() }>{ cg.CN() }</a>
+							if directoryWritesAllowed(ctx) {
+								<form
+									class="drawer__tag-remove-form"
+									method="post"
+									action={ templ.SafeURL(groupEditHref(asLdapGroup(vm.Group))) }
+									hx-post={ groupEditHref(asLdapGroup(vm.Group)) }
+									hx-target="closest .drawer"
+									hx-swap="innerHTML"
+								>
+									<input type="hidden" name="csrf_token" value={ vm.CSRFToken }/>
+									<input type="hidden" name="removechild" value={ cg.DN() }/>
+									<button
+										type="submit"
+										class="drawer__tag-remove"
+										aria-label={ "Remove child group " + cg.CN() }
+										title={ "Remove child " + cg.CN() }
+									>×</button>
+								</form>
+							}
+						</li>
+					}
+				</ul>
+			}
+		</section>
+	}
+	<section class="drawer__section">
+		<h3 class="drawer__section-title">
+			{ fmt.Sprintf("Members · %d", len(vm.Group.Members)) }
+		</h3>
+		if directoryWritesAllowed(ctx) {
+			@groupAddUserForm(vm)
+		}
+		if len(vm.Group.Members) == 0 {
+			<p class="drawer__empty-inline">No members.</p>
+		} else {
+			<ul class="drawer__tags">
+				for _, u := range limitMembers(vm.Group.Members, 20) {
+					<li class="drawer__tag-row">
+						<a class="drawer__tag" href={ userDetailHref(u) } title={ u.DN() }>{ u.CN() }</a>
+						if directoryWritesAllowed(ctx) {
 							<form
 								class="drawer__tag-remove-form"
 								method="post"
@@ -289,52 +332,17 @@ templ groupDrawerContentsCtx(vm GroupDrawerVM, inDrawer bool) {
 								hx-swap="innerHTML"
 							>
 								<input type="hidden" name="csrf_token" value={ vm.CSRFToken }/>
-								<input type="hidden" name="removechild" value={ cg.DN() }/>
+								<input type="hidden" name="removeuser" value={ u.DN() }/>
 								<button
 									type="submit"
 									class="drawer__tag-remove"
-									aria-label={ "Remove child group " + cg.CN() }
-									title={ "Remove child " + cg.CN() }
-								>×</button>
+									aria-label={ "Remove " + u.CN() + " from " + vm.Group.CN() }
+									title={ "Remove " + u.CN() }
+								>
+									×
+								</button>
 							</form>
-						</li>
-					}
-				</ul>
-			}
-		</section>
-	}
-
-	<section class="drawer__section">
-		<h3 class="drawer__section-title">
-			{ fmt.Sprintf("Members · %d", len(vm.Group.Members)) }
-		</h3>
-		@groupAddUserForm(vm)
-		if len(vm.Group.Members) == 0 {
-			<p class="drawer__empty-inline">No members.</p>
-		} else {
-			<ul class="drawer__tags">
-				for _, u := range limitMembers(vm.Group.Members, 20) {
-					<li class="drawer__tag-row">
-						<a class="drawer__tag" href={ userDetailHref(u) } title={ u.DN() }>{ u.CN() }</a>
-						<form
-							class="drawer__tag-remove-form"
-							method="post"
-							action={ templ.SafeURL(groupEditHref(asLdapGroup(vm.Group))) }
-							hx-post={ groupEditHref(asLdapGroup(vm.Group)) }
-							hx-target="closest .drawer"
-							hx-swap="innerHTML"
-						>
-							<input type="hidden" name="csrf_token" value={ vm.CSRFToken }/>
-							<input type="hidden" name="removeuser" value={ u.DN() }/>
-							<button
-								type="submit"
-								class="drawer__tag-remove"
-								aria-label={ "Remove " + u.CN() + " from " + vm.Group.CN() }
-								title={ "Remove " + u.CN() }
-							>
-								×
-							</button>
-						</form>
+						}
 					</li>
 				}
 			</ul>
@@ -347,18 +355,18 @@ templ groupDrawerContentsCtx(vm GroupDrawerVM, inDrawer bool) {
 			}
 		}
 	</section>
-
-	<section class="drawer__section drawer__section--actions">
-		<h3 class="drawer__section-title">Actions</h3>
-		<div class="drawer__actions">
-			<form method="post" action="/groups/bulk?action=delete" data-confirm={ "Delete group " + vm.Group.CN() + "? This cannot be undone." }>
-				<input type="hidden" name="csrf_token" value={ vm.CSRFToken }/>
-				<input type="hidden" name="target_dn" value={ vm.Group.DN() }/>
-				<button type="submit" class="drawer__action drawer__action--danger">Delete</button>
-			</form>
-		</div>
-	</section>
-
+	if directoryWritesAllowed(ctx) {
+		<section class="drawer__section drawer__section--actions">
+			<h3 class="drawer__section-title">Actions</h3>
+			<div class="drawer__actions">
+				<form method="post" action="/groups/bulk?action=delete" data-confirm={ "Delete group " + vm.Group.CN() + "? This cannot be undone." }>
+					<input type="hidden" name="csrf_token" value={ vm.CSRFToken }/>
+					<input type="hidden" name="target_dn" value={ vm.Group.DN() }/>
+					<button type="submit" class="drawer__action drawer__action--danger">Delete</button>
+				</form>
+			</div>
+		</section>
+	}
 	<section class="drawer__section drawer__section--pivots">
 		<h3 class="drawer__section-title drawer__section-title--pivots">Pivot</h3>
 		<ul class="drawer__pivots">
@@ -378,8 +386,11 @@ templ groupDrawerContentsCtx(vm GroupDrawerVM, inDrawer bool) {
 				</li>
 			}
 			<li>
-				<a class="drawer__pivot" href={ templ.URL("/graph?entity=" + url.QueryEscape(asLdapGroup(vm.Group).DN())) }
-					title="View relationships">
+				<a
+					class="drawer__pivot"
+					href={ templ.URL("/graph?entity=" + url.QueryEscape(asLdapGroup(vm.Group).DN())) }
+					title="View relationships"
+				>
 					<span class="drawer__pivot-icon" aria-hidden="true">@iconGraph()</span>
 					<span class="drawer__pivot-text">View relationships</span>
 				</a>
