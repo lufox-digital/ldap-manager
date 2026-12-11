@@ -104,34 +104,30 @@ func TestOversizedBodyGetsTheBrandedErrorPage(t *testing.T) {
 	for _, size := range []int{bodyLimit + 1, 64 * 1024, 200 * 1024} {
 		t.Run(fmt.Sprintf("content-length %d", size), func(t *testing.T) {
 			body := "x=" + strings.Repeat("a", size-2)
-			resp := rawPost(t, addr, fmt.Sprintf("Content-Length: %d\r\n", len(body)), body)
-			page := readBody(t, resp)
-
-			if resp.StatusCode != http.StatusRequestEntityTooLarge {
-				t.Fatalf("status %d, want 413", resp.StatusCode)
-			}
-			for _, want := range []string{"Request not accepted", `data-brand="lufox"`, "</html>"} {
-				if !strings.Contains(page, want) {
-					t.Errorf("413 page lacks %q", want)
-				}
-			}
+			expectBranded413(t, rawPost(t, addr, fmt.Sprintf("Content-Length: %d\r\n", len(body)), body))
 		})
 	}
 
 	t.Run("chunked", func(t *testing.T) {
-		resp := rawPost(t, addr, "Transfer-Encoding: chunked\r\n",
-			chunked("x="+strings.Repeat("a", bodyLimit)))
-		page := readBody(t, resp)
-
-		if resp.StatusCode != http.StatusRequestEntityTooLarge {
-			t.Fatalf("status %d, want 413", resp.StatusCode)
-		}
-		for _, want := range []string{"Request not accepted", `data-brand="lufox"`} {
-			if !strings.Contains(page, want) {
-				t.Errorf("413 page lacks %q", want)
-			}
-		}
+		expectBranded413(t, rawPost(t, addr, "Transfer-Encoding: chunked\r\n",
+			chunked("x="+strings.Repeat("a", bodyLimit))))
 	})
+}
+
+// expectBranded413 checks for the app's complete 413 page in the Lufox brand.
+func expectBranded413(t *testing.T, resp *http.Response) {
+	t.Helper()
+
+	page := readBody(t, resp)
+	if resp.StatusCode != http.StatusRequestEntityTooLarge {
+		t.Fatalf("status %d, want 413", resp.StatusCode)
+	}
+
+	for _, want := range []string{"Request not accepted", `data-brand="lufox"`, "</html>"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("413 page lacks %q", want)
+		}
+	}
 }
 
 // A body within the limit still reaches the handler whole, sent with a
