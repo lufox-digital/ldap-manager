@@ -250,13 +250,13 @@ templ groupDrawerContentsCtx(vm GroupDrawerVM, inDrawer bool) {
 								<form
 									class="drawer__tag-remove-form"
 									method="post"
-									action={ templ.SafeURL("/groups/" + url.PathEscape(pg.DN())) }
-									hx-post={ "/groups/" + url.PathEscape(pg.DN()) }
+									action={ templ.SafeURL(groupEditHref(asLdapGroup(vm.Group))) }
+									hx-post={ groupEditHref(asLdapGroup(vm.Group)) }
 									hx-target="closest .drawer"
 									hx-swap="innerHTML"
 								>
 									<input type="hidden" name="csrf_token" value={ vm.CSRFToken }/>
-									<input type="hidden" name="removechild" value={ vm.Group.DN() }/>
+									<input type="hidden" name="removeparent" value={ pg.DN() }/>
 									<button
 										type="submit"
 										class="drawer__tag-remove"

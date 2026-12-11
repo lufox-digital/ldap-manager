@@ -132,18 +132,23 @@
 
     input.addEventListener("input", resolve);
     input.addEventListener("change", resolve);
+    // Capture phase, so this runs before htmx's own submit listener on
+    // the form: htmx sends its request whether or not the event was
+    // default-prevented, so only stopping the event keeps it from
+    // posting an empty DN.
     form.addEventListener("submit", function (ev) {
       resolve();
       if (!hidden.value) {
         // No valid pick — prevent a useless POST and re-focus the
         // input so the operator can correct the typo.
         ev.preventDefault();
+        ev.stopImmediatePropagation();
         input.focus();
         input.setAttribute("aria-invalid", "true");
       } else {
         input.removeAttribute("aria-invalid");
       }
-    });
+    }, true);
     wiredControls.add(input);
   }
 

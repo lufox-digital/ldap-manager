@@ -55,18 +55,21 @@ func (a *App) userModifyHandler(c fiber.Ctx) error {
 		return c.Redirect().To(detailURL)
 	}
 
-	userLDAP, err := a.getUserLDAP(c)
-	if err != nil {
-		return handle500(c, err)
-	}
-	defer func() { _ = userLDAP.Close() }()
+	flashErr := noChoiceMessage
+	if !hasBlankChoice(form.AddGroup, form.RemoveGroup) {
+		userLDAP, err := a.getUserLDAP(c)
+		if err != nil {
+			return handle500(c, err)
+		}
+		defer func() { _ = userLDAP.Close() }()
 
-	var flashErr string
-	if err := a.performUserModification(c, userLDAP, &form, userDN); err != nil {
-		log.Warn().Err(err).Str("userDN", userDN).Msg("failed to modify user")
-		flashErr = humaniseLDAPError(err)
-	} else {
-		a.invalidateTemplateCacheOnModification()
+		flashErr = ""
+		if err := a.performUserModification(c, userLDAP, &form, userDN); err != nil {
+			log.Warn().Err(err).Str("userDN", userDN).Msg("failed to modify user")
+			flashErr = humaniseLDAPError(err)
+		} else {
+			a.invalidateTemplateCacheOnModification()
+		}
 	}
 
 	// htmx-driven add/remove (from the drawer tag buttons) expects the
@@ -89,6 +92,23 @@ func (a *App) userModifyHandler(c fiber.Ctx) error {
 	}
 
 	return c.Redirect().To(detailURL)
+}
+
+// noChoiceMessage is the drawer flash for an add or remove form that names
+// no entry: a name typed into an add form that matches none of its
+// suggestions leaves the DN field empty.
+const noChoiceMessage = "Choose an entry from the suggestions."
+
+// hasBlankChoice reports whether any submitted entry DN is empty. An empty
+// DN must not reach the directory: a modify of "" addresses the root DSE.
+func hasBlankChoice(dns ...*string) bool {
+	for _, dn := range dns {
+		if dn != nil && strings.TrimSpace(*dn) == "" {
+			return true
+		}
+	}
+
+	return false
 }
 
 // humaniseLDAPError produces a short, user-facing message from an

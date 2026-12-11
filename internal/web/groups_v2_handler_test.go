@@ -156,6 +156,18 @@ func TestCollectAncestorDNs(t *testing.T) {
 		assert.Equal(t, []string{bDN}, collectAncestorDNs(&cyc[0], cyc))
 	})
 
+	t.Run("parents known only from member lists", func(t *testing.T) {
+		// OpenLDAP without the memberof overlay: no memberOf values, the
+		// nesting is recorded only in each parent's member list.
+		const rootDN, midDN, leafDN = "cn=r,ou=groups,dc=test,dc=local", "cn=m,ou=groups,dc=test,dc=local", "cn=l,ou=groups,dc=test,dc=local"
+		groups := []ldap.Group{
+			fixtureGroup(rootDN, "r", []string{midDN}, nil),
+			fixtureGroup(midDN, "m", []string{leafDN}, nil),
+			fixtureGroup(leafDN, "l", nil, nil),
+		}
+		assert.Equal(t, sorted([]string{midDN, rootDN}), sorted(collectAncestorDNs(&groups[2], groups)))
+	})
+
 	t.Run("unknown parent DN is still reported", func(t *testing.T) {
 		const orphanParent = "cn=elsewhere,dc=other"
 		g := fixtureGroup("cn=x,ou=groups,dc=test,dc=local", "x", nil, []string{orphanParent})

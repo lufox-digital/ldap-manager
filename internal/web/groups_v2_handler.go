@@ -143,7 +143,8 @@ func filterAddableParentGroups(allGroups []ldap.Group, self *ldap.Group, current
 	return out
 }
 
-// collectAncestorDNs walks `MemberOf` transitively up to a depth cap to
+// collectAncestorDNs walks the parent links (ldap_cache.ParentGroupDNs)
+// transitively up to a depth cap to
 // find every group that the target is (directly or indirectly) a member
 // of. Used for cycle detection on add-child.
 func collectAncestorDNs(self *ldap.Group, allGroups []ldap.Group) []string {
@@ -153,7 +154,7 @@ func collectAncestorDNs(self *ldap.Group, allGroups []ldap.Group) []string {
 	}
 
 	visited := map[string]struct{}{self.DN(): {}}
-	queue := append([]string(nil), self.MemberOf...)
+	queue := ldap_cache.ParentGroupDNs(self, allGroups)
 
 	for depth := 0; depth < 32 && len(queue) > 0; depth++ {
 		next := make([]string, 0)
@@ -166,7 +167,7 @@ func collectAncestorDNs(self *ldap.Group, allGroups []ldap.Group) []string {
 			visited[dn] = struct{}{}
 
 			if parent, ok := byDN[dn]; ok {
-				next = append(next, parent.MemberOf...)
+				next = append(next, ldap_cache.ParentGroupDNs(parent, allGroups)...)
 			}
 		}
 
@@ -237,8 +238,8 @@ func collectDescendantDNs(self *ldap.Group, allGroups []ldap.Group) []string {
 }
 
 // populateMembersForGroup resolves the group's Members DN list into a
-// FullLDAPGroup with []ldap.User, and additionally resolves its MemberOf
-// list into ParentGroups, both from the viewer's directory snapshot.
+// FullLDAPGroup with []ldap.User, and additionally resolves its parent
+// groups into ParentGroups, both from the viewer's directory snapshot.
 func populateMembersForGroup(dir *ldap_cache.Manager, group *ldap.Group) *ldap_cache.FullLDAPGroup {
 	return ldap_cache.PopulateUsersForGroupFromData(group, dir.FindUsers(true), dir.FindGroups(), true)
 }
