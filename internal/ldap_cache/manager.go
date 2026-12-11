@@ -37,7 +37,9 @@ type LDAPClient interface {
 type Manager struct {
 	stop     chan struct{} // Channel for graceful shutdown signaling
 	stopOnce sync.Once     // Ensures Stop() is idempotent
-	ctx      context.Context
+	// runDone is the Done channel of the context passed to Run. A refresh
+	// stops retrying once it is closed; nil (before Run) never closes.
+	runDone <-chan struct{}
 
 	client          LDAPClient    // LDAP client for directory operations
 	metrics         *Metrics      // Performance metrics and health monitoring
@@ -90,9 +92,7 @@ func NewWithConfig(client LDAPClient, refreshInterval time.Duration) *Manager {
 	metrics := NewMetrics()
 
 	return &Manager{
-		stop: make(chan struct{}),
-		// ctx is initialized with Background and replaced in Run() before any operations
-		ctx:             context.Background(),
+		stop:            make(chan struct{}),
 		client:          client,
 		metrics:         metrics,
 		refreshInterval: refreshInterval,
@@ -109,9 +109,9 @@ func NewWithConfig(client LDAPClient, refreshInterval time.Duration) *Manager {
 // This method blocks until the context is canceled or Stop() is called.
 // Should be run in a separate goroutine.
 func (m *Manager) Run(ctx context.Context) {
-	// Store context for use in refresh operations.
+	// Keep the context's Done channel for refresh operations.
 	// Safe: Run() is called once from Listen() before any cache operations.
-	m.ctx = ctx
+	m.runDone = ctx.Done()
 
 	// Use configurable refresh interval
 	t := time.NewTicker(m.refreshInterval)
@@ -229,11 +229,41 @@ func (m *Manager) IsWarmedUp() bool {
 	return m.warmupComplete.Load()
 }
 
+// refreshContext returns the context for one refresh. It is cancelled
+// when the context passed to Run is cancelled, so retries stop on
+// shutdown; callers must call the returned cancel function.
+func (m *Manager) refreshContext() (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(context.Background())
+
+	if done := m.runDone; done != nil {
+		select {
+		case <-done:
+			cancel()
+
+			return ctx, cancel
+		default:
+		}
+
+		go func() {
+			select {
+			case <-done:
+				cancel()
+			case <-ctx.Done():
+			}
+		}()
+	}
+
+	return ctx, cancel
+}
+
 // RefreshUsers fetches all users from LDAP and updates the user cache.
 // Uses retry logic with exponential backoff for resilience against transient failures.
 // Returns an error if all retry attempts fail, otherwise replaces the entire user cache.
 func (m *Manager) RefreshUsers() error {
-	users, err := retry.DoWithResultConfig(m.ctx, m.retryConfig, func() ([]ldap.User, error) {
+	ctx, cancel := m.refreshContext()
+	defer cancel()
+
+	users, err := retry.DoWithResultConfig(ctx, m.retryConfig, func() ([]ldap.User, error) {
 		return m.client.FindUsers()
 	})
 	if err != nil {
@@ -249,7 +279,10 @@ func (m *Manager) RefreshUsers() error {
 // Uses retry logic with exponential backoff for resilience against transient failures.
 // Returns an error if all retry attempts fail, otherwise replaces the entire group cache.
 func (m *Manager) RefreshGroups() error {
-	groups, err := retry.DoWithResultConfig(m.ctx, m.retryConfig, func() ([]ldap.Group, error) {
+	ctx, cancel := m.refreshContext()
+	defer cancel()
+
+	groups, err := retry.DoWithResultConfig(ctx, m.retryConfig, func() ([]ldap.Group, error) {
 		return m.client.FindGroups()
 	})
 	if err != nil {
@@ -265,7 +298,10 @@ func (m *Manager) RefreshGroups() error {
 // Uses retry logic with exponential backoff for resilience against transient failures.
 // Returns an error if all retry attempts fail, otherwise replaces the entire computer cache.
 func (m *Manager) RefreshComputers() error {
-	computers, err := retry.DoWithResultConfig(m.ctx, m.retryConfig, func() ([]ldap.Computer, error) {
+	ctx, cancel := m.refreshContext()
+	defer cancel()
+
+	computers, err := retry.DoWithResultConfig(ctx, m.retryConfig, func() ([]ldap.Computer, error) {
 		return m.client.FindComputers()
 	})
 	if err != nil {
