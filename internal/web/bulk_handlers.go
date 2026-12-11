@@ -25,8 +25,12 @@ import (
 )
 
 // unknownBulkActionTitle heads the error page for a bulk request whose action
-// the handler does not know.
-const unknownBulkActionTitle = "Unknown action"
+// the handler does not know; unknownBulkActionDetail is the matching
+// plain-text answer.
+const (
+	unknownBulkActionTitle  = "Unknown action"
+	unknownBulkActionDetail = "unknown bulk action"
+)
 
 // bulkRedirectAfter computes the post-action redirect target for a bulk
 // handler. It preserves the originating filters (ou=, enabled=, member_of=,
@@ -129,7 +133,7 @@ func (a *App) handleBulkUsers(c fiber.Ctx) error {
 
 		return a.bulkDisableUsers(c)
 	default:
-		return sendError(c, fiber.StatusBadRequest, unknownBulkActionTitle, "unknown bulk action")
+		return sendError(c, fiber.StatusBadRequest, unknownBulkActionTitle, unknownBulkActionDetail)
 	}
 }
 
@@ -148,7 +152,7 @@ func (a *App) handleBulkGroups(c fiber.Ctx) error {
 	case "delete":
 		return a.bulkDeleteGroups(c)
 	default:
-		return sendError(c, fiber.StatusBadRequest, unknownBulkActionTitle, "unknown bulk action")
+		return sendError(c, fiber.StatusBadRequest, unknownBulkActionTitle, unknownBulkActionDetail)
 	}
 }
 
@@ -174,7 +178,7 @@ func (a *App) handleBulkComputers(c fiber.Ctx) error {
 	case "delete":
 		return a.bulkDeleteComputers(c)
 	default:
-		return sendError(c, fiber.StatusBadRequest, unknownBulkActionTitle, "unknown bulk action")
+		return sendError(c, fiber.StatusBadRequest, unknownBulkActionTitle, unknownBulkActionDetail)
 	}
 }
 

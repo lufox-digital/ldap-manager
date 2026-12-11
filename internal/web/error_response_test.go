@@ -62,7 +62,7 @@ func TestSendError_PicksPageOrText(t *testing.T) {
 // expects: the HTML page in the app shell, or the plain-text message.
 func checkErrorBody(t *testing.T, contentType, body string, wantHTML bool) {
 	t.Helper()
-	if isHTML := strings.HasPrefix(contentType, "text/html"); isHTML != wantHTML {
+	if strings.HasPrefix(contentType, "text/html") != wantHTML {
 		t.Fatalf("Content-Type %q, want HTML=%v", contentType, wantHTML)
 	}
 	if !wantHTML {

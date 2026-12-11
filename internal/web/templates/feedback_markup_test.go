@@ -19,7 +19,7 @@ func TestFormatRecordTimestamp(t *testing.T) {
 			t.Errorf("formatRecordTimestamp(%d) = %q, want Unknown", v, got)
 		}
 	}
-	if got := formatRecordTimestamp(1); got == "Unknown" {
+	if formatRecordTimestamp(1) == "Unknown" {
 		t.Error("a set timestamp must be formatted")
 	}
 
