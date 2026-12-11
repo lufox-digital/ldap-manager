@@ -32,7 +32,9 @@ Screenshots are stored in `docs/assets/` and referenced in `README.md`. Follow t
 
 **Note:** The development LDAP server is seeded from `dev/seed.ldif`: the users `admin`, `jdoe` and `jsmith` under
 `ou=People` and the groups `admins` and `developers`. That is too little for screenshots, so add the data below;
-`ldapadd -c` skips the entries the seed already created (`ou=Groups`, `cn=developers`). Check what exists:
+`ldapadd -c` skips the entries the seed already created (`ou=Groups`, `cn=developers`). The groups reuse the seeded
+`jsmith` instead of adding a second one: the login looks users up by `uid` and rejects a name that exists twice. Check
+what exists:
 
 ```bash
 docker exec ldap-server ldapsearch -x -H ldap://localhost \
@@ -52,17 +54,6 @@ cat << 'LDIF' | docker exec -i ldap-server ldapadd -c -x -H ldap://localhost \
 dn: ou=Users,dc=example,dc=local
 objectClass: organizationalUnit
 ou: Users
-
-dn: uid=jsmith,ou=Users,dc=example,dc=local
-objectClass: inetOrgPerson
-objectClass: organizationalPerson
-objectClass: person
-cn: John Smith
-sn: Smith
-givenName: John
-uid: jsmith
-mail: john.smith@example.com
-userPassword: password
 
 dn: uid=mmueller,ou=Users,dc=example,dc=local
 objectClass: inetOrgPerson
@@ -125,7 +116,7 @@ dn: cn=developers,ou=Groups,dc=example,dc=local
 objectClass: groupOfNames
 cn: developers
 description: Development Team
-member: uid=jsmith,ou=Users,dc=example,dc=local
+member: uid=jsmith,ou=People,dc=example,dc=local
 member: uid=mmueller,ou=Users,dc=example,dc=local
 member: uid=tschneider,ou=Users,dc=example,dc=local
 
@@ -140,7 +131,7 @@ dn: cn=administrators,ou=Groups,dc=example,dc=local
 objectClass: groupOfNames
 cn: administrators
 description: System Administrators
-member: uid=jsmith,ou=Users,dc=example,dc=local
+member: uid=jsmith,ou=People,dc=example,dc=local
 member: uid=aweber,ou=Users,dc=example,dc=local
 LDIF
 ```
@@ -159,8 +150,7 @@ Use Playwright MCP or browser automation to capture screenshots:
 
 1. **Navigate to the application** (typically `http://localhost:3000`)
 
-2. **Login** as the seeded administrator; `jsmith` now exists under both `ou=People` and `ou=Users`, and the login
-   rejects the ambiguous name:
+2. **Login** as the seeded administrator:
    - Username: `admin`
    - Password: `admin` <!-- pragma: allowlist secret -->
 
@@ -169,7 +159,7 @@ Use Playwright MCP or browser automation to capture screenshots:
    | Screenshot                      | URL Path                                              | Description                    |
    | ------------------------------- | ----------------------------------------------------- | ------------------------------ |
    | `ldap_manager_users.png`        | `/users`                                              | Users list showing all users   |
-   | `ldap_manager_user_detail.png`  | `/users/uid=jsmith,ou=Users,dc=example,dc=local`      | User detail page               |
+   | `ldap_manager_user_detail.png`  | `/users/uid=jsmith,ou=People,dc=example,dc=local`     | User detail page               |
    | `ldap_manager_groups.png`       | `/groups`                                             | Groups list showing all groups |
    | `ldap_manager_group_detail.png` | `/groups/cn=developers,ou=Groups,dc=example,dc=local` | Group detail with members      |
 
