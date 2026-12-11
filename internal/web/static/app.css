@@ -16,6 +16,8 @@
   --fg-muted: #525252;  /*  7.8:1 on --bg; 7.5:1 on --bg-subtle */
   --border: #e5e5e5;
   --border-strong: #a3a3a3;
+  --border-control: #767676; /* 4.5:1 on --bg, 4.3:1 on --bg-subtle (≥3:1, WCAG 1.4.11) */
+  --focus-ring: #1d4ed8;     /* 6.7:1 on --bg, 6.4:1 on --bg-subtle */
   --accent: #0a0a0a;
   --accent-fg: #fafafa;
 
@@ -26,9 +28,10 @@
   --pico-muted-border-color: var(--border);
   --pico-primary: var(--accent);
   --pico-primary-hover: var(--fg);
-  --pico-primary-focus: var(--border-strong);
+  --pico-primary-focus: var(--focus-ring);
   --pico-primary-inverse: var(--accent-fg);
-  --pico-form-element-focus-color: var(--border-strong);
+  --pico-form-element-focus-color: var(--focus-ring);
+  --pico-form-element-border-color: var(--border-control);
 
   --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-mono: ui-monospace, "JetBrains Mono", "SF Mono", Consolas, monospace;
@@ -43,6 +46,8 @@
   --fg-muted: #a5a5a5;  /*  7.9:1 on --bg; 7.1:1 on --bg-subtle */
   --border: #262626;
   --border-strong: #525252;
+  --border-control: #7a7a7a; /* 4.6:1 on --bg, 4.1:1 on --bg-subtle */
+  --focus-ring: #4ade80;     /* 11.2:1 on --bg */
   --accent: #4ade80;    /* 11.2:1 on --bg */
   --accent-fg: #0d0d0d;
 
@@ -147,10 +152,39 @@ html:has(> body.has-page-scroll) {
 
 :root[data-theme="dark"] body { font-family: var(--font-mono); }
 
-/* Enhanced focus appearance — AAA-friendly and always visible. */
-:where(a, button, input, select, textarea, [tabindex]):focus-visible {
-  outline: 2px solid var(--border-strong);
-  outline-offset: 2px;
+/* Focus indicator: a 2px ring in --focus-ring, which keeps at least 3:1
+ * against both surfaces in both themes (WCAG 1.4.11, 2.4.7, 2.4.13). */
+:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 3px;
+}
+
+/* Pico sets its form-element border colour per theme on
+ * :root:not([data-theme=dark]) and [data-theme=dark]; this selector has the
+ * same specificity and comes later, so checkboxes and fields use
+ * --border-control in both themes. */
+:root[data-theme] {
+  --pico-form-element-border-color: var(--border-control);
+}
+
+/* Pico draws a second, translucent box-shadow ring on focused form
+ * controls; the outline above is the one indicator. */
+:where(input, select, textarea):focus {
+  --pico-box-shadow: none;
+  box-shadow: none;
+}
+
+/* Visually hidden, still read by screen readers. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
 }
 
 /* ──────────────────────────── layouts ──────────────────────────────── */
@@ -212,7 +246,7 @@ html:has(> body.has-page-scroll) {
     padding: 0 0.75rem;
     background: var(--bg);
     color: var(--fg);
-    border: 1px solid var(--border);
+    border: 1px solid var(--border-control);
     border-radius: 0.375rem;
     font: inherit;
     line-height: 1;
@@ -220,7 +254,7 @@ html:has(> body.has-page-scroll) {
 }
 
 .login-card input:focus-visible {
-    outline: 2px solid var(--border-strong);
+    outline: 2px solid var(--focus-ring);
     outline-offset: 2px;
     border-color: var(--border-strong);
 }
@@ -536,6 +570,51 @@ summary.topnav-secondary__summary:focus-visible {
     font-weight: 600;
 }
 
+/* ≤640 px: the top bar keeps every control reachable without horizontal
+ * scrolling (WCAG 1.4.10). The search button drops its visible label and
+ * shortcut hint (the label stays for screen readers), and the bar wraps
+ * onto a second row when 320 px is still too narrow. */
+@media (max-width: 640px) {
+    .topnav {
+        flex-wrap: wrap;
+        gap: 0.25rem;
+        padding: 0.5rem;
+    }
+    .topnav__logo {
+        margin-right: auto;
+    }
+    .topnav__spacer {
+        display: none;
+    }
+    .topnav__cmdk {
+        width: var(--density-touch-size);
+        padding: 0;
+    }
+    .topnav__cmdk kbd {
+        display: none;
+    }
+    .topnav__cmdk-label {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+    }
+}
+
+/* ≤360 px the logo and the four 44 px buttons no longer fit one row: the
+ * logo takes its own row, the buttons share the second. */
+@media (max-width: 360px) {
+    .topnav__logo {
+        flex-basis: 100%;
+    }
+}
+
+kbd[data-shortcut-hint] {
+    white-space: nowrap;
+}
+
 /* ≤640 px: collapse the primary nav into a disclosure. The summary
  * becomes the tap target; the link row reveals itself as a vertical
  * dropdown when the user expands the <details>. Pure CSS, no JS. */
@@ -593,7 +672,7 @@ summary.topnav-secondary__summary:focus-visible {
     width: 100%;
     padding: 0.875rem 1rem;
     background: var(--bg-subtle);
-    border: 1px solid var(--border);
+    border: 1px solid var(--border-control);
     border-radius: 0.75rem;
     color: var(--fg-muted);
     text-align: left;
@@ -815,6 +894,18 @@ a.home__quick-card:focus-visible .home__quick-card-arrow {
 
 .palette {
     width: min(36rem, 100vw - 2rem);
+    /* Pico sizes every dialog to the full viewport; the palette is a
+     * floating panel sized by its content. */
+    min-width: 0;
+    min-height: 0;
+    height: auto;
+    /* Pico pins dialogs to all four edges, which stretches the panel to
+     * its max-height; release the bottom edge so it ends with its content. */
+    bottom: auto;
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: flex-start;
+    margin-inline: auto;
     max-height: min(28rem, 100vh - 4rem);
     padding: 0;
     border: 1px solid var(--border);
@@ -860,6 +951,12 @@ a.home__quick-card:focus-visible .home__quick-card-arrow {
     border: 0;
     font: inherit; font-size: 1rem;
     outline: none;
+}
+
+/* The input fills the row edge to edge, so the row carries its focus
+ * indicator: a 2 px bar in the focus colour along the row's bottom edge. */
+.palette__input-row:focus-within {
+    box-shadow: inset 0 -2px 0 var(--focus-ring);
 }
 
 .palette__esc {
@@ -920,10 +1017,36 @@ a.home__quick-card:focus-visible .home__quick-card-arrow {
 
 .palette__ctx { color: var(--fg-muted); font-size: 0.8125rem; align-self: center; }
 
+.palette__results > li[role="group"],
+.palette__group-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+/* Pico lays out every [role=group] as an inline-flex button group; a
+ * palette group is a plain block: header above, options below. */
+.palette__results > li[role="group"] {
+    display: block;
+    border-radius: 0;
+    box-shadow: none;
+}
+
+.palette__group-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.125rem;
+}
+
 .palette__empty {
+    margin: 0;
     padding: 1rem;
     color: var(--fg-muted);
     text-align: center;
+}
+
+.palette__empty:empty {
+    padding: 0;
 }
 
 .palette__footer {
@@ -1077,7 +1200,7 @@ input[type="text"].list-page__search {
     padding: 0 0.875rem !important;
     background: var(--bg);
     color: var(--fg);
-    border: 1px solid var(--border);
+    border: 1px solid var(--border-control);
     border-radius: 0.375rem;
     font: inherit;
     line-height: 1;
@@ -1201,7 +1324,9 @@ input[type="text"].list-page__search {
     width: 100%;
     font-size: 0.75rem;
     letter-spacing: 0.08em;
-    text-transform: uppercase;
+    /* No case transform: the title is "OUs", which uppercase turns into
+     * "OUS" and lowercase into "ous". */
+    text-transform: none;
     color: var(--fg-muted);
     margin: 0 0 0.625rem;
     padding: 0.25rem 0.5rem;
@@ -1331,6 +1456,10 @@ input[type="text"].list-page__search {
 }
 
 .list-row__link {
+    /* Containing block for the row's sr-only text: without it the
+     * absolutely positioned span escapes the list's scroll box and
+     * stretches the page (one span per row). */
+    position: relative;
     display: grid;
     /* Columns, fixed positions so optional markers (admin shield,
      * trailing lock/count/badge) don't shift CN placement row-to-row:
@@ -1419,23 +1548,26 @@ input[type="text"].list-page__search {
     color: var(--accent);
 }
 
-.list-row__link [data-enabled="true"].list-row__dot,
-.list-row__link .list-row__dot[data-enabled="true"] {
+/* Rows with a last-logon level show that level (rules below); the
+ * "enabled" fill is for rows without one, such as groups. */
+.list-row__link .list-row__dot[data-enabled="true"]:not([data-recency]) {
     background: var(--accent);
 }
 
 /* Recency dot — data-recency is set by the row template from lastLogon.
- *   fresh  ≤ 24h  → accent (green/bright)
- *   recent ≤ 7d   → amber (#f59e0b)
+ *   fresh  ≤ 24h  → green (#16a34a)
+ *   recent ≤ 7d   → amber square (#b45309: 5.0:1 on white, 3.9:1 on the dark page)
  *   stale  ≤ 30d  → muted grey
- *   old    > 30d  → faint grey
+ *   old    > 30d  → thin grey ring
  *   never  = 0    → hollow ring
- * Placed after the [data-enabled="true"] rule so recency signal can
- * override the "enabled" default color when useful. */
+ * The "enabled" fill above skips dots that carry data-recency, so the
+ * rows match the legend. */
 .list-row__dot[data-recency="fresh"]  { background: #16a34a; }
-.list-row__dot[data-recency="recent"] { background: #f59e0b; }
-.list-row__dot[data-recency="stale"]  { background: var(--fg-muted); opacity: 0.7; }
-.list-row__dot[data-recency="old"]    { background: var(--fg-muted); opacity: 0.4; }
+/* "recent" is a square, so it differs from "fresh" by shape as well as
+ * colour (WCAG 1.4.1); the row also carries the level as sr-only text. */
+.list-row__dot[data-recency="recent"] { background: #b45309; border-radius: 1px; }
+.list-row__dot[data-recency="stale"]  { background: transparent; border: 2px solid var(--fg-muted); }
+.list-row__dot[data-recency="old"]    { background: transparent; border: 1px solid var(--fg-muted); }
 .list-row__dot[data-recency="never"]  {
     background: transparent;
     border: 1px dashed var(--fg-muted);
@@ -1519,6 +1651,32 @@ input[type="text"].list-page__search {
     min-width: 2rem;
     text-align: center;
     flex: 0 0 auto;
+}
+
+/* Last-logon legend under the Users and Computers titles: the same dots as in the rows,
+ * each with its meaning in text. */
+.recency-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 0.75rem;
+    margin: 0.25rem 0 0;
+    padding: 0;
+    list-style: none;
+    color: var(--fg-muted);
+    font-size: 0.75rem;
+}
+
+.recency-legend__item {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    margin: 0;
+    list-style: none;
+}
+
+.recency-legend .list-row__dot {
+    display: inline-block;
+    box-sizing: border-box;
 }
 
 /* ──────────────────────────── drawer ───────────────────────────────── */
@@ -1889,7 +2047,7 @@ input[type="search"].drawer__group-search-input {
     height: 2rem;
     padding: 0 0.625rem;
     margin: 0;
-    border: 1px solid var(--border);
+    border: 1px solid var(--border-control);
     border-radius: 0.375rem;
     background: var(--bg);
     color: var(--fg);
@@ -2289,8 +2447,7 @@ input.kv-edit__input {
 }
 
 .kv-edit__input:focus-visible {
-    border-color: var(--border-strong);
-    outline: none;
+    border-color: var(--focus-ring);
 }
 
 .kv-edit__input::placeholder {
@@ -2405,8 +2562,8 @@ button.kv-edit__save {
     border-bottom: 2px solid var(--accent);
 }
 
-/* Status dot — green in dark (already was, just firm it up). */
-:root[data-theme="dark"] .list-row__dot[data-enabled="true"] {
+/* Status dot of rows without a last-logon level (groups) — accent in dark. */
+:root[data-theme="dark"] .list-row__dot[data-enabled="true"]:not([data-recency]) {
     background: var(--accent);
     box-shadow: 0 0 4px color-mix(in oklab, var(--accent) 60%, transparent);
 }
@@ -2552,6 +2709,7 @@ button.kv-edit__save {
 :root[data-theme="dark"] .list-row__primary::before,
 :root[data-theme="dark"] .home__list-link::before {
     content: "▸ ";
+    content: "▸ " / "";
     color: var(--accent);
     opacity: 0.75;
 }
@@ -2631,13 +2789,11 @@ button.kv-edit__save {
  * stays case-sensitive — only the UI chrome lowercases.
  */
 
-:root[data-theme="dark"] .topnav__logo,
 :root[data-theme="dark"] .topnav__cmdk,
 :root[data-theme="dark"] .topnav__cmdk-label,
 :root[data-theme="dark"] .topnav-secondary__link,
 :root[data-theme="dark"] .list-page__title,
 :root[data-theme="dark"] .list-page__count,
-:root[data-theme="dark"] .list-page__rail-title,
 :root[data-theme="dark"] .home__heading,
 :root[data-theme="dark"] .home__lede,
 :root[data-theme="dark"] .home__list-empty,
@@ -2669,8 +2825,12 @@ button.kv-edit__save {
 }
 
 /* $ prompt before the user's greeting in dark mode (keeps the cn after). */
+/* The prompt glyphs below are decoration: the "/ ''" alternative text
+ * keeps them out of the heading's accessible name. The plain declaration
+ * before it is the fallback for browsers without the alt-text syntax. */
 :root[data-theme="dark"] .home__greet::before {
     content: "$ ";
+    content: "$ " / "";
     color: var(--accent);
     font-weight: 700;
 }
@@ -2678,6 +2838,7 @@ button.kv-edit__save {
 /* $ prompt before page titles too. */
 :root[data-theme="dark"] .list-page__title::before {
     content: "$ ";
+    content: "$ " / "";
     color: var(--accent);
     opacity: 0.8;
 }
@@ -2685,6 +2846,7 @@ button.kv-edit__save {
 /* $ prompt before drawer heading for the selected entity. */
 :root[data-theme="dark"] .drawer__head .drawer__title::before {
     content: "> ";
+    content: "> " / "";
     color: var(--accent);
     opacity: 0.9;
 }
@@ -2695,6 +2857,7 @@ button.kv-edit__save {
 :root[data-theme="dark"] .list-page__rail-title::before,
 :root[data-theme="dark"] .palette__group-header::before {
     content: "# ";
+    content: "# " / "";
     color: var(--accent);
     opacity: 0.7;
 }
@@ -2765,7 +2928,7 @@ button.kv-edit__save {
 .graph-slider input[type="range"] { accent-color: var(--accent); }
 
 .graph-canvas { width: 100%; height: min(70vh, 640px); background: var(--bg-subtle); border: 1px solid var(--border); border-radius: 8px; }
-.graph-canvas:focus-visible { outline: 2px solid var(--border-strong); outline-offset: 2px; }
+.graph-canvas:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 
 .graph-edge { stroke: var(--graph-edge); stroke-width: 1.5; fill: none; }
 .graph-edge:hover,
@@ -2786,7 +2949,7 @@ button.kv-edit__save {
 .graph-table { width: 100%; border-collapse: collapse; font-family: inherit; font-size: 0.9rem; color: var(--fg); }
 .graph-table th, .graph-table td { text-align: left; padding: 0.4rem 0.8rem; border-bottom: 1px solid var(--border); }
 .graph-table th { background: var(--bg-subtle); color: var(--fg); text-transform: uppercase; font-size: 0.8rem; letter-spacing: 0.03em; }
-.graph-table tr:focus-within { outline: 2px solid var(--border-strong); outline-offset: -2px; }
+.graph-table tr:focus-within { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 .graph-table__sort { color: var(--fg); text-decoration: none; }
 .graph-table__sort:hover { text-decoration: underline; }
 
@@ -2804,7 +2967,7 @@ button.kv-edit__save {
    hover instead. */
 .graph-segmented__option:hover:not(.graph-segmented__option--active) { background: var(--bg-subtle); }
 .graph-segmented__option--active { background: var(--accent); color: var(--bg); }
-.graph-segmented__option:focus-visible { outline: 2px solid var(--border-strong); outline-offset: 2px; }
+.graph-segmented__option:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 
 /* ============================================================
    List → Table view (third segment of List | Table | Graph)
@@ -2836,11 +2999,11 @@ button.kv-edit__save {
   font: inherit;
   color: var(--fg);
   background: var(--bg);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-control);
   border-radius: 6px;
 }
 .list-table-filter__input:focus-visible {
-  outline: 2px solid var(--border-strong);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 
@@ -2858,5 +3021,5 @@ button.kv-edit__save {
   font-weight: 600;
 }
 .list-table__sort-link:hover { background: var(--border); }
-.list-table__sort-link:focus-visible { outline: 2px solid var(--border-strong); outline-offset: -2px; }
+.list-table__sort-link:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 .list-table__sort-indicator { color: var(--fg-muted); font-weight: 400; }

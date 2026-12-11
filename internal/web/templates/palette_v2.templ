@@ -31,12 +31,17 @@ templ paletteV2WithPinned(pinned []PinnedEntry) {
 					data-palette-input
 					placeholder="Search…"
 					aria-label="Search"
+					role="combobox"
+					aria-expanded="false"
+					aria-controls="cmd-palette-results"
+					aria-autocomplete="list"
 					autocomplete="off"
 					spellcheck="false"
 				/>
 				<kbd class="palette__esc">esc</kbd>
 			</div>
-			<ul class="palette__results" role="listbox" aria-label="Results" data-palette-results></ul>
+			<ul id="cmd-palette-results" class="palette__results" role="listbox" aria-label="Results" data-palette-results></ul>
+			<p class="palette__empty" role="status" data-palette-status></p>
 			<div class="palette__footer">
 				<span><kbd>↵</kbd> open</span>
 				<span><kbd>↑</kbd><kbd>↓</kbd> navigate</span>

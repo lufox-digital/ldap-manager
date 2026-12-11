@@ -69,11 +69,24 @@
     return svg;
   }
 
+  // The server renders the shortcut hint as "Ctrl K"; Apple platforms
+  // show "⌘K" instead. Both shortcuts open the palette on every platform.
+  var platform = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || "";
+  if (/mac|iphone|ipad|ipod/i.test(platform)) {
+    var hints = document.querySelectorAll("[data-shortcut-hint]");
+    for (var h = 0; h < hints.length; h++) hints[h].textContent = "⌘K";
+  }
+
   var dialog = document.getElementById("cmd-palette");
   if (!dialog) return;
 
   var input = dialog.querySelector("[data-palette-input]");
   var results = dialog.querySelector("[data-palette-results]");
+  // Messages ("Type to search.", "No matches.") live outside the listbox:
+  // a listbox may only contain options and groups, and a status region
+  // announces the message to screen readers.
+  var statusEl = dialog.querySelector("[data-palette-status]");
+  var optionSeq = 0;
 
   var INDEX_KEY = "ldap-manager:search-index:v1";
   var ETAG_KEY  = "ldap-manager:search-index-etag:v1";
@@ -101,6 +114,15 @@
   function closePalette() {
     if (!dialog.open) return;
     try { dialog.close(); } catch (_e) { dialog.removeAttribute("open"); }
+    resetComboboxState();
+  }
+
+  // resetComboboxState clears the combobox state of the input. It also
+  // runs on the dialog's close event, so Escape (which closes the dialog
+  // natively, without closePalette) leaves no stale state behind.
+  function resetComboboxState() {
+    input.setAttribute("aria-expanded", "false");
+    input.removeAttribute("aria-activedescendant");
   }
 
   function loadIndex() {
@@ -160,15 +182,57 @@
 
   function clearResults() {
     while (results.firstChild) results.removeChild(results.firstChild);
+    setStatus("");
+  }
+
+  function setStatus(message) {
+    // The status element stays rendered and only its text changes: a live
+    // region that leaves display:none and gets its text in the same tick is
+    // often not announced. CSS collapses it while it is empty.
+    if (statusEl) statusEl.textContent = message;
+    results.hidden = message !== "";
+    input.setAttribute("aria-expanded", message === "" ? "true" : "false");
+    if (message !== "") input.removeAttribute("aria-activedescendant");
   }
 
   function renderEmptyState(message) {
     clearResults();
-    var li = document.createElement("li");
-    li.className = "palette__empty";
-    li.textContent = message;
-    results.appendChild(li);
+    setStatus(message);
     focused = -1;
+  }
+
+  // syncActive mirrors the selected option into aria-activedescendant, so
+  // a screen reader announces the option the arrow keys moved to while
+  // focus stays in the input (ARIA combobox pattern).
+  function syncActive() {
+    var items = results.querySelectorAll("[role=option]");
+    if (focused >= 0 && focused < items.length) {
+      input.setAttribute("aria-activedescendant", items[focused].id);
+    } else {
+      input.removeAttribute("aria-activedescendant");
+    }
+  }
+
+  // appendGroup adds a labelled section ("Pinned", "Recent"): a group
+  // holding its options, with the visible header hidden from the
+  // accessibility tree because the group's label already names it.
+  function appendGroup(label, entries, firstFocused) {
+    var group = document.createElement("li");
+    group.setAttribute("role", "group");
+    group.setAttribute("aria-label", label);
+    var header = document.createElement("div");
+    header.className = "palette__group-header";
+    header.setAttribute("aria-hidden", "true");
+    header.textContent = label;
+    group.appendChild(header);
+    var list = document.createElement("ul");
+    list.className = "palette__group-list";
+    list.setAttribute("role", "none");
+    for (var i = 0; i < entries.length; i++) {
+      list.appendChild(buildItem(entries[i], firstFocused && i === 0));
+    }
+    group.appendChild(list);
+    results.appendChild(group);
   }
 
   function readPinned() {
@@ -196,35 +260,16 @@
     var recents = readRecents();
 
     if (pinned.length === 0 && recents.length === 0) {
-      var li = document.createElement("li");
-      li.className = "palette__empty";
-      li.textContent = "Type to search.";
-      results.appendChild(li);
+      setStatus("Type to search.");
       focused = -1;
       return;
     }
 
-    if (pinned.length > 0) {
-      var header = document.createElement("li");
-      header.className = "palette__group-header";
-      header.textContent = "Pinned";
-      results.appendChild(header);
-      for (var i = 0; i < pinned.length; i++) {
-        results.appendChild(buildItem(pinned[i], i === 0));
-      }
-    }
-
-    if (recents.length > 0) {
-      var rh = document.createElement("li");
-      rh.className = "palette__group-header";
-      rh.textContent = "Recent";
-      results.appendChild(rh);
-      for (var j = 0; j < recents.length; j++) {
-        results.appendChild(buildItem(recents[j], pinned.length === 0 && j === 0));
-      }
-    }
+    if (pinned.length > 0) appendGroup("Pinned", pinned, true);
+    if (recents.length > 0) appendGroup("Recent", recents, pinned.length === 0);
 
     focused = 0;
+    syncActive();
   }
 
   // Build one result row using only safe DOM methods.
@@ -232,6 +277,8 @@
     var li = document.createElement("li");
     li.className = "palette__item";
     li.setAttribute("role", "option");
+    optionSeq += 1;
+    li.id = "cmd-palette-opt-" + optionSeq;
     entryOf.set(li, entry);
     li.setAttribute("aria-selected", isFocused ? "true" : "false");
 
@@ -276,6 +323,10 @@
   }
 
   function renderQuery(q) {
+    // The index response and the keystroke debounce can arrive after the
+    // palette closed; rendering then would restore aria-expanded and
+    // aria-activedescendant on a closed combobox. Opening renders afresh.
+    if (!dialog.open) return;
     if (q === "") {
       renderEmptyContent();
       return;
@@ -303,6 +354,7 @@
       results.appendChild(buildItem(top[j].e, j === 0));
     }
     focused = 0;
+    syncActive();
   }
 
   function hrefFor(e) {
@@ -347,6 +399,7 @@
       items[i].setAttribute("aria-selected", i === focused ? "true" : "false");
     }
     items[focused].scrollIntoView({ block: "nearest" });
+    syncActive();
   }
 
   function enterFocused() {
@@ -382,6 +435,8 @@
   dialog.addEventListener("click", function (ev) {
     if (ev.target === dialog) closePalette();
   });
+
+  dialog.addEventListener("close", resetComboboxState);
 
   var t = null;
   input.addEventListener("input", function () {

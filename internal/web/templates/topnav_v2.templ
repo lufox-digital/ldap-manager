@@ -21,14 +21,14 @@ type PinnedEntry struct {
 templ topnavV2(activePath string) {
 	<a class="skip-link" href="#main-content">Skip to main content</a>
 	<header class="topnav">
-		<a class="topnav__logo" href="/" aria-label="Home">LDAP Manager</a>
+		<a class="topnav__logo" href="/">LDAP Manager</a>
 		<span class="topnav__spacer"></span>
-		<button type="button" class="topnav__cmdk" data-open-palette aria-label="Open command palette">
+		<button type="button" class="topnav__cmdk" data-open-palette aria-keyshortcuts="Control+K Meta+K">
 			<span class="topnav__cmdk-icon" aria-hidden="true">
 				@iconSearch()
 			</span>
 			<span class="topnav__cmdk-label">Search</span>
-			<kbd>⌘K</kbd>
+			<kbd aria-hidden="true" data-shortcut-hint>Ctrl K</kbd>
 		</button>
 		<button type="button" class="icon-btn" data-toggle="theme" aria-label="Toggle theme">
 			<span class="icon-btn__glyph" aria-hidden="true">

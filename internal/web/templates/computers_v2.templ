@@ -31,6 +31,7 @@ templ ComputersListV2(computers []ldap.Computer, ouFilter string, ous []string, 
 				<div class="list-page__head-titles">
 					<h1 class="list-page__title">Computers</h1>
 					<p class="list-page__count">{ fmt.Sprintf("%d", len(computers)) } computers</p>
+					@recencyLegend()
 				</div>
 				<div class="list-page__head-controls">
 					@listGraphToggle("/computers", currentView, ComputersFilterQS(ouFilter))
@@ -77,7 +78,7 @@ templ ComputersListV2(computers []ldap.Computer, ouFilter string, ous []string, 
 					}
 				</ul>
 
-				<aside class="drawer" id="drawer" aria-live="polite" aria-label="Detail">
+				<aside class="drawer" id="drawer" aria-label="Detail">
 					<div class="drawer__empty">Select a computer to see details.</div>
 				</aside>
 			</div>
@@ -111,6 +112,7 @@ templ computerRowV2(cp ldap.Computer) {
 				data-enabled={ computerEnabledAttr(cp) }
 				data-recency={ recencyLevel(cp.LastLogon) }
 				title={ recencyTitle(cp.LastLogon) }
+				aria-hidden="true"
 			></span>
 			<span class="list-row__type-icon" aria-hidden="true" title={ cp.OS }>
 				@osIcon(cp.OS)
@@ -128,6 +130,8 @@ templ computerRowV2(cp ldap.Computer) {
 				</span>
 				<span class="list-row__badge">disabled</span>
 			}
+			// Text equivalent of the recency dot (WCAG 1.4.1), as in user rows.
+			<span class="sr-only">{ ", " + recencyLabel(recencyLevel(cp.LastLogon)) }</span>
 		</a>
 	</li>
 }
@@ -240,7 +244,11 @@ templ computerDrawerContentsCtx(vm ComputerDrawerVM, inDrawer bool) {
 		data-recent-cn={ vm.Computer.CN() }
 	>
 		<div class="drawer__title-wrap">
-			<h2 class="drawer__title">{ vm.Computer.CN() }</h2>
+			if inDrawer {
+				<h2 class="drawer__title" tabindex="-1">{ vm.Computer.CN() }</h2>
+			} else {
+				<h1 class="drawer__title">{ vm.Computer.CN() }</h1>
+			}
 			<p class="drawer__sub">{ vm.Computer.SAMAccountName }</p>
 		</div>
 		@pinStarButton("computer", vm.Computer.DN(), vm.Pinned, vm.CSRFToken)

@@ -29,6 +29,10 @@ templ baseV2Shell(title string, pageScroll bool) {
 			<link rel="icon" type="image/png" sizes="16x16" href="/static/favicon-16x16.png"/>
 			<link rel="icon" type="image/x-icon" href="/static/favicon.ico"/>
 			<link rel="manifest" href="/static/site.webmanifest"/>
+			// htmx injects a <style> block for its request indicators unless
+			// told not to; the CSP (style-src 'self') blocks that block and
+			// logs an error on every page. No template uses htmx indicators.
+			<meta name="htmx-config" content='{"includeIndicatorStyles":false}'/>
 
 			<link rel="stylesheet" href="/static/vendor/pico.min.css"/>
 			<link rel="stylesheet" href="/static/app.css"/>
