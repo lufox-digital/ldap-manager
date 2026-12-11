@@ -1654,10 +1654,14 @@ input[type="text"].list-page__search {
     height: 0.625rem;
 }
 
-/* Disabled row: dim the whole link + strike the primary text. The
- * trailing "disabled" badge + padlock glyph also call it out. */
-.list-row--disabled .list-row__link { opacity: 0.6; }
-.list-row--disabled .list-row__primary { text-decoration: line-through; }
+/* Disabled row: mute and strike the primary text. The trailing
+ * "disabled" badge + padlock glyph also call it out. No opacity on the
+ * row: it would fade the status markers below 3:1 (WCAG 1.4.11) and the
+ * muted texts below 4.5:1. */
+.list-row--disabled .list-row__primary {
+    color: var(--fg-muted);
+    text-decoration: line-through;
+}
 
 .list-row__lock {
     display: inline-flex;
