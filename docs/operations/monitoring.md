@@ -86,7 +86,7 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
 ```yaml
 services:
   ldap-manager:
-    image: ghcr.io/netresearch/ldap-manager:latest
+    image: ghcr.io/lufox-digital/ldap-manager:latest
     healthcheck:
       test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:3000/"]
       interval: 30s
@@ -108,7 +108,7 @@ spec:
     spec:
       containers:
         - name: ldap-manager
-          image: ghcr.io/netresearch/ldap-manager:latest
+          image: ghcr.io/lufox-digital/ldap-manager:latest
 
           livenessProbe:
             httpGet:
@@ -207,7 +207,7 @@ grep "panic" /var/log/ldap-manager.log
 ```yaml
 services:
   ldap-manager:
-    image: ghcr.io/netresearch/ldap-manager:latest
+    image: ghcr.io/lufox-digital/ldap-manager:latest
     logging:
       driver: "fluentd"
       options:

@@ -58,7 +58,7 @@ func TestGraphHappyPath(t *testing.T) {
 	dn, err := url.PathUnescape(encodedDN)
 	require.NoError(t, err)
 	// Don't assume a specific base DN: TestMain seeds dc=example,dc=com,
-	// while the compose.yml dev directory uses dc=netresearch,dc=local and
+	// while the compose.yml dev directory uses dc=example,dc=local and
 	// the internal/web integration tests dc=test,dc=local. Just
 	// sanity-check the shape: it should be a CN under some OU.
 	require.Contains(t, dn, "cn=", "expected a CN-based DN")

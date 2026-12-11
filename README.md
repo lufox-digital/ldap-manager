@@ -13,7 +13,7 @@ Supports both Active Directory and OpenLDAP with per-user credential binding.
 
 [![CI](https://github.com/lufox-digital/ldap-manager/actions/workflows/ci.yml/badge.svg)](https://github.com/lufox-digital/ldap-manager/actions/workflows/ci.yml)
 [![Container](https://github.com/lufox-digital/ldap-manager/actions/workflows/container.yml/badge.svg)](https://github.com/lufox-digital/ldap-manager/actions/workflows/container.yml)
-[![codecov](https://codecov.io/gh/netresearch/ldap-manager/graph/badge.svg)](https://codecov.io/gh/netresearch/ldap-manager)
+[![codecov](https://codecov.io/gh/lufox-digital/ldap-manager/graph/badge.svg)](https://codecov.io/gh/lufox-digital/ldap-manager)
 [![License: MIT](https://img.shields.io/github/license/lufox-digital/ldap-manager)](LICENSE)
 [![Go Version](https://img.shields.io/github/go-mod/go-version/lufox-digital/ldap-manager)](go.mod)
 [![Release](https://img.shields.io/github/v/release/lufox-digital/ldap-manager)](https://github.com/lufox-digital/ldap-manager/releases/latest)
@@ -49,7 +49,7 @@ docker run -d --name ldap-manager \
   -e LDAP_READONLY_PASSWORD=password \
   -e LDAP_IS_AD=true \
   -p 3000:3000 \
-  ghcr.io/netresearch/ldap-manager:latest
+  ghcr.io/lufox-digital/ldap-manager:latest
 ```
 
 Open <http://localhost:3000> and log in with your LDAP credentials.
@@ -218,7 +218,7 @@ Published to [GitHub Container Registry](https://github.com/lufox-digital/ldap-m
 ```bash
 docker run -d --name ldap-manager \
   -v /etc/ssl/certs:/etc/ssl/certs:ro -p 3000:3000 \
-  ghcr.io/netresearch/ldap-manager:latest \
+  ghcr.io/lufox-digital/ldap-manager:latest \
   --ldap-server ldaps://dc1.example.com:636 \
   --base-dn DC=example,DC=com
 ```

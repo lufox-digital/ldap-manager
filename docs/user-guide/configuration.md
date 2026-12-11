@@ -265,7 +265,7 @@ docker run -d \
   -e SESSION_PATH=/data/sessions.bbolt \
   -v /host/data:/data \
   -p 3000:3000 \
-  ghcr.io/netresearch/ldap-manager
+  ghcr.io/lufox-digital/ldap-manager
 ```
 
 ### Docker Compose
@@ -275,7 +275,7 @@ version: "3.8"
 
 services:
   ldap-manager:
-    image: ghcr.io/netresearch/ldap-manager:latest
+    image: ghcr.io/lufox-digital/ldap-manager:latest
     environment:
       LDAP_SERVER: ldaps://dc1.example.com:636
       LDAP_BASE_DN: DC=example,DC=com
@@ -307,7 +307,7 @@ LDAP_IS_AD=true
 EOF
 
 # Use with Docker
-docker run -d --env-file .env -p 3000:3000 ghcr.io/netresearch/ldap-manager
+docker run -d --env-file .env -p 3000:3000 ghcr.io/lufox-digital/ldap-manager
 ```
 
 ## Security Configuration
@@ -342,7 +342,7 @@ startup; upgrade the server's TLS configuration when you can.
 ```yaml
 services:
   ldap-manager:
-    image: ghcr.io/netresearch/ldap-manager:latest
+    image: ghcr.io/lufox-digital/ldap-manager:latest
     volumes:
       - ./organizational-ca.pem:/certs/ca.pem:ro
     environment:
@@ -361,11 +361,10 @@ Set `LDAP_TLS_CA_FILE` to a PEM file with the CA certificate or bundle. The syst
 Alternatively, replace the container's trust store:
 
 ```bash
-# Mount custom CA certificates
+# Mount custom CA certificates; add your other options before the image name
 docker run -d \
   -v /path/to/ca-certificates:/etc/ssl/certs:ro \
-  # ... other options
-  ghcr.io/netresearch/ldap-manager
+  ghcr.io/lufox-digital/ldap-manager
 ```
 
 #### System Certificate Store

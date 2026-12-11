@@ -37,7 +37,7 @@ docker run -d \
   -e LDAP_READONLY_USER=readonly \
   -e LDAP_READONLY_PASSWORD=your_password \
   -e LDAP_IS_AD=true \
-  ghcr.io/netresearch/ldap-manager
+  ghcr.io/lufox-digital/ldap-manager
 ```
 
 #### Docker Compose (Production)
@@ -47,7 +47,7 @@ Create a `compose.yml` file:
 ```yaml
 services:
   ldap-manager:
-    image: ghcr.io/netresearch/ldap-manager:latest
+    image: ghcr.io/lufox-digital/ldap-manager:latest
     container_name: ldap-manager
     ports:
       - "3000:3000"
@@ -301,7 +301,7 @@ version: "3.8"
 
 services:
   ldap-manager:
-    image: ghcr.io/netresearch/ldap-manager:latest
+    image: ghcr.io/lufox-digital/ldap-manager:latest
     environment:
       # Your LDAP configuration here
     labels:
@@ -343,10 +343,10 @@ When connecting to LDAP servers with self-signed certificates:
 #### Docker Volume Mount
 
 ```bash
+# Add your other options before the image name
 docker run -d \
   -v /path/to/certs:/etc/ssl/certs:ro \
-  # ... other options
-  ghcr.io/netresearch/ldap-manager
+  ghcr.io/lufox-digital/ldap-manager
 ```
 
 #### System Certificate Store
