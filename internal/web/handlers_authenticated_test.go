@@ -9,6 +9,7 @@ package web
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -354,7 +355,7 @@ func TestModifyHandlers_DirectNoCSRF(t *testing.T) {
 
 // TestCSRFProtectedModifyHandlers exercises the CSRF failure path on both
 // modify handlers (userModifyHandler, groupModifyHandler). The 403 response
-// renders FourOhThree, exercising that template path too.
+// renders FormExpired, exercising that template path too.
 func TestCSRFProtectedModifyHandlers(t *testing.T) {
 	app, _ := newAppForCoverage(t)
 	swapSessionStore(app)
@@ -369,10 +370,10 @@ func TestCSRFProtectedModifyHandlers(t *testing.T) {
 			"addgroup="+url.QueryEscape(groupDN))
 		defer func() { _ = resp.Body.Close() }()
 
-		// Without the session-bound CSRF token we expect 403 forbidden.
-		if resp.StatusCode != http.StatusForbidden {
-			t.Logf("got status %d (expected 403 CSRF rejection); this is still a covered path", resp.StatusCode)
-		}
+		// Without the session-bound CSRF token we expect 403 forbidden,
+		// shown as the expired-form page with the top bar of a signed-in
+		// visitor (the CSRF check runs after RequireAuth).
+		checkFormExpiredSignedIn(t, resp)
 	})
 
 	t.Run("group modify without CSRF returns 403", func(t *testing.T) {
@@ -380,10 +381,23 @@ func TestCSRFProtectedModifyHandlers(t *testing.T) {
 			"adduser="+url.QueryEscape(userDN))
 		defer func() { _ = resp.Body.Close() }()
 
-		if resp.StatusCode != http.StatusForbidden {
-			t.Logf("got status %d (expected 403 CSRF rejection); this is still a covered path", resp.StatusCode)
-		}
+		checkFormExpiredSignedIn(t, resp)
 	})
+}
+
+// checkFormExpiredSignedIn asserts the CSRF rejection a signed-in visitor
+// gets: 403, the expired-form page, and the top bar.
+func checkFormExpiredSignedIn(t *testing.T, resp *http.Response) {
+	t.Helper()
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403 CSRF rejection", resp.StatusCode)
+	}
+	for _, want := range []string{"The form has expired", `class="topnav`} {
+		if !strings.Contains(string(body), want) {
+			t.Errorf("CSRF rejection page lacks %q", want)
+		}
+	}
 }
 
 // TestAuthenticatedGETHandlers authenticates to the detail handlers and the

@@ -109,7 +109,13 @@ templ UsersListV2(users []ldap.User, showDisabled bool, ouFilter string, lastLog
 						@userRowV2(u, adminDNs)
 					}
 					if len(users) == 0 {
-						<li class="list-rows__empty">No users match.</li>
+						if ouFilter != "" || lastLogon != "" || memberOfDN != "" {
+							<li class="list-rows__empty">No users match this filter.</li>
+						} else if showDisabled {
+							<li class="list-rows__empty">No users in this directory.</li>
+						} else {
+							<li class="list-rows__empty">No enabled users in this directory.</li>
+						}
 					}
 				</ul>
 				<aside class="drawer" id="drawer" aria-label="Detail">
@@ -422,11 +428,11 @@ templ userDrawerContentsCtx(vm UserDrawerVM, inDrawer bool) {
 			}
 			if !inDrawer || vm.User.WhenCreated > 0 {
 				<dt>Created</dt>
-				<dd>{ formatLastLogonV2(vm.User.WhenCreated) }</dd>
+				<dd>{ formatRecordTimestamp(vm.User.WhenCreated) }</dd>
 			}
 			if !inDrawer || vm.User.WhenChanged > 0 {
 				<dt>Modified</dt>
-				<dd>{ formatLastLogonV2(vm.User.WhenChanged) }</dd>
+				<dd>{ formatRecordTimestamp(vm.User.WhenChanged) }</dd>
 			}
 		</dl>
 	</section>

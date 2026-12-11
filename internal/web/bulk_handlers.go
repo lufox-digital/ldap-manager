@@ -24,6 +24,14 @@ import (
 	"github.com/netresearch/ldap-manager/internal/web/templates"
 )
 
+// unknownBulkActionTitle heads the error page for a bulk request whose action
+// the handler does not know; unknownBulkActionDetail is the matching
+// plain-text answer.
+const (
+	unknownBulkActionTitle  = "Unknown action"
+	unknownBulkActionDetail = "unknown bulk action"
+)
+
 // bulkRedirectAfter computes the post-action redirect target for a bulk
 // handler. It preserves the originating filters (ou=, enabled=, member_of=,
 // …) by reusing the Referer URL's query string. It also keeps or drops
@@ -40,6 +48,7 @@ import (
 //
 // Only same-origin Referer values are honoured to avoid open-redirect
 // risk; cross-origin or unparseable Referer falls back to fallbackList.
+
 func bulkRedirectAfter(c fiber.Ctx, fallbackList string, dropPanel bool) string {
 	ref := c.Get(fiber.HeaderReferer)
 	if ref == "" {
@@ -124,7 +133,7 @@ func (a *App) handleBulkUsers(c fiber.Ctx) error {
 
 		return a.bulkDisableUsers(c)
 	default:
-		return c.Status(fiber.StatusBadRequest).SendString("unknown bulk action")
+		return sendError(c, fiber.StatusBadRequest, unknownBulkActionTitle, unknownBulkActionDetail)
 	}
 }
 
@@ -143,7 +152,7 @@ func (a *App) handleBulkGroups(c fiber.Ctx) error {
 	case "delete":
 		return a.bulkDeleteGroups(c)
 	default:
-		return c.Status(fiber.StatusBadRequest).SendString("unknown bulk action")
+		return sendError(c, fiber.StatusBadRequest, unknownBulkActionTitle, unknownBulkActionDetail)
 	}
 }
 
@@ -169,7 +178,7 @@ func (a *App) handleBulkComputers(c fiber.Ctx) error {
 	case "delete":
 		return a.bulkDeleteComputers(c)
 	default:
-		return c.Status(fiber.StatusBadRequest).SendString("unknown bulk action")
+		return sendError(c, fiber.StatusBadRequest, unknownBulkActionTitle, unknownBulkActionDetail)
 	}
 }
 
@@ -185,7 +194,7 @@ func bulkNotImplemented(c fiber.Ctx, flavor, extra string) error {
 		Str("extra", extra).
 		Msg("TODO: bulk action stubbed — LDAP op not exposed by simple-ldap-go")
 
-	return c.Status(fiber.StatusNotImplemented).SendString(bulkNotImplementedMessage)
+	return sendError(c, fiber.StatusNotImplemented, "Not available yet", bulkNotImplementedMessage)
 }
 
 // bulkAddToGroup adds each user in target_dn[] to the group_dn.
@@ -201,7 +210,7 @@ func bulkNotImplemented(c fiber.Ctx, flavor, extra string) error {
 func (a *App) bulkAddToGroup(c fiber.Ctx) error {
 	groupDN := c.FormValue("group_dn")
 	if groupDN == "" {
-		return c.Status(fiber.StatusBadRequest).SendString("missing group_dn")
+		return sendError(c, fiber.StatusBadRequest, "No group selected", "missing group_dn")
 	}
 
 	targets := collectTargetDNs(c)
@@ -249,7 +258,7 @@ func (a *App) bulkAddToGroup(c fiber.Ctx) error {
 func (a *App) bulkRemoveFromGroup(c fiber.Ctx) error {
 	groupDN := c.FormValue("group_dn")
 	if groupDN == "" {
-		return c.Status(fiber.StatusBadRequest).SendString("missing group_dn")
+		return sendError(c, fiber.StatusBadRequest, "No group selected", "missing group_dn")
 	}
 
 	targets := collectTargetDNs(c)
@@ -570,7 +579,7 @@ func pluralSuffix(count int) string {
 func (a *App) bulkAddMembersToGroups(c fiber.Ctx) error {
 	userDN := c.FormValue("user_dn")
 	if userDN == "" {
-		return c.Status(fiber.StatusBadRequest).SendString("missing user_dn")
+		return sendError(c, fiber.StatusBadRequest, "No user selected", "missing user_dn")
 	}
 
 	targets := collectTargetDNs(c)

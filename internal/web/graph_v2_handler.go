@@ -102,12 +102,32 @@ func (a *App) buildGraphFromQuery(c fiber.Ctx) (*ldap_cache.GraphData, int, stri
 	return data, 0, ""
 }
 
+// graphErrorText turns a buildGraphFromQuery failure into the headline and
+// sentence of the error page; a visitor who opens /graph by hand or from
+// an old link learns how to reach a graph.
+func graphErrorText(status int, errMsg string) (string, string) {
+	switch {
+	case status == fiber.StatusBadRequest && errMsg == "missing entity":
+		return "No entry selected",
+			"The relationship graph shows one user, group or computer. Open an entry and choose \"View relationships\"."
+	case status == fiber.StatusBadRequest:
+		return "Invalid graph link", "The link is malformed (" + errMsg + "). Open an entry and choose \"View relationships\"."
+	case status == fiber.StatusNotFound:
+		return "Entry not found", "No user, group or computer has this DN. It may have been deleted or renamed."
+	default:
+		return "Relationships unavailable",
+			"The graph could not be built. Try again; if it keeps failing, ask your administrator to check the server log."
+	}
+}
+
 // handleGraphV2 serves /graph?entity=<dn>&depth=<N> as HTML. Shares the
 // build path with handleGraphJSON; wraps the result in the Templ page.
 func (a *App) handleGraphV2(c fiber.Ctx) error {
 	data, status, errMsg := a.buildGraphFromQuery(c)
 	if status != 0 {
-		return c.Status(status).SendString(errMsg)
+		title, message := graphErrorText(status, errMsg)
+
+		return sendError(c, status, title, message)
 	}
 
 	// Best-effort viewer DN for the VM: in production this route is

@@ -62,6 +62,18 @@ templ GraphPageV2(vm GraphPageVM) {
 			<div id="graph-announce" role="status" aria-live="polite" class="sr-only"></div>
 			<section class="graph-canvas-section" aria-labelledby="graph-title-id">
 				<h2 id="graph-title-id" class="sr-only">Relationship canvas</h2>
+				<p
+					id="graph-dense-hint"
+					class="graph-page__hint"
+					data-hint-edges={ graphDenseHintText("{n}", true) }
+					data-hint-list={ graphDenseHintText("{n}", false) }
+					data-hint-expanded={ graphDenseHintExpandedText("{n}") }
+					hidden?={ !graphIsDense(vm.Data) }
+				>
+					if graphIsDense(vm.Data) {
+						{ graphDenseHint(vm) }
+					}
+				</p>
 				@graphSVG(vm.Data, vm.FocusLabel)
 			</section>
 			<section class="graph-table-section" aria-labelledby="graph-table-title">
@@ -71,6 +83,48 @@ templ GraphPageV2(vm GraphPageVM) {
 		</main>
 		@templ.Raw(graphInlineDataBlock(vm.Data))
 	}
+}
+
+// graphDenseHint says where every name can be read while the dense canvas
+// hides labels: the Relationships table lists the connected entries when the
+// graph has edges; a list-mode graph without edges has an empty table, so the
+// hint points to the list view instead.
+func graphDenseHint(vm GraphPageVM) string {
+	if vm.Data == nil {
+		return graphDenseHintText("0", false)
+	}
+
+	return graphDenseHintText(fmt.Sprint(len(vm.Data.Nodes)), len(vm.Data.Edges) > 0)
+}
+
+// graphDenseHintText is the hint for count entries. The page also carries it
+// with the count "{n}" in data attributes, so v2-graph.js rewrites the hint
+// in the same words after expand or collapse changes the node count.
+func graphDenseHintText(count string, hasEdges bool) string {
+	where := "The list view shows every entry by name."
+	if hasEdges {
+		where = "The Relationships table below lists every connected entry by name."
+	}
+
+	return count + " entries: names appear when you point at or focus a node. " + where
+}
+
+// graphDenseHintExpandedText is the hint once an expand added entries: the
+// server-rendered table and the list view do not name those, so the hint
+// promises no complete list.
+func graphDenseHintExpandedText(count string) string {
+	return count + " entries: names appear when you point at or focus a node. Entries added by expanding are named only here."
+}
+
+// graphDenseNodes is the node count above which labels overlap on the
+// 1000-unit canvas; from there on a label shows only for the node under
+// the pointer or with keyboard focus.
+const graphDenseNodes = 40
+
+// graphIsDense reports whether the graph has too many nodes for every
+// label to stay readable.
+func graphIsDense(data *ldap_cache.GraphData) bool {
+	return data != nil && len(data.Nodes) > graphDenseNodes
 }
 
 // graphTitle composes the page <title> / <h1>. Returns a generic title
@@ -118,7 +172,8 @@ templ graphDepthSlider(current int, focusDN string) {
 templ graphSVG(data *ldap_cache.GraphData, focusLabel string) {
 	<svg
 		id="graph-canvas"
-		class="graph-canvas"
+		class={ "graph-canvas", templ.KV("graph-canvas--dense", graphIsDense(data)) }
+		data-dense-threshold={ fmt.Sprint(graphDenseNodes) }
 		viewBox="-500 -500 1000 1000"
 		aria-labelledby="graph-canvas-title"
 		aria-describedby="graph-canvas-desc"
@@ -172,6 +227,7 @@ templ graphNode(n ldap_cache.Node) {
 		data-dn={ n.DN }
 		data-type={ string(n.Type) }
 		data-expandable={ fmt.Sprintf("%t", n.Expandable) }
+		data-ring={ fmt.Sprintf("%d", n.Ring) }
 		aria-label={ graphNodeLabel(n) }
 	>
 		<circle r={ fmt.Sprintf("%d", discRadius(n.Degree)) } class="graph-node__disc"></circle>

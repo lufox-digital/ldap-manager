@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"strings"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/gofiber/fiber/v3/middleware/compress"
 	"github.com/gofiber/fiber/v3/middleware/csrf"
 	"github.com/gofiber/fiber/v3/middleware/helmet"
+	"github.com/gofiber/fiber/v3/middleware/requestid"
 	"github.com/gofiber/fiber/v3/middleware/session"
 	fiberstatic "github.com/gofiber/fiber/v3/middleware/static"
 	"github.com/gofiber/storage/bbolt/v2"
@@ -309,6 +311,10 @@ func NewApp(opts *options.Opts) (*App, error) {
 
 // setupMiddleware configures all middleware for the Fiber app
 func setupMiddleware(f *fiber.App) {
+	// Every request gets an id (X-Request-ID): the 500 page shows it and
+	// handle500 logs it, so a report from a user leads to the log line.
+	f.Use(requestid.New())
+
 	// Security Headers Middleware with full protection
 	// Proxy trust configuration ensures cookies work correctly with HTTPS termination
 	f.Use(helmet.New(helmet.Config{
@@ -363,8 +369,32 @@ const csrfCookieName = "csrf_"
 // warned about: a loopback browser (a secure context, so the cookie IS sent)
 // and a TLS terminator outside TrustProxyConfig.Proxies (the browser speaks
 // HTTPS and sends the cookie, while Scheme() still reads "http").
+//
+// A missing CSRF cookie alone is not enough: the CSRF cookie expires after
+// an idle hour while the session cookie stays, so an arriving session
+// cookie proves this browser keeps Secure cookies. A loopback host is
+// excluded too, for a browser that restarted and dropped both.
 func secureCookieWithheld(c fiber.Ctx, cookieSecure bool) bool {
-	return cookieSecure && c.Cookies(csrfCookieName) == "" && c.Scheme() != "https"
+	return cookieSecure && c.Scheme() != "https" &&
+		c.Cookies(csrfCookieName) == "" && c.Cookies(sessionCookieName) == "" &&
+		!isLoopbackHost(c.Hostname())
+}
+
+// sessionCookieName is the cookie fiber's session middleware uses by
+// default; createSessionStore does not change it.
+const sessionCookieName = "session_id"
+
+// isLoopbackHost reports whether host names this machine (localhost,
+// *.localhost or a loopback address), which browsers treat as a secure
+// context and so keep Secure cookies for over plain HTTP.
+func isLoopbackHost(host string) bool {
+	host = strings.Trim(host, "[]")
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+
+	return ip != nil && ip.IsLoopback()
 }
 
 // createCSRFConfig creates and returns CSRF middleware configuration
@@ -385,17 +415,19 @@ func createCSRFConfig(opts *options.Opts, sessionStore *session.Store) fiber.Han
 
 			// Name the actual cause, which "csrf: token invalid" hides. The
 			// operator otherwise has no path from the message to the setting.
+			c.Status(fiber.StatusForbidden)
+			c.Set(fiber.HeaderContentType, fiber.MIMETextHTMLCharsetUTF8)
+
 			if secureCookieWithheld(c, opts.CookieSecure) {
 				log.Warn().Msg("no CSRF cookie was sent: cookies are marked Secure " +
 					"(COOKIE_SECURE=true) and this request arrived over plain HTTP, so the " +
 					"browser discarded them. Serve the app over HTTPS, or set " +
 					"COOKIE_SECURE=false for a plain-HTTP deployment.")
+
+				return templates.CookiesWithheld().Render(c.Context(), c.Response().BodyWriter())
 			}
 
-			c.Status(fiber.StatusForbidden)
-			c.Set(fiber.HeaderContentType, fiber.MIMETextHTMLCharsetUTF8)
-
-			return templates.FourOhThree("CSRF token validation failed").Render(c.Context(), c.Response().BodyWriter())
+			return templates.FormExpired(isSignedIn(c)).Render(c.Context(), c.Response().BodyWriter())
 		},
 	})
 }
@@ -662,13 +694,14 @@ func handle500(c fiber.Ctx, err error) error {
 		c.Status(fiber.StatusInternalServerError)
 	}
 
-	log.Error().Err(err).Send()
+	reference := requestid.FromContext(c)
+	log.Error().Err(err).Str("request_id", reference).Send()
 
 	c.Set(fiber.HeaderContentType, fiber.MIMETextHTMLCharsetUTF8)
 
-	// Use a generic error to avoid leaking internal details to the user
-	displayErr := errors.New("an unexpected error occurred")
-	renderErr := templates.FiveHundred(displayErr).
+	// The page never shows err: internal details stay in the log above,
+	// findable by the reference the page shows.
+	renderErr := templates.FiveHundred(c.Response().StatusCode(), reference, isSignedIn(c)).
 		Render(c.Context(), c.Response().BodyWriter())
 	if renderErr != nil {
 		// Fallback: plain text to avoid infinite recursion if template render fails
@@ -682,7 +715,7 @@ func (a *App) fourOhFourHandler(c fiber.Ctx) error {
 	c.Status(fiber.StatusNotFound)
 	c.Set(fiber.HeaderContentType, fiber.MIMETextHTMLCharsetUTF8)
 
-	return templates.FourOhFour(c.Path()).Render(c.Context(), c.Response().BodyWriter())
+	return templates.FourOhFour(c.Path(), isSignedIn(c)).Render(c.Context(), c.Response().BodyWriter())
 }
 
 // GetCSRFToken extracts the CSRF token from the context

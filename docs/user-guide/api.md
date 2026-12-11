@@ -353,28 +353,20 @@ Custom 404 page for unmatched routes.
 
 **Response:** HTML error page with navigation back to dashboard
 
+#### 403 Forbidden (form token)
+
+A form sent without a valid CSRF token, usually one left open longer than the token's one-hour idle timeout, gets the
+page "The form has expired" with the instruction to open the form again from its page (reloading the error page
+would send the same stale token again). A signed-in visitor keeps the top bar. When the browser
+withheld the cookies because they are HTTPS-only (`COOKIE_SECURE=true`) and the page came over plain HTTP, the page
+says so instead, since a fresh form cannot help there.
+
 #### 500 Internal Server Error
 
-Custom error page with optional error details.
-
-**Development Mode:** Shows detailed error information
-**Production Mode:** Shows generic error message
-
-**Example Error Response:**
-
-```html
-<!DOCTYPE html>
-<html>
-  <head>
-    <title>Error - LDAP Manager</title>
-  </head>
-  <body>
-    <h1>Internal Server Error</h1>
-    <p>An error occurred while processing your request.</p>
-    <!-- Error details shown only in debug mode -->
-  </body>
-</html>
-```
+Error page in the app shell that names the status sent (500, or another server error such as 503 while the
+directory is unreachable) and a reference. It never shows the underlying error: the server log carries it under the
+same reference (`request_id`). A signed-in visitor keeps the top bar. A client error raised before a handler runs,
+such as 413 for a request body that is too large, gets the same page titled "Request not accepted".
 
 ## Request/Response Flow
 

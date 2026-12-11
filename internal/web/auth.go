@@ -42,6 +42,27 @@ func (a *App) loginHandler(c fiber.Ctx) error {
 	username := c.FormValue("username")
 	password := c.FormValue("password")
 
+	// renderLogin shows the form again with a message, the username kept
+	// and the version in the footer, as on a fresh visit.
+	renderLogin := func(message string) error {
+		c.Set(fiber.HeaderContentType, fiber.MIMETextHTMLCharsetUTF8)
+
+		flashes := templates.Flashes()
+		if message != "" {
+			flashes = templates.Flashes(templates.ErrorFlash(message))
+		}
+
+		return templates.LoginV2(flashes, version.FormatVersion(), a.GetCSRFToken(c), username).
+			Render(c.Context(), c.Response().BodyWriter())
+	}
+
+	// A submitted form with an empty field gets a message. Browsers stop
+	// such a submit with the fields' required attribute; this covers
+	// clients that skip that check.
+	if c.Method() == fiber.MethodPost && (username == "" || password == "") {
+		return renderLogin("Enter your username and password.")
+	}
+
 	if username != "" && password != "" {
 		dn, authErr := a.authenticateUser(username, password)
 		if authErr != nil {
@@ -59,22 +80,10 @@ func (a *App) loginHandler(c fiber.Ctx) error {
 
 			// If blocked after this attempt, return rate limit error
 			if blocked {
-				c.Set(fiber.HeaderContentType, fiber.MIMETextHTMLCharsetUTF8)
-
-				return templates.LoginV2(
-					templates.Flashes(templates.ErrorFlash("Too many failed login attempts. Please try again later.")),
-					"",
-					a.GetCSRFToken(c),
-				).Render(c.Context(), c.Response().BodyWriter())
+				return renderLogin("Too many failed login attempts. Please try again later.")
 			}
 
-			c.Set(fiber.HeaderContentType, fiber.MIMETextHTMLCharsetUTF8)
-
-			return templates.LoginV2(
-				templates.Flashes(templates.ErrorFlash("Invalid username or password")),
-				"",
-				a.GetCSRFToken(c),
-			).Render(c.Context(), c.Response().BodyWriter())
+			return renderLogin("Invalid username or password.")
 		}
 
 		// Successful login - reset rate limit counter
@@ -103,13 +112,7 @@ func (a *App) loginHandler(c fiber.Ctx) error {
 		return c.Redirect().To("/")
 	}
 
-	c.Set(fiber.HeaderContentType, fiber.MIMETextHTMLCharsetUTF8)
-
-	return templates.LoginV2(
-		templates.Flashes(),
-		version.FormatVersion(),
-		a.GetCSRFToken(c),
-	).Render(c.Context(), c.Response().BodyWriter())
+	return renderLogin("")
 }
 
 // authenticateUser verifies credentials and returns the user's DN.

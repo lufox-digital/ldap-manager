@@ -78,7 +78,11 @@ templ ComputersListV2(computers []ldap.Computer, ouFilter string, ous []string, 
 						@computerRowV2(cp)
 					}
 					if len(computers) == 0 {
-						<li class="list-rows__empty">No computers match.</li>
+						if ouFilter == "" {
+							<li class="list-rows__empty">No computers in this directory.</li>
+						} else {
+							<li class="list-rows__empty">No computers match this filter.</li>
+						}
 					}
 				</ul>
 				<aside class="drawer" id="drawer" aria-label="Detail">
@@ -299,11 +303,11 @@ templ computerDrawerContentsCtx(vm ComputerDrawerVM, inDrawer bool) {
 			}
 			if !inDrawer || vm.Computer.WhenCreated > 0 {
 				<dt>Created</dt>
-				<dd>{ formatComputerLastLogon(vm.Computer.WhenCreated) }</dd>
+				<dd>{ formatRecordTimestamp(vm.Computer.WhenCreated) }</dd>
 			}
 			if !inDrawer || vm.Computer.WhenChanged > 0 {
 				<dt>Modified</dt>
-				<dd>{ formatComputerLastLogon(vm.Computer.WhenChanged) }</dd>
+				<dd>{ formatRecordTimestamp(vm.Computer.WhenChanged) }</dd>
 			}
 		</dl>
 	</section>

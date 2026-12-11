@@ -49,7 +49,7 @@ templ UsersListTableV2(users []ldap.User, currentView, filterQS, sortKey, sortDi
 					<thead>
 						<tr>
 							@tableSortHeader("/users", "cn", "CN", sortKey, sortDir, filterQS)
-							@tableSortHeader("/users", "sam", "SAM account", sortKey, sortDir, filterQS)
+							@tableSortHeader("/users", "sam", "Username", sortKey, sortDir, filterQS)
 							@tableSortHeader("/users", "mail", "Mail", sortKey, sortDir, filterQS)
 							@tableSortHeader("/users", "status", "Status", sortKey, sortDir, filterQS)
 						</tr>
@@ -159,7 +159,7 @@ templ ComputersListTableV2(computers []ldap.Computer, currentView, filterQS, sor
 					<thead>
 						<tr>
 							@tableSortHeader("/computers", "cn", "CN", sortKey, sortDir, filterQS)
-							@tableSortHeader("/computers", "sam", "SAM account", sortKey, sortDir, filterQS)
+							@tableSortHeader("/computers", "sam", "Account name", sortKey, sortDir, filterQS)
 							@tableSortHeader("/computers", "status", "Status", sortKey, sortDir, filterQS)
 							@tableSortHeader("/computers", "dn", "DN", sortKey, sortDir, filterQS)
 						</tr>

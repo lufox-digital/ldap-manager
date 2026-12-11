@@ -569,6 +569,30 @@
       );
       if (el) el.setAttribute("r", String(discRadius(newDegree)));
     });
+    syncDensity(state, svg);
+  }
+
+  // syncDensity re-applies the server's dense-graph rule (graph_v2.templ,
+  // graphDenseNodes) after expand or collapse changed the node count, so
+  // labels hide once the graph grows past the threshold and show again
+  // when it shrinks.
+  function syncDensity(state, svg) {
+    var limit = parseInt(svg.getAttribute("data-dense-threshold"), 10);
+    if (!limit) return;
+    var dense = state.nodes.length > limit;
+    svg.classList.toggle("graph-canvas--dense", dense);
+    // The hint says where the hidden names can be read; it follows the
+    // class, with the count and the pointer rewritten from the server's text.
+    var hint = document.getElementById("graph-dense-hint");
+    if (!hint) return;
+    hint.hidden = !dense;
+    if (!dense) return;
+    // The Relationships table and the list view hold only the entries the
+    // server rendered; once an expand added more, no list names them all.
+    var expanded = state.nodes.some(function (n) { return n.addedBy; });
+    var attr = expanded ? "data-hint-expanded" : state.edges.length > 0 ? "data-hint-edges" : "data-hint-list";
+    var text = hint.getAttribute(attr) || "";
+    hint.textContent = text.replace("{n}", String(state.nodes.length));
   }
 
   function renderNode(svg, n) {

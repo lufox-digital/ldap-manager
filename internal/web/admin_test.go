@@ -1,8 +1,10 @@
 package web
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	ldap "github.com/netresearch/simple-ldap-go"
@@ -96,5 +98,35 @@ func TestRequireAdmin_ForbidsNonAdmin(t *testing.T) {
 
 	if resp.StatusCode != http.StatusForbidden {
 		t.Errorf("status = %d, want 403 for a non-admin viewer", resp.StatusCode)
+	}
+}
+
+// A browser that navigates to an admin page gets the 403 page in the app
+// shell with a way back, not a bare text body.
+func TestRequireAdmin_BrowserGetsErrorPage(t *testing.T) {
+	app, _ := setupFullTestApp(t)
+
+	cookies := simulatedSession(t, app)
+
+	req := httptest.NewRequest(http.MethodGet, "/password-expiry", nil)
+	req.Header.Set("Accept", "text/html")
+	for _, ck := range cookies {
+		req.AddCookie(ck)
+	}
+
+	resp, err := app.fiber.Test(req)
+	if err != nil {
+		t.Fatalf("request failed: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, _ := io.ReadAll(resp.Body)
+
+	if resp.StatusCode != http.StatusForbidden {
+		t.Errorf("status = %d, want 403", resp.StatusCode)
+	}
+	for _, want := range []string{"<title>Access forbidden", "This page is for administrators only.", `href="/"`} {
+		if !strings.Contains(string(body), want) {
+			t.Errorf("403 page lacks %q", want)
+		}
 	}
 }

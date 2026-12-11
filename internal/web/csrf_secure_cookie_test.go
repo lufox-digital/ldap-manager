@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"io"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -35,13 +36,14 @@ func csrfHintOpts(cookieSecure bool) *options.Opts {
 }
 
 // postRejectedByCSRF drives one POST through the real CSRF handler built by
-// createCSRFConfig and returns everything the operator would see in the log.
+// createCSRFConfig and returns everything the operator would see in the log
+// and the page the visitor gets.
 // The request always fails validation, so the ErrorHandler always runs; the
 // arms differ only in the three inputs the hint predicate reads.
 //
 // The app trusts every peer so that X-Forwarded-Proto decides Scheme(); the
 // production trust list lives in createFiberApp and is not under test here.
-func postRejectedByCSRF(t *testing.T, cookieSecure bool, header, value string) string {
+func postRejectedByCSRF(t *testing.T, cookieSecure bool, header, value string) (logged, page string) {
 	t.Helper()
 
 	opts := csrfHintOpts(cookieSecure)
@@ -60,7 +62,11 @@ func postRejectedByCSRF(t *testing.T, cookieSecure bool, header, value string) s
 
 	req := httptest.NewRequest("POST", "/guarded", strings.NewReader("csrf_token=not-a-valid-token"))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	if header != "" {
+	switch header {
+	case "":
+	case "Host":
+		req.Host = value
+	default:
 		req.Header.Set(header, value)
 	}
 
@@ -68,49 +74,113 @@ func postRejectedByCSRF(t *testing.T, cookieSecure bool, header, value string) s
 	require.NoError(t, err)
 	require.Equal(t, fiber.StatusForbidden, resp.StatusCode,
 		"the request must be rejected, otherwise the ErrorHandler never runs")
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
 	require.NoError(t, resp.Body.Close())
 
-	logged := buf.String()
+	logged = buf.String()
 	require.Contains(t, logged, "CSRF validation failed",
 		"the baseline rejection must be logged in every arm")
 
-	return logged
+	return logged, string(body)
 }
+
+// withheldTitle heads the page for a browser that discarded the Secure
+// cookies; reloading cannot help there, unlike an expired form.
+const withheldTitle = "This connection cannot keep you signed in"
 
 // TestCSRFHintNamesCookieSecure pins the diagnostic added for issue #678: a
 // browser on plain HTTP discards the Secure cookies, so the form token can
 // never match and the bare "csrf: token invalid" names the wrong cause.
 func TestCSRFHintNamesCookieSecure(t *testing.T) {
-	logged := postRejectedByCSRF(t, true, "", "")
+	logged, page := postRejectedByCSRF(t, true, "", "")
 
 	assert.Contains(t, logged, hintFragment,
 		"a rejected plain-HTTP request without a CSRF cookie must name COOKIE_SECURE")
+	assert.Contains(t, page, withheldTitle,
+		"the visitor must learn that reloading cannot help on this connection")
+	assert.NotContains(t, page, "The form has expired")
 }
 
 // TestCSRFHintSilentWhenCookiesAreNotSecure covers the deployment that already
 // runs on plain HTTP by choice. Nothing is misconfigured, so nothing is said.
 func TestCSRFHintSilentWhenCookiesAreNotSecure(t *testing.T) {
-	logged := postRejectedByCSRF(t, false, "", "")
+	logged, page := postRejectedByCSRF(t, false, "", "")
 
 	assert.NotContains(t, logged, hintFragment,
 		"COOKIE_SECURE=false is the documented plain-HTTP setup and needs no hint")
+	assert.Contains(t, page, "The form has expired")
 }
 
 // TestCSRFHintSilentOverHTTPS covers a request that reached us as HTTPS. The
 // Secure attribute is satisfied, so a missing cookie has some other cause.
 func TestCSRFHintSilentOverHTTPS(t *testing.T) {
-	logged := postRejectedByCSRF(t, true, "X-Forwarded-Proto", "https")
+	logged, page := postRejectedByCSRF(t, true, "X-Forwarded-Proto", "https")
 
 	assert.NotContains(t, logged, hintFragment,
 		"an HTTPS request must not be blamed on the Secure attribute")
+	assert.Contains(t, page, "The form has expired")
+	assert.NotContains(t, page, withheldTitle)
 }
 
 // TestCSRFHintSilentWhenCookieArrives covers the loopback browser: the scheme
 // is http, and the cookie is sent all the same because loopback is a secure
 // context. This arm is why the predicate tests the cookie and not the scheme.
 func TestCSRFHintSilentWhenCookieArrives(t *testing.T) {
-	logged := postRejectedByCSRF(t, true, "Cookie", csrfCookieName+"=a-cookie-that-was-sent")
+	logged, page := postRejectedByCSRF(t, true, "Cookie", csrfCookieName+"=a-cookie-that-was-sent")
 
 	assert.NotContains(t, logged, hintFragment,
 		"the browser did send the cookie, so the Secure attribute is not the cause")
+	assert.Contains(t, page, "The form has expired")
+	assert.NotContains(t, page, withheldTitle)
+}
+
+// TestCSRFHintSilentWhenOnlyTheCSRFCookieExpired covers a form left open past
+// the CSRF cookie's idle hour: the browser dropped that cookie but still
+// sends the session cookie, which proves it keeps Secure cookies. A reload
+// fixes this, so the page must say so.
+func TestCSRFHintSilentWhenOnlyTheCSRFCookieExpired(t *testing.T) {
+	logged, page := postRejectedByCSRF(t, true, "Cookie", sessionCookieName+"=a-session-that-was-sent")
+
+	assert.NotContains(t, logged, hintFragment)
+	assert.Contains(t, page, "The form has expired")
+	assert.NotContains(t, page, withheldTitle)
+}
+
+// TestCSRFHintSilentOnLoopback covers a loopback browser that restarted and
+// dropped both cookies: loopback is a secure context, so the Secure
+// attribute is not the cause.
+func TestCSRFHintSilentOnLoopback(t *testing.T) {
+	for _, host := range []string{"localhost:8080", "127.0.0.1:8080", "[::1]:8080", "app.localhost"} {
+		logged, page := postRejectedByCSRF(t, true, "Host", host)
+
+		assert.NotContains(t, logged, hintFragment, host)
+		assert.Contains(t, page, "The form has expired", host)
+	}
+}
+
+// TestSessionCookieName pins sessionCookieName to the cookie the session
+// store actually sets, which secureCookieWithheld reads.
+func TestSessionCookieName(t *testing.T) {
+	store := createSessionStore(csrfHintOpts(false))
+	f := fiber.New()
+	f.Get("/", func(c fiber.Ctx) error {
+		sess, err := store.Get(c)
+		if err != nil {
+			return err
+		}
+		sess.Set("k", "v")
+
+		return sess.Save()
+	})
+
+	resp, err := f.Test(httptest.NewRequest("GET", "/", nil))
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+
+	var names []string
+	for _, ck := range resp.Cookies() {
+		names = append(names, ck.Name)
+	}
+	assert.Contains(t, names, sessionCookieName, "cookie names set: %v", names)
 }
