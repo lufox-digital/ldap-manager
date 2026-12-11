@@ -13,6 +13,10 @@ import (
 // has no adminCount, so a deployment there must set --admin-group to grant
 // anyone access; without it, isAdmin is false for everyone on OpenLDAP.
 //
+// Membership counts when either side records it: the viewer's memberOf, or
+// the admin group's member list. OpenLDAP fills memberOf only with the
+// memberof overlay, so without it the group's member list is the only record.
+//
 // It reads the viewer from the background cache. When no service account is
 // configured the cache is nil and there is no way to resolve membership, so
 // the answer is false — the roster needs the service account anyway.
@@ -28,7 +32,38 @@ func (a *App) isAdmin(userDN string) bool {
 		return false
 	}
 
-	return a.userIsAdmin(user)
+	return a.userIsAdmin(user) || a.adminGroupListsMember(userDN)
+}
+
+// adminGroupListsMember reports whether the configured admin group's member
+// list, as cached, names userDN. DNs compare with ASCII case folding only, so
+// a DN that matches only under Unicode folding (U+017F "ſ" for "s", the
+// Kelvin sign for "k") does not count.
+func (a *App) adminGroupListsMember(userDN string) bool {
+	if a.adminGroupDN == "" {
+		return false
+	}
+
+	// The DN index answers the usual case without copying the group list;
+	// the scan covers a configured DN whose case differs from the directory's.
+	group, found := a.ldapCache.Groups.FindByDN(a.adminGroupDN)
+	if !found {
+		group, found = a.ldapCache.Groups.Find(func(g ldap.Group) bool {
+			return equalFoldASCII(g.DN(), a.adminGroupDN)
+		})
+	}
+
+	if !found {
+		return false
+	}
+
+	for _, member := range group.Members {
+		if equalFoldASCII(member, userDN) {
+			return true
+		}
+	}
+
+	return false
 }
 
 // userIsAdmin is the pure admin decision for a resolved user: AD's adminCount
@@ -74,4 +109,29 @@ func (a *App) RequireAdmin() fiber.Handler {
 
 		return c.Next()
 	}
+}
+
+// equalFoldASCII reports whether a and b are equal when ASCII letters are
+// compared case-insensitively; every other byte must match exactly.
+func equalFoldASCII(a, b string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+
+	for i := range len(a) {
+		ca, cb := a[i], b[i]
+		if 'A' <= ca && ca <= 'Z' {
+			ca += 'a' - 'A'
+		}
+
+		if 'A' <= cb && cb <= 'Z' {
+			cb += 'a' - 'A'
+		}
+
+		if ca != cb {
+			return false
+		}
+	}
+
+	return true
 }
