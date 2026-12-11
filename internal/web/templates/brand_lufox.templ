@@ -1,0 +1,22 @@
+package templates
+
+// lufoxLogo is the top-bar and login logo of the Lufox preset: the dark
+// logo on light surfaces and the light one on dark surfaces, swapped by
+// brand.css with the theme. The images are decorative (alt=""); the link
+// or heading around them keeps its visible text, so its name is unchanged.
+templ lufoxLogo(class string) {
+	<img class={ class, "brand-logo", "brand-logo--light" } src="/static/brand/lufox/lufox_horizontal_schwarz-blau.svg" alt="" width="1340" height="335"/>
+	<img class={ class, "brand-logo", "brand-logo--dark" } src="/static/brand/lufox/lufox_horizontal_blau-weiss.svg" alt="" width="1340" height="335"/>
+}
+
+// lufoxFooter closes every page of the Lufox preset with the company name
+// and the legal links required on Lufox output.
+templ lufoxFooter() {
+	<footer class="brand-footer">
+		<p class="brand-footer__name">Lufox Digital GmbH</p>
+		<nav class="brand-footer__links" aria-label="Legal">
+			<a href={ templ.SafeURL(lufoxImprintURL) } lang="de">Impressum</a>
+			<a href={ templ.SafeURL(lufoxPrivacyURL) } lang="de">Datenschutz</a>
+		</nav>
+	</footer>
+}

@@ -161,6 +161,23 @@ SESSION_DURATION=24h
 | -------------- | -------------------- | ---------- | ------- | ------------------------------ |
 | Listen Address | `LISTEN_ADDR`        | `--listen` | `:3000` | Server listen address and port |
 
+### Appearance
+
+| Setting  | Environment Variable | CLI Flag     | Default   | Description                              |
+| -------- | -------------------- | ------------ | --------- | ---------------------------------------- |
+| UI brand | `UI_BRAND`           | `--ui-brand` | `default` | Look of the web UI: `default` or `lufox` |
+
+- `default` is the stock look, with the login mascot.
+- `lufox` is the Lufox Digital preset: Lufox colour tokens for light and dark mode, Manrope for headings and IBM Plex
+  Sans for text (served from the binary, so the `font-src 'self'` Content Security Policy holds), the Lufox logo in the
+  top bar and on the login page, Material Symbols Rounded icons, 4 px corners, no shadows, and a footer with links to
+  the Lufox Impressum and Datenschutz pages. Text pairs keep the WCAG AAA contrast of the stock look; the brand blue is
+  used for the focus ring and the logo.
+
+The value is case-insensitive. Any other value stops the server at startup with a configuration error for `ui-brand`.
+The font and icon sources and their licences are listed in
+[`internal/web/static/brand/lufox/SOURCES.md`](../../internal/web/static/brand/lufox/SOURCES.md).
+
 ## Configuration Examples
 
 ### Standard LDAP Server

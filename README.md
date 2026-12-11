@@ -155,9 +155,15 @@ the full list.
 | `PERSIST_SESSIONS`       | `--persist-sessions`  | `false`                             | Persist sessions to BoltDB                                 |
 | `SESSION_DURATION`       | `--session-duration`  | `30m`                               | Session lifetime                                           |
 | `LOG_LEVEL`              | `--log-level`         | `info`                              | Log level (trace, debug, info, warn, error)                |
+| `UI_BRAND`               | `--ui-brand`          | `default`                           | Look of the web UI: `default` or `lufox` (see below)       |
 
 The `LDAP_TLS_*` options apply to `ldaps://` connections; see
 [SSL/TLS for LDAPS](docs/user-guide/configuration.md#ssltls-for-ldaps).
+
+`UI_BRAND=lufox` switches the web UI to the Lufox Digital preset: Lufox colours in light and dark mode, the
+self-hosted Manrope and IBM Plex fonts, the Lufox logo, Material Symbols icons, 4 px corners without shadows, and a
+footer with the Lufox Impressum and Datenschutz links. The default keeps the stock look. Any other value stops the
+server at startup. See [Appearance](docs/user-guide/configuration.md#appearance).
 
 Every page reads the directory with the signed-in user's own credentials, so a user sees only the entries and
 attributes that the directory's access rules let that user read. Each user's read is reused for 30 seconds and dropped
@@ -259,4 +265,7 @@ This project uses [Conventional Commits](https://www.conventionalcommits.org/) a
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The Lufox logo files in `internal/web/static/brand/lufox/` (`lufox_*.svg`) contain trademarks of
+Lufox Digital GmbH and are not covered by the MIT licence. The fonts in that directory and the Material Symbols path
+data in `internal/web/templates/material_symbols.go` keep their own licences, listed in
+[`SOURCES.md`](internal/web/static/brand/lufox/SOURCES.md).

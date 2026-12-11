@@ -9,8 +9,10 @@ package templates
 // and point at the message.
 templ LoginV2(flashes []Flash, version, csrfToken, username string) {
 	@baseV2PageScroll("Login") {
-		<link rel="stylesheet" href="/static/companion/avatar.css"/>
-		<script type="module" src="/static/companion/wizard-login.js"></script>
+		if !isLufox(ctx) {
+			<link rel="stylesheet" href="/static/companion/avatar.css"/>
+			<script type="module" src="/static/companion/wizard-login.js"></script>
+		}
 		<div class="top-right-actions">
 			@themeToggleV2()
 			@densityToggleV2()
@@ -20,9 +22,15 @@ templ LoginV2(flashes []Flash, version, csrfToken, username string) {
 			<form class="login-card" action="/login" method="post">
 				<input type="hidden" name="csrf_token" value={ csrfToken }/>
 
-				<login-companion character="wizard" action="special" label="Ask the wizard to guard the entrance. Arrow keys change its gaze.">
-					<img class="login-card__logo" src="/static/logo.webp" alt=""/>
-				</login-companion>
+				if isLufox(ctx) {
+					<div class="login-card__brand">
+						@lufoxLogo("login-card__brand-logo")
+					</div>
+				} else {
+					<login-companion character="wizard" action="special" label="Ask the wizard to guard the entrance. Arrow keys change its gaze.">
+						<img class="login-card__logo" src="/static/logo.webp" alt=""/>
+					</login-companion>
+				}
 				<h1 class="login-card__title">LDAP Manager</h1>
 
 				if len(flashes) > 0 {

@@ -21,7 +21,12 @@ type PinnedEntry struct {
 templ topnavV2(activePath string) {
 	<a class="skip-link" href="#main-content">Skip to main content</a>
 	<header class="topnav">
-		<a class="topnav__logo" href="/">LDAP Manager</a>
+		<a class="topnav__logo" href="/">
+			if isLufox(ctx) {
+				@lufoxLogo("topnav__brand-logo")
+			}
+			LDAP Manager
+		</a>
 		<span class="topnav__spacer"></span>
 		<button type="button" class="topnav__cmdk" data-open-palette aria-keyshortcuts="Control+K Meta+K">
 			<span class="topnav__cmdk-icon" aria-hidden="true">
@@ -55,11 +60,15 @@ templ topnavV2(activePath string) {
 	<details class="topnav-secondary">
 		<summary class="topnav-secondary__summary" aria-label="Primary navigation menu">
 			<span class="topnav-secondary__summary-icon" aria-hidden="true">
-				<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true" focusable="false">
-					<path d="M2.5 4.5h11"></path>
-					<path d="M2.5 8h11"></path>
-					<path d="M2.5 11.5h11"></path>
-				</svg>
+				if isLufox(ctx) {
+					@materialSymbol("menu")
+				} else {
+					<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true" focusable="false">
+						<path d="M2.5 4.5h11"></path>
+						<path d="M2.5 8h11"></path>
+						<path d="M2.5 11.5h11"></path>
+					</svg>
+				}
 			</span>
 			<span class="topnav-secondary__summary-label">Menu</span>
 		</summary>

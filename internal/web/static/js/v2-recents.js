@@ -40,6 +40,12 @@
   function buildIconSVG(kind) {
     var spec = ICON_SPECS[kind];
     if (!spec) return null;
+    // The Lufox preset renders its entity icons on the server
+    // (base_v2.templ); clone those so these rows match the rest of the page.
+    var tpl = document.querySelector('template[data-entity-icon="' + kind + '"]');
+    if (tpl && tpl.content.firstElementChild) {
+      return tpl.content.firstElementChild.cloneNode(true);
+    }
     var svg = document.createElementNS(SVG_NS, "svg");
     svg.setAttribute("viewBox", "0 0 16 16");
     svg.setAttribute("fill", "none");

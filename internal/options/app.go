@@ -92,6 +92,30 @@ type Opts struct {
 	PoolHealthCheckInterval time.Duration
 	PoolConnectionTimeout   time.Duration
 	PoolAcquireTimeout      time.Duration
+
+	// UIBrand selects the look of the web UI: "default" (the stock look)
+	// or "lufox" (the Lufox Digital preset). Set by --ui-brand / UI_BRAND.
+	UIBrand string
+}
+
+// UI brands accepted by --ui-brand / UI_BRAND.
+const (
+	UIBrandDefault = "default"
+	UIBrandLufox   = "lufox"
+)
+
+// parseUIBrand accepts the brand names case-insensitively, with "" as the
+// default, and rejects anything else so a typo fails at startup instead of
+// silently showing the stock look.
+func parseUIBrand(raw string) (string, error) {
+	switch v := strings.ToLower(strings.TrimSpace(raw)); v {
+	case "", UIBrandDefault:
+		return UIBrandDefault, nil
+	case UIBrandLufox:
+		return UIBrandLufox, nil
+	default:
+		return "", ValidationError{Field: "ui-brand", Message: "must be \"default\" or \"lufox\", got \"" + raw + "\""}
+	}
 }
 
 // ValidationError represents a configuration validation error.
@@ -455,6 +479,10 @@ func Parse() (*Opts, error) {
 			"Timeout for establishing new LDAP server connections (TCP + TLS).")
 		fPoolAcquireTimeout = flag.Duration("pool-acquire-timeout", poolAcquireTimeout,
 			"Timeout for acquiring a connection from the pool.")
+
+		fUIBrand = flag.String("ui-brand", envStringOrDefault("UI_BRAND", UIBrandDefault),
+			"Look of the web UI: default, or lufox for the Lufox Digital preset "+
+				"(Lufox colours, fonts, logo, icons and legal footer).")
 	)
 
 	if !flag.Parsed() {
@@ -484,6 +512,11 @@ func Parse() (*Opts, error) {
 	}
 
 	trustedProxies, err := parseTrustedProxies(*fTrustedProxies)
+	if err != nil {
+		return nil, err
+	}
+
+	uiBrand, err := parseUIBrand(*fUIBrand)
 	if err != nil {
 		return nil, err
 	}
@@ -555,5 +588,7 @@ func Parse() (*Opts, error) {
 		PoolHealthCheckInterval: *fPoolHealthCheckInterval,
 		PoolConnectionTimeout:   *fPoolConnectionTimeout,
 		PoolAcquireTimeout:      *fPoolAcquireTimeout,
+
+		UIBrand: uiBrand,
 	}, nil
 }
