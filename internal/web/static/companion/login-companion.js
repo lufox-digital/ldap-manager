@@ -274,7 +274,7 @@ export class LoginCompanion extends HTMLElement {
     return { action: this._actionAmount, actionAge, windup, brace, waveAge, wave };
   }
 
-  /** Expression state and the celebration burst that follows a successful login. */
+  /** Expression state and the celebration burst that starts when the state becomes happy. */
   _moodPose(staticPose, t) {
     const keyholder = this._character === 'keyholder';
     const thinking = this._state === 'thinking';
