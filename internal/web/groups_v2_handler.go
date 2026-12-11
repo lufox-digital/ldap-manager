@@ -196,12 +196,7 @@ func collectDescendantDNs(self *ldap.Group, allGroups []ldap.Group) []string {
 	}
 
 	visited := map[string]struct{}{self.DN(): {}}
-	queue := make([]string, 0)
-	for _, m := range self.Members {
-		if _, ok := byDN[m]; ok {
-			queue = append(queue, m)
-		}
-	}
+	queue := memberGroupDNs(self.Members, byDN)
 
 	for depth := 0; depth < 32 && len(queue) > 0; depth++ {
 		next := make([]string, 0)
@@ -214,11 +209,7 @@ func collectDescendantDNs(self *ldap.Group, allGroups []ldap.Group) []string {
 			visited[dn] = struct{}{}
 
 			if g, ok := byDN[dn]; ok {
-				for _, m := range g.Members {
-					if _, isGroup := byDN[m]; isGroup {
-						next = append(next, m)
-					}
-				}
+				next = append(next, memberGroupDNs(g.Members, byDN)...)
 			}
 		}
 
@@ -227,11 +218,22 @@ func collectDescendantDNs(self *ldap.Group, allGroups []ldap.Group) []string {
 
 	out := make([]string, 0, len(visited))
 	for dn := range visited {
-		if dn == self.DN() {
-			continue
+		if dn != self.DN() {
+			out = append(out, dn)
 		}
+	}
 
-		out = append(out, dn)
+	return out
+}
+
+// memberGroupDNs returns the members that are themselves groups in byDN,
+// in their original order.
+func memberGroupDNs(members []string, byDN map[string]*ldap.Group) []string {
+	out := make([]string, 0)
+	for _, m := range members {
+		if _, isGroup := byDN[m]; isGroup {
+			out = append(out, m)
+		}
 	}
 
 	return out
@@ -285,22 +287,7 @@ func (a *App) handleGroupsV2(c fiber.Ctx) error {
 	filterQS := templates.GroupsFilterQS(ouFilter, memberDN)
 
 	if currentView == "graph" {
-		members := make([]ldap.User, 0)
-		computers := make([]ldap.Computer, 0)
-		seenMember := make(map[string]struct{})
-		for _, g := range groups {
-			for _, mDN := range g.Members {
-				if _, dup := seenMember[mDN]; dup {
-					continue
-				}
-				seenMember[mDN] = struct{}{}
-				if u, ok := dir.Users.FindByDN(mDN); ok {
-					members = append(members, *u)
-				} else if comp, ok := dir.Computers.FindByDN(mDN); ok {
-					computers = append(computers, *comp)
-				}
-			}
-		}
+		members, computers := groupsListGraphMembers(dir, groups)
 		data := dir.BuildListGraph(members, computers)
 		vm := templates.GraphPageVM{Data: data, BackHref: "/groups", FocusLabel: "Groups", FilterQS: filterQS}
 
@@ -327,6 +314,33 @@ func (a *App) handleGroupsV2(c fiber.Ctx) error {
 		a.takeFlash(c), a.paletteContextFor(dir, viewerDN),
 		currentView, a.GetCSRFToken(c),
 	).Render(c.Context(), c.Response().BodyWriter())
+}
+
+// groupsListGraphMembers resolves the members of groups, each DN once in
+// first-seen order, into the users and computers the list graph shows.
+// Members found in neither cache (nested groups, stale DNs) are skipped.
+func groupsListGraphMembers(dir *ldap_cache.Manager, groups []ldap.Group) ([]ldap.User, []ldap.Computer) {
+	members := make([]ldap.User, 0)
+	computers := make([]ldap.Computer, 0)
+	seenMember := make(map[string]struct{})
+
+	for _, g := range groups {
+		for _, mDN := range g.Members {
+			if _, dup := seenMember[mDN]; dup {
+				continue
+			}
+
+			seenMember[mDN] = struct{}{}
+
+			if u, ok := dir.Users.FindByDN(mDN); ok {
+				members = append(members, *u)
+			} else if comp, ok := dir.Computers.FindByDN(mDN); ok {
+				computers = append(computers, *comp)
+			}
+		}
+	}
+
+	return members, computers
 }
 
 // filterGroupsByMember narrows to groups that list the given user DN in
