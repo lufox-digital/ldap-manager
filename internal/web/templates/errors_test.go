@@ -45,7 +45,7 @@ func TestFiveHundredHidesInternalError(t *testing.T) {
 // top bar and gets plain words instead of "CSRF".
 func TestFormExpiredKeepsTopBar(t *testing.T) {
 	html := renderA11y(t, FormExpired(true))
-	if !strings.Contains(html, `class="topnav`) || !strings.Contains(html, "Reload the page and try again.") {
+	if !strings.Contains(html, `class="topnav`) || !strings.Contains(html, "Open the form again from its page and send it once more.") {
 		t.Error("expired-form page for a signed-in visitor lacks the top bar or the instruction")
 	}
 	if strings.Contains(html, "CSRF") {

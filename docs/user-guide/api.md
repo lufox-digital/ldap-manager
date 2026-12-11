@@ -356,9 +356,10 @@ Custom 404 page for unmatched routes.
 #### 403 Forbidden (form token)
 
 A form sent without a valid CSRF token, usually one left open longer than the token's one-hour idle timeout, gets the
-page "The form has expired" with the instruction to reload. A signed-in visitor keeps the top bar. When the browser
+page "The form has expired" with the instruction to open the form again from its page (reloading the error page
+would send the same stale token again). A signed-in visitor keeps the top bar. When the browser
 withheld the cookies because they are HTTPS-only (`COOKIE_SECURE=true`) and the page came over plain HTTP, the page
-says so instead, since reloading cannot help.
+says so instead, since a fresh form cannot help there.
 
 #### 500 Internal Server Error
 

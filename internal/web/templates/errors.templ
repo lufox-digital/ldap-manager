@@ -65,7 +65,7 @@ templ CookiesWithheld() {
 // FormExpired answers a form whose CSRF token is missing or no longer valid
 // (HTTP 403), for example one left open past the token's idle timeout.
 templ FormExpired(signedIn bool) {
-	@ErrorPage(ErrorPageVM{Status: 403, Title: "The form has expired", Message: "Reload the page and try again.", SignedIn: signedIn})
+	@ErrorPage(ErrorPageVM{Status: 403, Title: "The form has expired", Message: "Open the form again from its page and send it once more.", SignedIn: signedIn})
 }
 
 // FiveHundred never shows the underlying error: internal details stay in
