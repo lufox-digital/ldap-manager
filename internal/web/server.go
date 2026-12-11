@@ -133,9 +133,12 @@ func createSessionStore(opts *options.Opts) *session.Store {
 func createFiberApp(opts *options.Opts) *fiber.App {
 	f := fiber.New(fiber.Config{
 		AppName:      "ldap-manager",
-		BodyLimit:    4 * 1024,
+		BodyLimit:    bodyLimit,
 		ErrorHandler: handle500,
-		TrustProxy:   true,
+		// Oversized bodies reach rejectOversizedBody instead of being
+		// refused while the headers are read; see there.
+		StreamRequestBody: true,
+		TrustProxy:        true,
 		TrustProxyConfig: fiber.TrustProxyConfig{
 			Proxies: opts.TrustedProxies,
 		},
@@ -144,6 +147,10 @@ func createFiberApp(opts *options.Opts) *fiber.App {
 	setupMiddleware(f)
 
 	f.Use(brandMiddleware(templates.Brand(opts.UIBrand)))
+
+	// After brandMiddleware, so the 413 page carries the operator's brand,
+	// and before every middleware or handler that reads the body.
+	f.Use(rejectOversizedBody)
 
 	return f
 }
