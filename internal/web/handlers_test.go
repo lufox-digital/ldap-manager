@@ -361,7 +361,7 @@ func TestRequireAuthMiddleware(t *testing.T) {
 	app, _ := setupTestApp()
 
 	t.Run("blocks access without session", func(t *testing.T) {
-		expectUnauthenticatedRedirect(t, app, "/users")
+		testRedirectToLogin(t, app, "/users")
 	})
 
 	routeGroups := []struct {
@@ -386,26 +386,11 @@ func TestRequireAuthMiddleware(t *testing.T) {
 		t.Run(rg.name, func(t *testing.T) {
 			for _, path := range rg.paths {
 				t.Run(path, func(t *testing.T) {
-					expectUnauthenticatedRedirect(t, app, path)
+					testRedirectToLogin(t, app, path)
 				})
 			}
 		})
 	}
-}
-
-// expectUnauthenticatedRedirect requests path without a session and expects
-// the redirect to the login page.
-func expectUnauthenticatedRedirect(t *testing.T, app *App, path string) {
-	t.Helper()
-
-	req := httptest.NewRequestWithContext(context.Background(), "GET", path, http.NoBody)
-	resp, err := app.fiber.Test(req)
-	if err != nil {
-		t.Fatalf("Request failed: %v", err)
-	}
-	defer closeHTTPResponse(t, resp)
-
-	assertHTTPRedirect(t, resp)
 }
 
 // Test the standalone filter functions
