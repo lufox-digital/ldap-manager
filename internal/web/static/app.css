@@ -872,7 +872,7 @@ a.home__quick-card:focus-visible .home__quick-card-arrow {
 
 .home__server-kv dd {
     margin: 0;
-    word-break: break-word;
+    overflow-wrap: anywhere;
     font-family: var(--font-mono);
     font-size: 0.8125rem;
 }
@@ -1840,7 +1840,7 @@ input[type="text"].list-page__search {
     font-size: 1.125rem;
     font-weight: 600;
     letter-spacing: -0.01em;
-    word-break: break-word;
+    overflow-wrap: anywhere;
 }
 
 .drawer__sub {
@@ -1886,7 +1886,7 @@ input[type="text"].list-page__search {
 
 .drawer__kv dt { color: var(--fg-muted); }
 
-.drawer__kv dd { margin: 0; word-break: break-word; }
+.drawer__kv dd { margin: 0; overflow-wrap: anywhere; }
 
 /* Links inside drawer attribute values: override Pico's default link color
  * so contrast on var(--bg-subtle) meets AAA enhanced thresholds (7:1). */
