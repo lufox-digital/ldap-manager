@@ -1,6 +1,8 @@
 package web
 
 import (
+	"strings"
+
 	"github.com/gofiber/fiber/v3"
 	ldap "github.com/netresearch/simple-ldap-go"
 	"github.com/rs/zerolog/log"
@@ -12,6 +14,10 @@ import (
 // are a member of the configured admin group. The group covers OpenLDAP, which
 // has no adminCount, so a deployment there must set --admin-group to grant
 // anyone access; without it, isAdmin is false for everyone on OpenLDAP.
+//
+// Membership counts when either side records it: the viewer's memberOf, or
+// the admin group's member list. OpenLDAP fills memberOf only with the
+// memberof overlay, so without it the group's member list is the only record.
 //
 // It reads the viewer from the background cache. When no service account is
 // configured the cache is nil and there is no way to resolve membership, so
@@ -28,7 +34,30 @@ func (a *App) isAdmin(userDN string) bool {
 		return false
 	}
 
-	return a.userIsAdmin(user)
+	return a.userIsAdmin(user) || a.adminGroupListsMember(userDN)
+}
+
+// adminGroupListsMember reports whether the configured admin group's member
+// list, as cached, names userDN. DNs compare case-insensitively, as
+// ldap.User.IsMemberOf does for the memberOf side.
+func (a *App) adminGroupListsMember(userDN string) bool {
+	if a.adminGroupDN == "" {
+		return false
+	}
+
+	for _, g := range a.ldapCache.FindGroups() {
+		if !strings.EqualFold(g.DN(), a.adminGroupDN) {
+			continue
+		}
+
+		for _, member := range g.Members {
+			if strings.EqualFold(member, userDN) {
+				return true
+			}
+		}
+	}
+
+	return false
 }
 
 // userIsAdmin is the pure admin decision for a resolved user: AD's adminCount
