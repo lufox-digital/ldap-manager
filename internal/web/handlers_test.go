@@ -361,75 +361,51 @@ func TestRequireAuthMiddleware(t *testing.T) {
 	app, _ := setupTestApp()
 
 	t.Run("blocks access without session", func(t *testing.T) {
-		req := httptest.NewRequestWithContext(context.Background(), "GET", "/users", http.NoBody)
-		resp, err := app.fiber.Test(req)
-		if err != nil {
-			t.Fatalf("Request failed: %v", err)
-		}
-		defer closeHTTPResponse(t, resp)
-
-		assertHTTPRedirect(t, resp)
+		expectUnauthenticatedRedirect(t, app, "/users")
 	})
 
-	t.Run("applies to all protected user routes", func(t *testing.T) {
-		protectedPaths := []string{
+	routeGroups := []struct {
+		name  string
+		paths []string
+	}{
+		{"applies to all protected user routes", []string{
 			"/users",
 			"/users/" + url.PathEscape("cn=test,ou=users,dc=example,dc=com"),
-		}
-
-		for _, path := range protectedPaths {
-			t.Run(path, func(t *testing.T) {
-				req := httptest.NewRequestWithContext(context.Background(), "GET", path, http.NoBody)
-				resp, err := app.fiber.Test(req)
-				if err != nil {
-					t.Fatalf("Request failed: %v", err)
-				}
-				defer closeHTTPResponse(t, resp)
-
-				assertHTTPRedirect(t, resp)
-			})
-		}
-	})
-
-	t.Run("applies to all protected group routes", func(t *testing.T) {
-		protectedPaths := []string{
+		}},
+		{"applies to all protected group routes", []string{
 			"/groups",
 			"/groups/" + url.PathEscape("cn=admins,ou=groups,dc=example,dc=com"),
-		}
-
-		for _, path := range protectedPaths {
-			t.Run(path, func(t *testing.T) {
-				req := httptest.NewRequestWithContext(context.Background(), "GET", path, http.NoBody)
-				resp, err := app.fiber.Test(req)
-				if err != nil {
-					t.Fatalf("Request failed: %v", err)
-				}
-				defer closeHTTPResponse(t, resp)
-
-				assertHTTPRedirect(t, resp)
-			})
-		}
-	})
-
-	t.Run("applies to all protected computer routes", func(t *testing.T) {
-		protectedPaths := []string{
+		}},
+		{"applies to all protected computer routes", []string{
 			"/computers",
 			"/computers/" + url.PathEscape("cn=workstation-01,ou=computers,dc=example,dc=com"),
-		}
+		}},
+	}
 
-		for _, path := range protectedPaths {
-			t.Run(path, func(t *testing.T) {
-				req := httptest.NewRequestWithContext(context.Background(), "GET", path, http.NoBody)
-				resp, err := app.fiber.Test(req)
-				if err != nil {
-					t.Fatalf("Request failed: %v", err)
-				}
-				defer closeHTTPResponse(t, resp)
+	for _, rg := range routeGroups {
+		t.Run(rg.name, func(t *testing.T) {
+			for _, path := range rg.paths {
+				t.Run(path, func(t *testing.T) {
+					expectUnauthenticatedRedirect(t, app, path)
+				})
+			}
+		})
+	}
+}
 
-				assertHTTPRedirect(t, resp)
-			})
-		}
-	})
+// expectUnauthenticatedRedirect requests path without a session and expects
+// the redirect to the login page.
+func expectUnauthenticatedRedirect(t *testing.T, app *App, path string) {
+	t.Helper()
+
+	req := httptest.NewRequestWithContext(context.Background(), "GET", path, http.NoBody)
+	resp, err := app.fiber.Test(req)
+	if err != nil {
+		t.Fatalf("Request failed: %v", err)
+	}
+	defer closeHTTPResponse(t, resp)
+
+	assertHTTPRedirect(t, resp)
 }
 
 // Test the standalone filter functions
