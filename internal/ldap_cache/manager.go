@@ -458,12 +458,17 @@ func (m *Manager) OnAddUserToGroup(userDN, groupDN string) {
 	})
 
 	m.Groups.update(func(group *ldap.Group) {
-		if group.DN() != groupDN {
-			return
-		}
-
-		if !slices.Contains(group.Members, userDN) {
-			group.Members = append(group.Members, userDN)
+		switch group.DN() {
+		case groupDN:
+			if !slices.Contains(group.Members, userDN) {
+				group.Members = append(group.Members, userDN)
+			}
+		case userDN:
+			// The member is a nested group; directories that fill memberOf
+			// list the new parent there.
+			if !slices.Contains(group.MemberOf, groupDN) {
+				group.MemberOf = append(group.MemberOf, groupDN)
+			}
 		}
 	})
 }
@@ -487,16 +492,12 @@ func (m *Manager) OnRemoveUserFromGroup(userDN, groupDN string) {
 	})
 
 	m.Groups.update(func(group *ldap.Group) {
-		if group.DN() != groupDN {
-			return
-		}
-
-		for idx, member := range group.Members {
-			if member == userDN {
-				group.Members = append(group.Members[:idx], group.Members[idx+1:]...)
-
-				break
-			}
+		switch group.DN() {
+		case groupDN:
+			group.Members = slices.DeleteFunc(group.Members, func(member string) bool { return member == userDN })
+		case userDN:
+			// The member is a nested group; drop the parent from its memberOf.
+			group.MemberOf = slices.DeleteFunc(group.MemberOf, func(parent string) bool { return parent == groupDN })
 		}
 	})
 }
