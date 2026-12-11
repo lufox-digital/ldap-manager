@@ -30,8 +30,9 @@ Screenshots are stored in `docs/assets/` and referenced in `README.md`. Follow t
 
 ### Setting Up Realistic Test Data
 
-**Note:** The development LDAP server may already have pre-seeded test data with users (jsmith, mmueller, etc.) and
-groups. Check if data exists before creating:
+**Note:** The development LDAP server is seeded from `dev/seed.ldif`: the users `admin`, `jdoe` and `jsmith` under
+`ou=People` and the groups `admins` and `developers`. That is too little for screenshots, so add the data below;
+`ldapadd -c` skips the entries the seed already created (`ou=Groups`, `cn=developers`). Check what exists:
 
 ```bash
 docker exec ldap-server ldapsearch -x -H ldap://localhost \
@@ -39,15 +40,14 @@ docker exec ldap-server ldapsearch -x -H ldap://localhost \
   -b "dc=example,dc=local" "(uid=*)" dn
 ```
 
-If users exist, you can skip the data creation steps. The pre-seeded password is `password` for every user except
-`admin`, whose password is `admin`.
+The seeded password is `password` for every user except `admin`, whose password is `admin`.
 
-If the container starts fresh, create realistic test data for better screenshots:
+Add realistic test data for better screenshots:
 
 #### 1. Create Users OU and Users
 
 ```bash
-cat << 'LDIF' | docker exec -i ldap-server ldapadd -x -H ldap://localhost \
+cat << 'LDIF' | docker exec -i ldap-server ldapadd -c -x -H ldap://localhost \
   -D "cn=admin,dc=example,dc=local" -w admin
 dn: ou=Users,dc=example,dc=local
 objectClass: organizationalUnit
@@ -115,7 +115,7 @@ LDIF
 **Important:** Use `groupOfNames` objectClass (not `posixGroup`) - the `simple-ldap-go` library filters on `(|(objectClass=group)(objectClass=groupOfNames))`.
 
 ```bash
-cat << 'LDIF' | docker exec -i ldap-server ldapadd -x -H ldap://localhost \
+cat << 'LDIF' | docker exec -i ldap-server ldapadd -c -x -H ldap://localhost \
   -D "cn=admin,dc=example,dc=local" -w admin
 dn: ou=Groups,dc=example,dc=local
 objectClass: organizationalUnit
@@ -159,9 +159,10 @@ Use Playwright MCP or browser automation to capture screenshots:
 
 1. **Navigate to the application** (typically `http://localhost:3000`)
 
-2. **Login** with test user credentials:
-   - Username: `jsmith`
-   - Password: `password` <!-- pragma: allowlist secret -->
+2. **Login** as the seeded administrator; `jsmith` now exists under both `ou=People` and `ou=Users`, and the login
+   rejects the ambiguous name:
+   - Username: `admin`
+   - Password: `admin` <!-- pragma: allowlist secret -->
 
 3. **Capture required screenshots:**
 
@@ -200,9 +201,10 @@ After capturing screenshots, ensure `README.md` references them correctly:
 
 #### User group memberships not showing
 
-- OpenLDAP requires the `memberOf` overlay for reverse lookups
-- Groups show members correctly; user pages may show "No groups" without this overlay
-- This is a known limitation of the development OpenLDAP setup
+- The development OpenLDAP has no `memberOf` overlay, so user entries carry no `memberOf` values
+- User detail pages and the `/users?memberOf=` filter read the groups' member lists and are not affected
+- The relationship graph centred on a user or computer shows no groups without the overlay
+  ([#788](https://github.com/lufox-digital/ldap-manager/issues/788))
 
 #### Port conflicts
 
