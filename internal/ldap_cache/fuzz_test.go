@@ -40,8 +40,6 @@ func FuzzCacheFindByDN(f *testing.F) {
 // fuzzFindByDN is the FuzzCacheFindByDN target: lookups on an empty and a
 // one-item cache must not panic and must return consistent results.
 func fuzzFindByDN(t *testing.T, dn string) {
-	t.Helper()
-
 	if !utf8.ValidString(dn) {
 		return // Skip invalid UTF-8
 	}
@@ -270,8 +268,6 @@ func FuzzCacheConcurrent(f *testing.F) {
 // fuzzCacheConcurrent is the FuzzCacheConcurrent target: concurrent writers
 // and readers must leave the cache functional.
 func fuzzCacheConcurrent(t *testing.T, dn, data string, numWriters, numReaders int) {
-	t.Helper()
-
 	if !utf8.ValidString(dn) || !utf8.ValidString(data) {
 		return
 	}

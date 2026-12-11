@@ -124,8 +124,6 @@ func FuzzTemplateCacheConcurrent(f *testing.F) {
 // fuzzTemplateCacheConcurrent is the FuzzTemplateCacheConcurrent target:
 // concurrent writers and readers must leave the cache functional.
 func fuzzTemplateCacheConcurrent(t *testing.T, key, value string, numWriters, numReaders int) {
-	t.Helper()
-
 	// Limit goroutine count
 	numWriters = min(max(numWriters, 1), 20)
 	numReaders = min(max(numReaders, 1), 20)
