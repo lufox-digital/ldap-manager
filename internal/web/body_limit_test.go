@@ -126,8 +126,10 @@ func TestOversizedBodyGetsTheBrandedErrorPage(t *testing.T) {
 		if resp.StatusCode != http.StatusRequestEntityTooLarge {
 			t.Fatalf("status %d, want 413", resp.StatusCode)
 		}
-		if !strings.Contains(page, "Request not accepted") {
-			t.Error("413 page lacks its heading")
+		for _, want := range []string{"Request not accepted", `data-brand="lufox"`} {
+			if !strings.Contains(page, want) {
+				t.Errorf("413 page lacks %q", want)
+			}
 		}
 	})
 }
