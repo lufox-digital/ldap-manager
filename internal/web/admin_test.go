@@ -143,6 +143,9 @@ func TestIsAdmin_MemberListedOnlyInTheAdminGroup(t *testing.T) {
 		adminGroup = "cn=admins,ou=groups,dc=example,dc=com"
 		memberDN   = "uid=admin,ou=people,dc=example,dc=com"
 		otherDN    = "uid=jdoe,ou=people,dc=example,dc=com"
+		// lookalikeDN folds to sysadminDN under Unicode case folding (U+017F).
+		sysadminDN  = "uid=sysadmin,ou=people,dc=example,dc=com"
+		lookalikeDN = "uid=\u017fysadmin,ou=people,dc=example,dc=com"
 	)
 
 	tests := []struct {
@@ -159,6 +162,7 @@ func TestIsAdmin_MemberListedOnlyInTheAdminGroup(t *testing.T) {
 		{"viewer not listed", adminGroup, adminGroup, memberDN, otherDN, false},
 		{"listed only in another group", adminGroup, "cn=other,ou=groups,dc=example,dc=com", memberDN, memberDN, false},
 		{"no admin group configured", "", adminGroup, memberDN, memberDN, false},
+		{"viewer DN equal only under Unicode folding", adminGroup, adminGroup, sysadminDN, lookalikeDN, false},
 	}
 
 	for _, tt := range tests {
@@ -168,6 +172,7 @@ func TestIsAdmin_MemberListedOnlyInTheAdminGroup(t *testing.T) {
 				[]ldap.User{
 					cachetest.NewUserWithDN(memberDN, "admin", "admin", true, nil),
 					cachetest.NewUserWithDN(otherDN, "jdoe", "jdoe", true, nil),
+					cachetest.NewUserWithDN(lookalikeDN, "lookalike", "lookalike", true, nil),
 				},
 				[]ldap.Group{cachetest.NewGroupWithDN(tt.groupDN, "admins", []string{tt.groupMember})},
 				nil)

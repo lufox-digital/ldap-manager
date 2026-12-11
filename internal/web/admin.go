@@ -1,8 +1,6 @@
 package web
 
 import (
-	"strings"
-
 	"github.com/gofiber/fiber/v3"
 	ldap "github.com/netresearch/simple-ldap-go"
 	"github.com/rs/zerolog/log"
@@ -38,8 +36,9 @@ func (a *App) isAdmin(userDN string) bool {
 }
 
 // adminGroupListsMember reports whether the configured admin group's member
-// list, as cached, names userDN. DNs compare case-insensitively, as
-// ldap.User.IsMemberOf does for the memberOf side.
+// list, as cached, names userDN. DNs compare with ASCII case folding only, so
+// a DN that matches only under Unicode folding (U+017F "ſ" for "s", the
+// Kelvin sign for "k") does not count.
 func (a *App) adminGroupListsMember(userDN string) bool {
 	if a.adminGroupDN == "" {
 		return false
@@ -50,7 +49,7 @@ func (a *App) adminGroupListsMember(userDN string) bool {
 	group, found := a.ldapCache.Groups.FindByDN(a.adminGroupDN)
 	if !found {
 		group, found = a.ldapCache.Groups.Find(func(g ldap.Group) bool {
-			return strings.EqualFold(g.DN(), a.adminGroupDN)
+			return equalFoldASCII(g.DN(), a.adminGroupDN)
 		})
 	}
 
@@ -59,7 +58,7 @@ func (a *App) adminGroupListsMember(userDN string) bool {
 	}
 
 	for _, member := range group.Members {
-		if strings.EqualFold(member, userDN) {
+		if equalFoldASCII(member, userDN) {
 			return true
 		}
 	}
@@ -110,4 +109,29 @@ func (a *App) RequireAdmin() fiber.Handler {
 
 		return c.Next()
 	}
+}
+
+// equalFoldASCII reports whether a and b are equal when ASCII letters are
+// compared case-insensitively; every other byte must match exactly.
+func equalFoldASCII(a, b string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+
+	for i := range len(a) {
+		ca, cb := a[i], b[i]
+		if 'A' <= ca && ca <= 'Z' {
+			ca += 'a' - 'A'
+		}
+
+		if 'A' <= cb && cb <= 'Z' {
+			cb += 'a' - 'A'
+		}
+
+		if ca != cb {
+			return false
+		}
+	}
+
+	return true
 }
