@@ -34,7 +34,7 @@ form?.addEventListener('submit', event => {
     releasing = true;
     form.removeAttribute('aria-busy');
     try {
-      if (submitter && submitter.form === form) form.requestSubmit(submitter);
+      if (submitter?.form === form) form.requestSubmit(submitter);
       else form.requestSubmit();
     } finally {
       releasing = false;

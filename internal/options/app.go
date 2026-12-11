@@ -172,6 +172,10 @@ func (o *Opts) LDAPPoolConfig() *ldap.PoolConfig {
 	return pool
 }
 
+// trustedProxiesFlag names the --trusted-proxies flag; validation errors carry
+// it as their field.
+const trustedProxiesFlag = "trusted-proxies"
+
 // DefaultTrustedProxies is the trust list used when none is configured:
 // loopback plus the Docker bridge range, which is where a sidecar TLS
 // terminator sits.
@@ -182,7 +186,7 @@ var DefaultTrustedProxies = []string{"127.0.0.0/8", "::1/128", "172.16.0.0/12"}
 // what was intended or matches nothing at all.
 func errIPv4Mapped(entry, plain string) error {
 	return ValidationError{
-		Field: "trusted-proxies",
+		Field: trustedProxiesFlag,
 		Message: fmt.Sprintf(
 			"%q is an IPv4-mapped IPv6 entry, which does not mean what it looks like; write %q instead",
 			entry, plain),
@@ -224,7 +228,7 @@ func parseTrustedProxies(raw string) ([]string, error) {
 			addr, addrErr := netip.ParseAddr(trimmed)
 			if addrErr != nil {
 				return nil, ValidationError{
-					Field:   "trusted-proxies",
+					Field:   trustedProxiesFlag,
 					Message: fmt.Sprintf("%q is neither an IP address nor a CIDR range", trimmed),
 				}
 			}
@@ -254,7 +258,7 @@ func parseTrustedProxies(raw string) ([]string, error) {
 
 	if len(proxies) == 0 {
 		return nil, ValidationError{
-			Field:   "trusted-proxies",
+			Field:   trustedProxiesFlag,
 			Message: "the list is empty; name at least one IP address or CIDR range",
 		}
 	}
@@ -440,7 +444,7 @@ func Parse() (*Opts, error) {
 			"Require HTTPS for session and CSRF cookies. "+
 				"Set to false only for HTTP-only environments. Defaults to true for security.")
 
-		fTrustedProxies = flag.String("trusted-proxies",
+		fTrustedProxies = flag.String(trustedProxiesFlag,
 			envStringOrDefault("TRUSTED_PROXIES", strings.Join(DefaultTrustedProxies, ",")),
 			"Comma-separated IP addresses or CIDR ranges whose X-Forwarded-* headers are believed. "+
 				"Name the TLS terminator in front of the app; a proxy outside this list leaves the app "+
