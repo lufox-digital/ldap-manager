@@ -476,7 +476,7 @@ services:
 LDAP Manager reads the complete list of users, groups and computers below `LDAP_BASE_DN`. It reads them twice: the
 service account (`LDAP_READONLY_USER`) fills the background cache, and every signed-in user reads the lists with their
 own credentials for the pages they see. A directory server limits how many entries one search may return. When a list
-is larger than that limit, every page that shows a list answers **503 Service Unavailable**, and the log names the cause
+is larger than that limit, every page behind the sign-in answers **503 Service Unavailable**, and the log names the cause
 (lines from a development directory with 603 users, timestamps and colour codes removed):
 
 ```text
