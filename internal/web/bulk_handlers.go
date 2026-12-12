@@ -101,6 +101,13 @@ func bulkRedirectAfter(c fiber.Ctx, fallbackList string, dropPanel bool) string 
 	return path + "?" + q.Encode()
 }
 
+// redirectToList answers a membership bulk action with a 303 back to the
+// list page listPath, keeping the Referer's path and query string as
+// bulkRedirectAfter allows (the panel stays open).
+func redirectToList(c fiber.Ctx, listPath string) error {
+	return c.Redirect().Status(fiber.StatusSeeOther).To(bulkRedirectAfter(c, listPath, false))
+}
+
 // List pages the bulk handlers redirect back to.
 const (
 	usersListPath     = "/users"
@@ -224,7 +231,7 @@ func (a *App) bulkAddToGroup(c fiber.Ctx) error {
 
 	targets := collectTargetDNs(c)
 	if len(targets) == 0 {
-		return c.Redirect().Status(fiber.StatusSeeOther).To(bulkRedirectAfter(c, usersListPath, false))
+		return redirectToList(c, usersListPath)
 	}
 
 	client, err := a.getUserLDAP(c)
@@ -256,7 +263,7 @@ func (a *App) bulkAddToGroup(c fiber.Ctx) error {
 		Str("group", groupDN).
 		Msg("bulk add-to-group complete")
 
-	return c.Redirect().Status(fiber.StatusSeeOther).To(bulkRedirectAfter(c, usersListPath, false))
+	return redirectToList(c, usersListPath)
 }
 
 // bulkRemoveFromGroup removes each user in target_dn[] from the group_dn.
@@ -272,7 +279,7 @@ func (a *App) bulkRemoveFromGroup(c fiber.Ctx) error {
 
 	targets := collectTargetDNs(c)
 	if len(targets) == 0 {
-		return c.Redirect().Status(fiber.StatusSeeOther).To(bulkRedirectAfter(c, usersListPath, false))
+		return redirectToList(c, usersListPath)
 	}
 
 	client, err := a.getUserLDAP(c)
@@ -304,7 +311,7 @@ func (a *App) bulkRemoveFromGroup(c fiber.Ctx) error {
 		Str("group", groupDN).
 		Msg("bulk remove-from-group complete")
 
-	return c.Redirect().Status(fiber.StatusSeeOther).To(bulkRedirectAfter(c, usersListPath, false))
+	return redirectToList(c, usersListPath)
 }
 
 // bulkDeleteUsers deletes each user in target_dn[]. Per-entry failures
@@ -593,7 +600,7 @@ func (a *App) bulkAddMembersToGroups(c fiber.Ctx) error {
 
 	targets := collectTargetDNs(c)
 	if len(targets) == 0 {
-		return c.Redirect().Status(fiber.StatusSeeOther).To(bulkRedirectAfter(c, groupsListPath, false))
+		return redirectToList(c, groupsListPath)
 	}
 
 	client, err := a.getUserLDAP(c)
@@ -625,7 +632,7 @@ func (a *App) bulkAddMembersToGroups(c fiber.Ctx) error {
 		Str("user", userDN).
 		Msg("bulk add-members complete")
 
-	return c.Redirect().Status(fiber.StatusSeeOther).To(bulkRedirectAfter(c, groupsListPath, false))
+	return redirectToList(c, groupsListPath)
 }
 
 // collectTargetDNs extracts the target_dn[] list from both URL-encoded
