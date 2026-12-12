@@ -714,25 +714,62 @@ func PopulateUsersForGroupFromData(
 // names it, each DN once. OpenLDAP fills memberOf only with the memberof
 // overlay; the parents' member lists record the nesting on every directory.
 func ParentGroupDNs(group *ldap.Group, allGroups []ldap.Group) []string {
-	seen := make(map[string]struct{}, len(group.MemberOf))
-	out := make([]string, 0, len(group.MemberOf))
+	return MemberGroupDNs(group.DN(), group.MemberOf, allGroups)
+}
 
-	add := func(dn string) {
-		if _, dup := seen[dn]; dup {
-			return
-		}
-
-		seen[dn] = struct{}{}
-		out = append(out, dn)
-	}
-
-	for _, dn := range group.MemberOf {
-		add(dn)
-	}
+// MemberGroupDNs returns the DNs of the groups the entry dn belongs to: its
+// memberOf values, then every group in allGroups whose member list names
+// dn, each DN once. Both sources are read because each can miss
+// memberships the other records: OpenLDAP fills memberOf only with the
+// memberof overlay, and Active Directory returns the member list of a group
+// above its MaxValRange limit only in ranged parts that are not read.
+func MemberGroupDNs(dn string, memberOf []string, allGroups []ldap.Group) []string {
+	var fromLists []string
 
 	for i := range allGroups {
-		if slices.Contains(allGroups[i].Members, group.DN()) {
-			add(allGroups[i].DN())
+		if slices.Contains(allGroups[i].Members, dn) {
+			fromLists = append(fromLists, allGroups[i].DN())
+		}
+	}
+
+	return unionDNs(memberOf, fromLists)
+}
+
+// memberGroupIndex maps each member DN to the DNs of the groups whose member
+// list names it, in the order of groups. Graph builds look up many entries
+// against one group list, so they build it once instead of scanning every
+// group per entry.
+func memberGroupIndex(groups []ldap.Group) map[string][]string {
+	idx := make(map[string][]string)
+
+	for i := range groups {
+		groupDN := groups[i].DN()
+		for _, memberDN := range groups[i].Members {
+			idx[memberDN] = append(idx[memberDN], groupDN)
+		}
+	}
+
+	return idx
+}
+
+// memberGroupDNs is MemberGroupDNs against a prebuilt memberGroupIndex.
+func memberGroupDNs(dn string, memberOf []string, idx map[string][]string) []string {
+	return unionDNs(memberOf, idx[dn])
+}
+
+// unionDNs returns memberOf followed by fromLists, each DN once.
+func unionDNs(memberOf, fromLists []string) []string {
+	seen := make(map[string]struct{}, len(memberOf)+len(fromLists))
+	out := make([]string, 0, len(memberOf)+len(fromLists))
+
+	for _, list := range [][]string{memberOf, fromLists} {
+		for _, groupDN := range list {
+			if _, dup := seen[groupDN]; dup {
+				continue
+			}
+
+			seen[groupDN] = struct{}{}
+			out = append(out, groupDN)
 		}
 	}
 
