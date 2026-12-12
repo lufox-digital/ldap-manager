@@ -77,6 +77,10 @@ type GraphData struct {
 	Nodes    []Node   `json:"nodes"`
 	Edges    []Edge   `json:"edges"`
 	Overflow Overflow `json:"overflow"`
+
+	// edgeIndex holds the first edgeIndexed entries of Edges for hasEdge.
+	edgeIndex   map[Edge]struct{}
+	edgeIndexed int
 }
 
 // ErrGraphNotFound is returned when BuildGraph is asked for a DN not
@@ -742,14 +746,24 @@ func addContainedChild(data *GraphData, seen map[string]int, ouDN string, child 
 	data.Edges = append(data.Edges, Edge{Source: ouDN, Target: child.DN, Kind: EdgeContains})
 }
 
+// hasEdge reports whether data.Edges holds e. The builders only append to
+// data.Edges, so the index catches up with the appended tail instead of
+// scanning every edge per call; a member shared by many groups would make
+// that scan quadratic.
 func hasEdge(data *GraphData, e Edge) bool {
-	for _, existing := range data.Edges {
-		if existing.Source == e.Source && existing.Target == e.Target && existing.Kind == e.Kind {
-			return true
-		}
+	if data.edgeIndex == nil || data.edgeIndexed > len(data.Edges) {
+		data.edgeIndex = make(map[Edge]struct{}, len(data.Edges))
+		data.edgeIndexed = 0
 	}
 
-	return false
+	for _, existing := range data.Edges[data.edgeIndexed:] {
+		data.edgeIndex[existing] = struct{}{}
+	}
+
+	data.edgeIndexed = len(data.Edges)
+	_, ok := data.edgeIndex[e]
+
+	return ok
 }
 
 func applyCaps(data *GraphData) {
@@ -787,6 +801,7 @@ func applyCaps(data *GraphData) {
 
 	data.Nodes = kept
 	data.Edges = edgesWithin(data.Edges, kept)
+	data.edgeIndex, data.edgeIndexed = nil, 0
 	data.Overflow = Overflow{
 		Truncated: truncated,
 		Rendered:  len(kept),
