@@ -114,6 +114,21 @@
     return bar;
   }
 
+  // The bar is fixed over the bottom of the page and wraps onto several
+  // rows on a narrow screen. The lists scroll inside .list-rows, which
+  // pads its end by --bulk-bar-space so the last rows stay reachable
+  // above the bar.
+  function reserveBarSpace() {
+    if (!bar) return;
+    var h = bar.hidden ? 0 : bar.offsetHeight;
+    document.documentElement.style.setProperty(
+      "--bulk-bar-space",
+      h ? "calc(" + h + "px + 1.5rem)" : "0px"
+    );
+  }
+
+  window.addEventListener("resize", reserveBarSpace);
+
   function updateBar() {
     ensureBar();
     var n = selected.size;
@@ -124,6 +139,7 @@
       countEl.textContent =
         n + " " + (n === 1 ? noun : noun + "s") + " selected";
     }
+    reserveBarSpace();
   }
 
   function clearSelection() {
