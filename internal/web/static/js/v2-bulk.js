@@ -5,9 +5,11 @@
  *   - data-bulk checkboxes → maintain a Set of selected DNs.
  *   - Floating .bulk-bar → shows count + scope-appropriate action buttons.
  *   - Actions per scope:
- *       users:     Add to group…, Remove from group…, Delete, Cancel
+ *       users:     Add to group…, Remove from group…, Disable, Delete, Cancel
  *       groups:    Add members…, Delete, Cancel
  *       computers: Disable, Delete, Cancel
+ *     Disable only on Active Directory, where the list template sets
+ *     `data-bulk-disable` on <main> (issue #796).
  *
  * The scope comes from `[data-bulk-scope]` on <main> (emitted by the list
  * templates). If no scope is declared we fall back to the users action set —
@@ -39,6 +41,12 @@
     return "user";
   }
 
+  // Disable exists only on Active Directory; the server refuses it on
+  // any other directory, so the bar does not offer it there.
+  function disableAvailable() {
+    return document.querySelector("main[data-bulk-disable]") !== null;
+  }
+
   function buildActions(currentScope) {
     if (currentScope === "groups") {
       return [
@@ -46,18 +54,24 @@
         { label: "Delete groups", onClick: openDeleteGroups, danger: true },
       ];
     }
+    var actions;
     if (currentScope === "computers") {
-      return [
-        { label: "Disable", onClick: openDisableComputers, danger: true },
-        { label: "Delete", onClick: openDeleteComputers, danger: true },
-      ];
+      actions = [];
+      if (disableAvailable()) {
+        actions.push({ label: "Disable", onClick: openDisableComputers, danger: true });
+      }
+      actions.push({ label: "Delete", onClick: openDeleteComputers, danger: true });
+      return actions;
     }
-    return [
+    actions = [
       { label: "Add to group\u2026", onClick: openAddToGroup, danger: false },
       { label: "Remove from group\u2026", onClick: openRemoveFromGroup, danger: false },
-      { label: "Disable", onClick: openDisableUsers, danger: true },
-      { label: "Delete", onClick: openDeleteUsers, danger: true },
     ];
+    if (disableAvailable()) {
+      actions.push({ label: "Disable", onClick: openDisableUsers, danger: true });
+    }
+    actions.push({ label: "Delete", onClick: openDeleteUsers, danger: true });
+    return actions;
   }
 
   function ensureBar() {
@@ -207,18 +221,13 @@
     if (selected.size === 0) return;
 
     // Disable flips the AD userAccountControl ACCOUNTDISABLE bit (0x2)
-    // via simple-ldap-go v1.12's DisableUserContext. The endpoint is
-    // gated on a.ldapConfig.IsActiveDirectory in the Go handler; the
-    // client can't detect the backend from here, so the prompt says
-    // "only on Active Directory" rather than pretending it works
-    // everywhere. On OpenLDAP the POST returns 501 with the
-    // bulkNotImplementedMessage contract.
+    // via simple-ldap-go's DisableUserContext. The bar offers it only on
+    // Active Directory (see disableAvailable).
     if (
       !window.confirm(
         "Disable " +
           selected.size +
-          " user(s)? Accounts can be re-enabled later. " +
-          "(Active Directory only — returns 501 on OpenLDAP.)"
+          " user(s)? Accounts can be re-enabled later."
       )
     )
       return;
@@ -277,15 +286,8 @@
   function openDisableComputers() {
     if (selected.size === 0) return;
 
-    // See openDisableUsers for the AD-only rationale.
-    if (
-      !window.confirm(
-        "Disable " +
-          selected.size +
-          " computer(s)? " +
-          "(Active Directory only — returns 501 on OpenLDAP.)"
-      )
-    )
+    // Offered only on Active Directory, like openDisableUsers.
+    if (!window.confirm("Disable " + selected.size + " computer(s)?"))
       return;
 
     submitForm("/computers/bulk?action=disable", null);

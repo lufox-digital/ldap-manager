@@ -32,6 +32,9 @@ templ ComputersListV2(computers []ldap.Computer, ouFilter string, ous []string, 
 				data-bulk-scope="computers"
 				data-csrf={ csrfToken }
 			}
+			if directoryWritesAllowed(ctx) && directoryIsActiveDirectory(ctx) {
+				data-bulk-disable
+			}
 		>
 			<header class="list-page__head">
 				<div class="list-page__head-titles">

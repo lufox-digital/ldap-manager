@@ -64,6 +64,9 @@ func (a *App) RequireAuth() fiber.Handler {
 		if a.readOnlyMode {
 			c.SetContext(templates.WithReadOnlyMode(c.Context()))
 		}
+		if a.ldapConfig.IsActiveDirectory {
+			c.SetContext(templates.WithActiveDirectory(c.Context()))
+		}
 
 		return c.Next()
 	}

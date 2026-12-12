@@ -1,6 +1,7 @@
 package web
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -190,20 +191,20 @@ func TestBulkHandler_Computers_DeleteDispatches(t *testing.T) {
 	}
 }
 
-// TestBulkHandler_Computers_DisableStubbedOnNonAD verifies the disable
-// action on /computers/bulk returns 501 on non-AD directories (where
-// userAccountControl doesn't exist). The default test config has
-// IsActiveDirectory=false, so the handler's AD gate falls through to
-// bulkNotImplemented. AD deployments dispatch to bulkDisableComputers
-// instead — covered by the AD-gated test below.
-func TestBulkHandler_Computers_DisableStubbedOnNonAD(t *testing.T) {
+// postBulkDisable POSTs ?action=disable for one target to the bulk
+// endpoint of kind ("users" or "computers") with the directory flagged as
+// Active Directory or not, and returns the status and body.
+func postBulkDisable(t *testing.T, kind string, isAD bool) (int, string) {
+	t.Helper()
+
 	app, store := setupFullTestApp(t)
+	app.ldapConfig.IsActiveDirectory = isAD
 
 	cookies := createAuthSession(t, app, store)
 
-	form := url.Values{"target_dn": {"cn=pc1,dc=test"}}
+	form := url.Values{"target_dn": {"cn=t1,dc=test"}}
 	req := httptest.NewRequest(http.MethodPost,
-		"/computers/bulk?action=disable",
+		"/"+kind+"/bulk?action=disable",
 		strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
@@ -213,110 +214,48 @@ func TestBulkHandler_Computers_DisableStubbedOnNonAD(t *testing.T) {
 
 	resp, err := app.fiber.Test(req)
 	if err != nil {
-		t.Fatalf("computers/bulk POST: %v", err)
+		t.Fatalf("%s/bulk POST: %v", kind, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	if resp.StatusCode != http.StatusNotImplemented {
-		t.Fatalf("expected 501, got %d", resp.StatusCode)
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read %s/bulk body: %v", kind, err)
 	}
+
+	return resp.StatusCode, string(body)
 }
 
-// TestBulkHandler_Users_DisableStubbedOnNonAD verifies disable on
-// /users/bulk still returns 501 when IsActiveDirectory is false
-// (the default test harness). The AD path is tested separately.
-func TestBulkHandler_Users_DisableStubbedOnNonAD(t *testing.T) {
-	app, store := setupFullTestApp(t)
+// TestBulkHandler_DisableActiveDirectoryOnly pins the AD gate of the bulk
+// disable action (issue #796). A directory that is not Active Directory has
+// no userAccountControl to flip, so the action answers 403 with an
+// explanation, the status requireDirectoryWrites uses for a write the
+// deployment does not allow. The body check keeps a CSRF 403 from passing
+// as the refusal. On AD the request reaches bulkDisableUsers /
+// bulkDisableComputers (where getUserLDAP fails against the mock server).
+func TestBulkHandler_DisableActiveDirectoryOnly(t *testing.T) {
+	for _, kind := range []string{"users", "computers"} {
+		t.Run(kind+" refused on non-AD", func(t *testing.T) {
+			status, body := postBulkDisable(t, kind, false)
 
-	cookies := createAuthSession(t, app, store)
+			if status != http.StatusForbidden {
+				t.Fatalf("expected 403, got %d", status)
+			}
+			if !strings.Contains(body, activeDirectoryOnlyMessage) {
+				t.Fatalf("expected body to explain the AD-only limit, got %q", body)
+			}
+		})
 
-	form := url.Values{"target_dn": {"cn=u1,dc=test"}}
-	req := httptest.NewRequest(http.MethodPost,
-		"/users/bulk?action=disable",
-		strings.NewReader(form.Encode()))
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		t.Run(kind+" dispatched on AD", func(t *testing.T) {
+			status, body := postBulkDisable(t, kind, true)
 
-	for _, c := range cookies {
-		req.AddCookie(c)
-	}
-
-	resp, err := app.fiber.Test(req)
-	if err != nil {
-		t.Fatalf("users/bulk POST: %v", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	if resp.StatusCode != http.StatusNotImplemented {
-		t.Fatalf("expected 501, got %d", resp.StatusCode)
-	}
-}
-
-// TestBulkHandler_Users_DisableDispatchesOnAD verifies the AD gate:
-// when IsActiveDirectory is true, /users/bulk?action=disable should
-// NOT return 501 — it should reach the bulkDisableUsers path (where
-// getUserLDAP fails against the mock server and bubbles a redirect).
-// The regression this guards: a future refactor that drops the gate
-// would make AD deployments see a spurious 501 even though the code
-// is ready for them.
-func TestBulkHandler_Users_DisableDispatchesOnAD(t *testing.T) {
-	app, store := setupFullTestApp(t)
-	app.ldapConfig.IsActiveDirectory = true
-
-	cookies := createAuthSession(t, app, store)
-
-	form := url.Values{"target_dn": {"cn=u1,dc=test"}}
-	req := httptest.NewRequest(http.MethodPost,
-		"/users/bulk?action=disable",
-		strings.NewReader(form.Encode()))
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-
-	for _, c := range cookies {
-		req.AddCookie(c)
-	}
-
-	resp, err := app.fiber.Test(req)
-	if err != nil {
-		t.Fatalf("users/bulk POST: %v", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	if resp.StatusCode == http.StatusNotImplemented {
-		t.Fatalf("expected dispatch to bulkDisableUsers on AD (not 501 stub); got 501")
-	}
-	if resp.StatusCode == http.StatusBadRequest {
-		t.Fatalf("unexpected 400 for well-formed disable on AD: %d", resp.StatusCode)
-	}
-}
-
-// TestBulkHandler_Computers_DisableDispatchesOnAD mirrors the users
-// AD-gate test for computers.
-func TestBulkHandler_Computers_DisableDispatchesOnAD(t *testing.T) {
-	app, store := setupFullTestApp(t)
-	app.ldapConfig.IsActiveDirectory = true
-
-	cookies := createAuthSession(t, app, store)
-
-	form := url.Values{"target_dn": {"cn=pc1,dc=test"}}
-	req := httptest.NewRequest(http.MethodPost,
-		"/computers/bulk?action=disable",
-		strings.NewReader(form.Encode()))
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-
-	for _, c := range cookies {
-		req.AddCookie(c)
-	}
-
-	resp, err := app.fiber.Test(req)
-	if err != nil {
-		t.Fatalf("computers/bulk POST: %v", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	if resp.StatusCode == http.StatusNotImplemented {
-		t.Fatalf("expected dispatch to bulkDisableComputers on AD (not 501); got 501")
-	}
-	if resp.StatusCode == http.StatusBadRequest {
-		t.Fatalf("unexpected 400 for well-formed disable on AD: %d", resp.StatusCode)
+			if status == http.StatusForbidden || strings.Contains(body, activeDirectoryOnlyMessage) {
+				t.Fatalf("expected dispatch to the disable handler on AD, got %d %q", status, body)
+			}
+			if status == http.StatusBadRequest {
+				t.Fatalf("unexpected 400 for well-formed disable on AD")
+			}
+		})
 	}
 }
 
