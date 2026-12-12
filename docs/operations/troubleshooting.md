@@ -781,13 +781,10 @@ ldapsearch -H ldaps://dc.example.com -D "user@example.com" -W \
 
 #### Symptom: "Size limit exceeded"
 
-**Solutions:**
-
-```bash
-# Request size limit increase from AD admin, or
-# Use paged results (automatic in simple-ldap-go)
-# Check if service account has appropriate permissions
-```
+Every page that shows a list answers 503, and the log holds `LDAP Result Code 4 "Size Limit Exceeded"`. The directory
+has more users, groups or computers than one search may return. LDAP Manager does not page its list searches yet, so
+`MaxPageSize` (default 1,000) is the limit. See
+[Directory Size Limits](../user-guide/configuration.md#directory-size-limits).
 
 ### OpenLDAP Issues
 
@@ -819,6 +816,13 @@ ldapsearch -H ldaps://ldap.example.com -D "$LDAP_READONLY_USER" -W \
    # Ensure correct DN format for OpenLDAP
    LDAP_READONLY_USER=cn=ldap-manager,ou=System,dc=example,dc=com
    ```
+
+#### Symptom: "Size limit exceeded" (OpenLDAP)
+
+Every page that shows a list answers 503, and the log holds `LDAP Result Code 4 "Size Limit Exceeded"`. OpenLDAP
+returns at most 500 entries per search by default, paged or not, to every bind except the `rootdn`. Lift the limit
+for the service account and for every user who signs in with `olcLimits`, as described in
+[Directory Size Limits](../user-guide/configuration.md#directory-size-limits).
 
 ---
 

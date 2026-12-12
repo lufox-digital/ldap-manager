@@ -74,6 +74,7 @@ services:
       - dev
 
   # Applies ACLs granting read access to all authenticated users (like AD default)
+  # and lifts their size limit, so lists with more than 500 entries load
   openldap-init:
     image: osixia/openldap:2.6.15
     entrypoint: /bin/bash

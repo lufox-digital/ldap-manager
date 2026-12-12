@@ -471,6 +471,69 @@ services:
           cpus: "0.25"
 ```
 
+## Directory Size Limits
+
+LDAP Manager reads the complete list of users, groups and computers below `LDAP_BASE_DN`. It reads them twice: the
+service account (`LDAP_READONLY_USER`) fills the background cache, and every signed-in user reads the lists with their
+own credentials for the pages they see. A directory server limits how many entries one search may return. When a list
+is larger than that limit, every page that shows a list answers **503 Service Unavailable**, and the log names the cause
+(lines from a development directory with 603 users, timestamps and colour codes removed):
+
+```text
+ERROR user_list_search_failed operation=FindUsers error="LDAP Result Code 4 \"Size Limit Exceeded\": " duration=5.419697ms
+WRN directory read with the user's credentials failed error="reading the directory with the user's credentials failed: LDAP Result Code 4 \"Size Limit Exceeded\": " path=/users userDN=uid=admin,ou=People,dc=example,dc=local
+ERR error="reading the directory with the user's credentials failed: LDAP Result Code 4 \"Size Limit Exceeded\": " request_id=-uhTlN1WD6xv40fV82i4f9ZZe6i1LeqolEIMXlt4Td8
+```
+
+The error page shows a reference; the `ERR` line with the same `request_id` belongs to that request.
+
+The limit has to allow the full lists for the service account **and for every user who signs in**.
+
+### Active Directory
+
+A domain controller returns at most `MaxPageSize` objects (default 1,000) for one search. A larger result needs the
+paged results control ([MS-ADTS: LDAP Policies](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/3f0137a1-63df-400c-bf97-e1040f055a99)).
+LDAP Manager reads its lists through [simple-ldap-go](https://github.com/lufox-digital/simple-ldap-go), which does not
+page these searches yet; paging is coming with the next simple-ldap-go release. Until LDAP Manager uses that release,
+a base DN with more users, groups or computers than `MaxPageSize` cannot be listed.
+
+### OpenLDAP
+
+OpenLDAP limits every search to 500 entries by default (`olcSizeLimit`). Only the database's `rootdn` is exempt.
+Paged searches do not get around it: unless `size.prtotal` is set, the hard limit also caps the total of a paged
+search ([slapd-config(5)](https://www.openldap.org/software/man.cgi?query=slapd-config&sektion=5&manpath=OpenLDAP+2.6-Release)).
+
+Lift the limit with `olcLimits` on the database that holds `LDAP_BASE_DN`:
+
+```ldif
+dn: olcDatabase={1}mdb,cn=config
+changetype: modify
+add: olcLimits
+olcLimits: users size.soft=unlimited size.hard=unlimited size.prtotal=unlimited
+```
+
+- `users` selects every authenticated bind, which covers the service account and every user who signs in. A narrower
+  selector works as long as it covers all of them, for example one line with
+  `dn.exact="cn=ldap-manager,ou=System,dc=example,dc=com"` for the service account and one with
+  `dn.subtree="ou=People,dc=example,dc=com"` for the users.
+- `size.soft` applies to an unpaged search that asks for no limit, `size.prtotal` to the total of a paged search, and
+  `size.hard` is the upper bound of both. LDAP Manager's searches are unpaged today and will be paged once it uses the
+  next simple-ldap-go release, so set all three. A number instead of `unlimited` works too; it has to be at least the
+  size of the largest list.
+- The database index (`{1}mdb` above) differs between installations. Look it up with your `cn=config` admin bind:
+  `ldapsearch -x -H ldap://ldap.example.com -D cn=admin,cn=config -W -b cn=config "(olcSuffix=*)" olcSuffix`.
+- If the database already has `olcLimits` values, add the line to them instead of replacing them.
+
+Check the result with the service account's bind and with a user's bind. The search has to list every entry and must not
+end with `Size limit exceeded (4)`:
+
+```bash
+ldapsearch -x -H ldap://ldap.example.com -D "$LDAP_READONLY_USER" -W -b "$LDAP_BASE_DN" \
+  -E pr=200/noprompt "(objectClass=inetOrgPerson)" dn
+```
+
+The development stack in `compose.yml` applies this limit in `dev/setup-acl.sh`.
+
 ## Configuration Validation
 
 LDAP Manager validates configuration on startup and provides clear error messages:
