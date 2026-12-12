@@ -9,6 +9,22 @@ const WAVE_SETTLE = .3;
 const CELEBRATION_DURATION = 3.6;
 const ACTION_DURATION = 3.2;
 const mix = (current, target, amount) => current + (target - current) * amount;
+// Gaze target for each arrow key; Escape recentres.
+const KEY_GAZE = new Map([['ArrowLeft', [-.8, 0]], ['ArrowRight', [.8, 0]], ['ArrowUp', [0, -.7]], ['ArrowDown', [0, .7]], ['Escape', [0, 0]]]);
+
+/** Resting head tilt for the character and expression. */
+function headTilt(keyholder, thinking, happy) {
+  if (keyholder) return thinking ? -.028 : -.008;
+  if (thinking) return -.12;
+  return happy ? -.09 : -.025;
+}
+
+/** Target roll of the first arm: the wizard's staff arm or the keyholder's free paw. */
+function leftArmRoll({ t, wizard, keyholder, joy, windup, brace }, cheer, wavePose) {
+  if (wizard) return -.52 - joy * .12 - windup * .65 - brace * .12;
+  if (keyholder) return .26 + Math.sin(t * 1.7 + .6) * .04 - cheer * .65 - wavePose * .8;
+  return -.20 + Math.sin(t * 1.7 + .6) * .065 - cheer;
+}
 
 /** Animated login companion. All asset URLs resolve relative to this module. */
 export class LoginCompanion extends HTMLElement {
@@ -89,11 +105,10 @@ export class LoginCompanion extends HTMLElement {
     on(document.documentElement, 'pointerleave', resetGaze);
     on(window, 'blur', resetGaze);
     on(this._button, 'keydown', event => {
-      if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Escape'].includes(event.key)) return;
+      if (!KEY_GAZE.has(event.key)) return;
       event.preventDefault();
       if (this._paused || this._motion.matches) return;
-      this._pointer.x = event.key === 'ArrowLeft' ? -.8 : event.key === 'ArrowRight' ? .8 : 0;
-      this._pointer.y = event.key === 'ArrowUp' ? -.7 : event.key === 'ArrowDown' ? .7 : 0;
+      [this._pointer.x, this._pointer.y] = KEY_GAZE.get(event.key);
       this._pointer.at = performance.now();
       this._pointer.input = 'keyboard';
     });
@@ -219,19 +234,51 @@ export class LoginCompanion extends HTMLElement {
     // Only animation frames advance the blend; click/resize renders cannot jump it.
     const blend = !this._poseReady || staticPose ? 1 : 1 - Math.exp(-Math.max(0, delta) * 11);
     const t = staticPose ? 0 : this._time;
+    const pose = {
+      staticPose, blend, t,
+      wizard: this._character === 'wizard',
+      keyholder: this._character === 'keyholder',
+      ...this._gesturePose(staticPose, blend),
+      ...this._moodPose(staticPose, t),
+    };
+    this._poseBody(pose);
+    this._poseArms(pose);
+    this._poseFeet(pose);
+    const { happy, thinking, wave, joy, action, windup, brace, actionAge, waveAge } = pose;
+    const blinkAge = this._time - this._blinkStart;
+    const blink = !staticPose && blinkAge >= 0 && blinkAge < .19 ? 1 - Math.sin(blinkAge / .19 * Math.PI) * .94 : 1;
+    const quietIdle = !staticPose && !happy && !thinking && waveAge >= WAVE_DURATION + WAVE_SETTLE && actionAge >= ACTION_DURATION + WAVE_SETTLE;
+    animateGopher(this, { blend, t, blink, happy, thinking, wave, joy, action, staticPose, windup, brace, actionAge, quietIdle });
+    this._poseShadow(pose);
+    this._poseCelebration(pose);
+    this._renderer.render(this._scene, this._camera);
+    this._poseReady = true;
+    // DOM-visible diagnostics make integration checks possible without a scene hook.
+    this.dataset.gaze = `${this._look.x.toFixed(2)},${this._look.y.toFixed(2)}`;
+    this.dataset.expression = this._state;
+    this.dataset.motion = staticPose ? 'still' : 'animated';
+    const gesture = pose.wizard ? 'guard' : 'jingle';
+    this.dataset.action = action > .01 ? gesture : 'none';
+  }
+
+  /** Progress of the wave and the special action (wizard guard or keyholder jingle). */
+  _gesturePose(staticPose, blend) {
     const actionAge = this._time - this._actionStart;
     const actionTarget = !staticPose && actionAge >= 0 && actionAge < ACTION_DURATION ? Math.sin(Math.PI * actionAge / ACTION_DURATION) ** .5 : 0;
     this._actionAmount = mix(this._actionAmount, actionTarget, blend);
-    const action = this._actionAmount;
-    const wizard = this._character === 'wizard';
-    const keyholder = this._character === 'keyholder';
-    const guarding = wizard && !staticPose && actionAge >= 0 && actionAge < ACTION_DURATION;
+    const guarding = this._character === 'wizard' && !staticPose && actionAge >= 0 && actionAge < ACTION_DURATION;
     const windup = guarding && actionAge < .78 ? Math.sin(Math.PI * clamp(actionAge / .78, 0, 1)) : 0;
     const brace = guarding ? THREE.MathUtils.smoothstep(actionAge, .56, .88) * (1 - THREE.MathUtils.smoothstep(actionAge, 2.18, ACTION_DURATION)) : 0;
-    const thinking = this._state === 'thinking';
-    const happy = this._state === 'happy';
     const waveAge = this._time - this._waveStart;
     const wave = !staticPose && waveAge >= 0 && waveAge < WAVE_DURATION ? Math.sin(Math.PI * waveAge / WAVE_DURATION) ** 2 : 0;
+    return { action: this._actionAmount, actionAge, windup, brace, waveAge, wave };
+  }
+
+  /** Expression state and the celebration burst that starts when the state becomes happy. */
+  _moodPose(staticPose, t) {
+    const keyholder = this._character === 'keyholder';
+    const thinking = this._state === 'thinking';
+    const happy = this._state === 'happy';
     const celebrationAge = this._time - this._celebrateStart;
     const burstActive = !staticPose && celebrationAge >= 0 && celebrationAge < CELEBRATION_DURATION;
     const celebrating = happy && burstActive;
@@ -242,57 +289,67 @@ export class LoginCompanion extends HTMLElement {
     const anticipation = celebrating && !keyholder && c < .13 ? Math.sin(c / .13 * Math.PI) * .08 : 0;
     const dance = happy ? Math.sin(t * 4.5) : 0;
     const bob = keyholder ? 0 : Math.sin(t * 1.7) * .065;
-    this._robot.position.y = mix(this._robot.position.y, keyholder ? 0 : (bob + hop - anticipation + (happy ? Math.abs(Math.sin(t * 3.4)) * .055 : 0)) * (1 - brace) + windup * .12 - brace * .10, blend);
+    return { thinking, happy, burstActive, celebrating, c, joy, hop, anticipation, dance, bob };
+  }
+
+  _poseBody({ blend, t, keyholder, thinking, happy, wave, joy, hop, anticipation, dance, bob, windup, brace }) {
+    const happyBounce = happy ? Math.abs(Math.sin(t * 3.4)) * .055 : 0;
+    this._robot.position.y = mix(this._robot.position.y, keyholder ? 0 : (bob + hop - anticipation + happyBounce) * (1 - brace) + windup * .12 - brace * .10, blend);
     this._robot.rotation.x = mix(this._robot.rotation.x, brace * .08, blend);
     this._robot.scale.set(mix(this._robot.scale.x, 1 + anticipation, blend), mix(this._robot.scale.y, 1 - anticipation + hop * .07, blend), mix(this._robot.scale.z, 1 + anticipation, blend));
     this._robot.rotation.y = mix(this._robot.rotation.y, this._look.x * .16 + dance * joy * .20, blend);
-    this._robot.rotation.z = mix(this._robot.rotation.z, keyholder ? 0 : Math.sin(t * .9) * .018 + dance * (happy ? .045 + joy * .06 : 0), blend);
+    const danceSway = happy ? .045 + joy * .06 : 0;
+    this._robot.rotation.z = mix(this._robot.rotation.z, keyholder ? 0 : Math.sin(t * .9) * .018 + dance * danceSway, blend);
     this._head.rotation.y = mix(this._head.rotation.y, this._look.x * (keyholder ? .11 : .40) * (1 - brace * .8) + Math.sin(t * .65) * (keyholder ? .008 : .028), blend);
     this._head.rotation.x = mix(this._head.rotation.x, this._look.y * (keyholder ? .035 : .26) * (1 - brace * .8) + Math.sin(t * 1.3) * (keyholder ? .004 : .018) + brace * .10, blend);
-    this._head.rotation.z = mix(this._head.rotation.z, keyholder ? (thinking ? -.028 : -.008) + Math.sin(t * 1.1) * .004 - wave * .018 - dance * joy * .018 : (thinking ? -.12 : happy ? -.09 : -.025) + Math.sin(t * 1.1) * .016 + wave * -.065 - dance * joy * .07, blend);
+    const tilt = headTilt(keyholder, thinking, happy);
+    this._head.rotation.z = mix(this._head.rotation.z, keyholder ? tilt + Math.sin(t * 1.1) * .004 - wave * .018 - dance * joy * .018 : tilt + Math.sin(t * 1.1) * .016 + wave * -.065 - dance * joy * .07, blend);
     this._face.position.x = mix(this._face.position.x, this._look.x * .085, blend);
     this._face.position.y = mix(this._face.position.y, -this._look.y * .06, blend);
+  }
+
+  _poseArms(pose) {
+    const { blend, t, wizard, keyholder, happy, wave, waveAge, joy, action, windup, brace } = pose;
     const cheer = happy ? 1.18 + joy * .94 + Math.sin(t * 13) * joy * .18 : 0;
     const wavePose = wave * (happy ? .30 : 2.3 + Math.sin(waveAge * 18) * .23);
-    this._arms[0].rotation.z = mix(this._arms[0].rotation.z, wizard ? -.52 - joy * .12 - windup * .65 - brace * .12 : keyholder ? .26 + Math.sin(t * 1.7 + .6) * .04 - cheer * .65 - wavePose * .8 : -.20 + Math.sin(t * 1.7 + .6) * .065 - cheer, blend);
-    this._arms[1].rotation.z = mix(this._arms[1].rotation.z, keyholder ? -.28 + joy * .17 + action * .65 : (wizard ? .64 + brace * 1.13 : .20) - Math.sin(t * 1.7 + .6) * .065 + cheer * (1 - brace) + wavePose, blend);
+    this._arms[0].rotation.z = mix(this._arms[0].rotation.z, leftArmRoll(pose, cheer, wavePose), blend);
+    const shoulder = wizard ? .64 + brace * 1.13 : .20;
+    this._arms[1].rotation.z = mix(this._arms[1].rotation.z, keyholder ? -.28 + joy * .17 + action * .65 : shoulder - Math.sin(t * 1.7 + .6) * .065 + cheer * (1 - brace) + wavePose, blend);
     this._arms[0].rotation.x = mix(this._arms[0].rotation.x, -joy * .28 - windup * .48, blend);
     this._arms[1].rotation.x = mix(this._arms[1].rotation.x, wave * -.25 - joy * .28 - brace * .55, blend);
+  }
+
+  _poseFeet({ blend, t, wizard, keyholder, hop, brace }) {
     this._feet.forEach((foot, i) => {
-      if (wizard) foot.position.x = mix(foot.position.x, (i === 0 ? -1 : 1) * (.49 + brace * .16), blend);
+      const side = i === 0 ? -1 : 1;
+      if (wizard) foot.position.x = mix(foot.position.x, side * (.49 + brace * .16), blend);
       foot.rotation.x = mix(foot.rotation.x, keyholder ? 0 : Math.sin(t * 1.7 + i * 1.3) * .035 - hop * .45, blend);
-      foot.rotation.z = mix(foot.rotation.z, keyholder ? 0 : (i === 0 ? -1 : 1) * hop * .5, blend);
+      foot.rotation.z = mix(foot.rotation.z, keyholder ? 0 : side * hop * .5, blend);
     });
-    const blinkAge = this._time - this._blinkStart;
-    const blink = !staticPose && blinkAge >= 0 && blinkAge < .19 ? 1 - Math.sin(blinkAge / .19 * Math.PI) * .94 : 1;
-    const quietIdle = !staticPose && !happy && !thinking && waveAge >= WAVE_DURATION + WAVE_SETTLE && actionAge >= ACTION_DURATION + WAVE_SETTLE;
-    animateGopher(this, { blend, t, blink, happy, thinking, wave, joy, action, staticPose, windup, brace, actionAge, quietIdle });
+  }
+
+  _poseShadow({ blend, keyholder, celebrating, bob, hop }) {
     this._shadow.scale.setScalar(mix(this._shadow.scale.x, 1 - bob * .45 - hop * .35, blend));
     this._shadow.material.opacity = mix(this._shadow.material.opacity, keyholder ? .28 : 1 - hop * .6, blend);
     this._fxOpacity = mix(this._fxOpacity, celebrating ? 1 : 0, blend);
     this._confettiMaterials.forEach(mat => { mat.opacity = this._fxOpacity; });
+  }
+
+  _poseCelebration({ burstActive, c }) {
     this._celebrationFX.visible = burstActive && this._fxOpacity > .001;
-    if (this._celebrationFX.visible) {
-      this._confetti.forEach(piece => {
-        const flight = piece.userData.flight;
-        const age = c - .22 - flight.delay;
-        piece.visible = age >= 0 && age < 2.8;
-        piece.position.set(flight.side * 1.04 + flight.vx * age, .42 + flight.vy * age - 1.15 * age * age, flight.z);
-        piece.rotation.set(age * flight.spin, age * 3, age * flight.spin * flight.side);
-        piece.scale.setScalar(clamp((2.8 - age) / .45, 0, 1));
-      });
-      this._sparkles.forEach((star, i) => {
-        star.scale.setScalar(Math.max(0, Math.sin(Math.min(c / 1.9, 1) * Math.PI)) * (1.05 + Math.sin(c * 7 + i) * .18));
-        star.rotation.z = c * (i === 0 ? .6 : -.6);
-      });
-    }
-    this._renderer.render(this._scene, this._camera);
-    this._poseReady = true;
-    // DOM-visible diagnostics make integration checks possible without a scene hook.
-    this.dataset.gaze = `${this._look.x.toFixed(2)},${this._look.y.toFixed(2)}`;
-    this.dataset.expression = this._state;
-    this.dataset.motion = staticPose ? 'still' : 'animated';
-    this.dataset.action = action > .01 ? (wizard ? 'guard' : 'jingle') : 'none';
+    if (!this._celebrationFX.visible) return;
+    this._confetti.forEach(piece => {
+      const flight = piece.userData.flight;
+      const age = c - .22 - flight.delay;
+      piece.visible = age >= 0 && age < 2.8;
+      piece.position.set(flight.side * 1.04 + flight.vx * age, .42 + flight.vy * age - 1.15 * age * age, flight.z);
+      piece.rotation.set(age * flight.spin, age * 3, age * flight.spin * flight.side);
+      piece.scale.setScalar(clamp((2.8 - age) / .45, 0, 1));
+    });
+    this._sparkles.forEach((star, i) => {
+      star.scale.setScalar(Math.max(0, Math.sin(Math.min(c / 1.9, 1) * Math.PI)) * (1.05 + Math.sin(c * 7 + i) * .18));
+      star.rotation.z = c * (i === 0 ? .6 : -.6);
+    });
   }
 
   _tick = now => {
