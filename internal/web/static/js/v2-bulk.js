@@ -110,8 +110,26 @@
     bar.appendChild(cancelBtn);
 
     document.body.appendChild(bar);
+    if (typeof ResizeObserver !== "undefined") {
+      new ResizeObserver(reserveBarSpace).observe(bar);
+    }
 
     return bar;
+  }
+
+  // The bar is fixed over the bottom of the page and wraps onto several
+  // rows on a narrow screen. The lists scroll inside .list-rows, which
+  // pads its end by --bulk-bar-space so the last rows stay reachable
+  // above the bar. A ResizeObserver on the bar (see ensureBar) keeps the
+  // value current when the viewport, density, theme or fonts change its
+  // height.
+  function reserveBarSpace() {
+    if (!bar) return;
+    var h = bar.hidden ? 0 : bar.offsetHeight;
+    document.documentElement.style.setProperty(
+      "--bulk-bar-space",
+      h ? "calc(" + h + "px + 1.5rem)" : "0px"
+    );
   }
 
   function updateBar() {
@@ -124,6 +142,7 @@
       countEl.textContent =
         n + " " + (n === 1 ? noun : noun + "s") + " selected";
     }
+    reserveBarSpace();
   }
 
   function clearSelection() {
