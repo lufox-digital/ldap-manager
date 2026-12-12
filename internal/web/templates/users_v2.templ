@@ -39,6 +39,9 @@ templ UsersListV2(users []ldap.User, showDisabled bool, ouFilter string, lastLog
 				data-bulk-scope="users"
 				data-csrf={ csrfToken }
 			}
+			if directoryWritesAllowed(ctx) && directoryIsActiveDirectory(ctx) {
+				data-bulk-disable
+			}
 		>
 			<header class="list-page__head">
 				<div class="list-page__head-titles">

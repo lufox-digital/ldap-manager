@@ -5,10 +5,11 @@
 // identifier comes in on the query string (?action=…) to keep the POST
 // body a plain target_dn[] list.
 //
-// Write operations that simple-ldap-go does not currently expose in a
-// portable way (DisableUser/DisableComputer on non-AD) return HTTP 501
-// rather than a half-baked DIY.  Delete uses the generic DeleteByDN
-// added in simple-ldap-go v1.11 — works for users, groups, computers.
+// Disable needs Active Directory: only AD has a portable disable flag
+// (userAccountControl). On any other directory the list pages do not
+// offer it, and a direct POST answers 403 with an explanation (issue
+// #796). Delete uses the generic DeleteByDN added in simple-ldap-go
+// v1.11 — works for users, groups, computers.
 package web
 
 import (
@@ -115,11 +116,9 @@ const (
 	computersListPath = "/computers"
 )
 
-// bulkNotImplementedMessage is the response body for bulk actions that
-// require LDAP operations simple-ldap-go does not yet expose. The HTTP
-// status is 501.
-const bulkNotImplementedMessage = "This bulk action is not yet implemented. " +
-	"The underlying LDAP operation is not exposed by the current client library."
+// activeDirectoryOnlyMessage answers a bulk disable on a directory that is
+// not Active Directory.
+const activeDirectoryOnlyMessage = "Disabling accounts is only available with Active Directory."
 
 // handleBulkUsers dispatches multi-selected bulk actions from the /users
 // list page.
@@ -139,10 +138,7 @@ func (a *App) handleBulkUsers(c fiber.Ctx) error {
 		return a.bulkDeleteUsers(c)
 	case "disable":
 		if !a.ldapConfig.IsActiveDirectory {
-			// OpenLDAP inetOrgPerson has no portable enable/disable
-			// attribute. Return 501 with the same message the template
-			// used to render so the contract is unchanged for non-AD.
-			return bulkNotImplemented(c, "disable users", "")
+			return refuseDisableOutsideAD(c)
 		}
 
 		return a.bulkDisableUsers(c)
@@ -182,10 +178,7 @@ func (a *App) handleBulkComputers(c fiber.Ctx) error {
 	switch action {
 	case "disable":
 		if !a.ldapConfig.IsActiveDirectory {
-			// Non-AD: no userAccountControl to flip. Keep the 501
-			// contract in place so non-AD deployments see a clear
-			// message rather than a silent no-op.
-			return bulkNotImplemented(c, "disable computers", "")
+			return refuseDisableOutsideAD(c)
 		}
 
 		return a.bulkDisableComputers(c)
@@ -196,21 +189,13 @@ func (a *App) handleBulkComputers(c fiber.Ctx) error {
 	}
 }
 
-// bulkNotImplemented logs a breadcrumb and returns 501 with a short
-// human-readable message. The flavor string is only used for the log line
-// so operators can grep for which branch fired. Disable on non-AD
-// directories is the open case:
-// https://github.com/lufox-digital/ldap-manager/issues/796
-func bulkNotImplemented(c fiber.Ctx, flavor, extra string) error {
-	targets := collectTargetDNs(c)
-
-	log.Warn().
-		Str("flavor", flavor).
-		Int("targeted", len(targets)).
-		Str("extra", extra).
-		Msg("TODO: bulk action stubbed — LDAP op not exposed by simple-ldap-go")
-
-	return sendError(c, fiber.StatusNotImplemented, "Not available yet", bulkNotImplementedMessage)
+// refuseDisableOutsideAD answers a bulk disable on a directory that is not
+// Active Directory, which has no userAccountControl to flip. The status is
+// 403, as requireDirectoryWrites answers a write the deployment does not
+// allow; the list pages hide the action there, so only a direct POST gets
+// here.
+func refuseDisableOutsideAD(c fiber.Ctx) error {
+	return sendError(c, fiber.StatusForbidden, "Active Directory only", activeDirectoryOnlyMessage)
 }
 
 // bulkAddToGroup adds each user in target_dn[] to the group_dn.

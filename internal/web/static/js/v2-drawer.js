@@ -220,7 +220,7 @@
   // Any form carrying `data-confirm="Prompt text"` gets a native
   // confirm() on submit — cancel aborts the submit. Used by the
   // destructive detail-view actions (Disable / Delete) so an
-  // accidental click doesn't silently fire a 501 / state change.
+  // accidental click doesn't silently fire a state change.
   document.addEventListener("submit", function (ev) {
     var form = ev.target;
     if (!form || !form.hasAttribute || !form.hasAttribute("data-confirm")) return;
