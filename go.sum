@@ -425,8 +425,8 @@ github.com/nakabonne/nestif v0.3.1 h1:wm28nZjhQY5HyYPx+weN3Q65k6ilSBxDb8v5S81B81
 github.com/nakabonne/nestif v0.3.1/go.mod h1:9EtoZochLn5iUprVDmDjqGKPofoUEBL8U4Ngq6aY7OE=
 github.com/natefinch/atomic v1.0.1 h1:ZPYKxkqQOx3KZ+RsbnP/YsgvxWQPGxjC0oBt2AhwV0A=
 github.com/natefinch/atomic v1.0.1/go.mod h1:N/D/ELrljoqDyT3rZrsUmtsuzvHkeB/wWjHV22AZRbM=
-github.com/netresearch/simple-ldap-go v1.18.1 h1:+7nEKEvy9N8NzquDIhAp0/zGUmdzfyQAOPGWzK1Fhf4=
-github.com/netresearch/simple-ldap-go v1.18.1/go.mod h1:7icW5H1UIl7Fg/JyMG3FEjGBQTdTPFAKZ38ugEVeE8s=
+github.com/netresearch/simple-ldap-go v1.20.0 h1:ZdEYKm3iVAZYVAusZB6wqse6MnAykUbM5j0utITJBog=
+github.com/netresearch/simple-ldap-go v1.20.0/go.mod h1:4+R1SEgXhDEmX3hqyCpnoTPcBf7pElPzkglLavVNDH8=
 github.com/nishanths/exhaustive v0.18.0 h1:zyga7vqseL+FVlKE7hwgYmNyinWjz5YvW2oq8YqZzMI=
 github.com/nishanths/exhaustive v0.18.0/go.mod h1:0UGBLQsDSOLT/0KWxVXwcyFSuj5lQdJkwV/6iU1zHf0=
 github.com/nishanths/predeclared v0.4.0 h1:NZn9MaHqi7Pda8q/8yWS+XXiZ/kCqpLfVhgW0Mq7+V8=
@@ -545,8 +545,8 @@ github.com/tenntenn/text/transform v0.0.0-20200319021203-7eef512accb3 h1:f+jULpR
 github.com/tenntenn/text/transform v0.0.0-20200319021203-7eef512accb3/go.mod h1:ON8b8w4BN/kE1EOhwT0o+d62W65a6aPw1nouo9LMgyY=
 github.com/testcontainers/testcontainers-go v0.45.0 h1:ss9Stm9KDX6JLgGL4jr2fC5dwpabTbCBsRcGadBPR9k=
 github.com/testcontainers/testcontainers-go v0.45.0/go.mod h1:VMJZ7M+qhgfEHWNbtjm596OyEOraULSTDaus/h0hmJI=
-github.com/testcontainers/testcontainers-go/modules/openldap v0.44.0 h1:OQ6Hl7wA1DZYzJBxVPzDomLel06QTbL7hGC6GFZBXzA=
-github.com/testcontainers/testcontainers-go/modules/openldap v0.44.0/go.mod h1:R5QuuHW1G0oTK5nY4bpwH2rS4JBQIzbDdVRpqrd2Ss0=
+github.com/testcontainers/testcontainers-go/modules/openldap v0.45.0 h1:pmDpG7LJYGvu0INiUMrVUOaY+QVuERYJXkVShs3J2ZA=
+github.com/testcontainers/testcontainers-go/modules/openldap v0.45.0/go.mod h1:HhxRHAmqvZNtaY9ZaYjdy/dI4HPbum8annXg8RFmIyY=
 github.com/tetafro/godot v1.5.6 h1:IEkrFCwXaYHlOn4mGzGS3F3dkP6m9t0jpwqBFPIkKiA=
 github.com/tetafro/godot v1.5.6/go.mod h1:eOkMrVQurDui411nBY2FA05EYH01r14LuWY/NrVDVcU=
 github.com/timakin/bodyclose v0.0.0-20261107224203-8bb60b19bea4 h1:kAmyvrO1ePXQxa1gD3Mq27AtapMDmOJdDd5WW/gCY6s=
