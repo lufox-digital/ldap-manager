@@ -16,6 +16,9 @@ import (
 	"github.com/netresearch/ldap-manager/internal/web/templates"
 )
 
+// colMemberOf heads the group-membership column of every export.
+const colMemberOf = "Member of"
+
 // exportOmittedHeader carries, on a selection export, how many of the
 // selected DNs were left out because the viewer's directory snapshot holds
 // no such entry of the exported type: the entry is gone, has another type,
@@ -282,7 +285,7 @@ func userExportColumns(dir *ldap_cache.Manager) []exportColumn[ldap.User] {
 		{"Description", func(u ldap.User) []string { return []string{u.Description} }},
 		{"Enabled", func(u ldap.User) []string { return []string{yesNo(u.Enabled)} }},
 		{"Last logon", func(u ldap.User) []string { return []string{exportTime(u.LastLogon)} }},
-		{"Member of", func(u ldap.User) []string { return memberOf(u.DN(), u.Groups) }},
+		{colMemberOf, func(u ldap.User) []string { return memberOf(u.DN(), u.Groups) }},
 		{"DN", func(u ldap.User) []string { return []string{u.DN()} }},
 	}
 }
@@ -296,7 +299,7 @@ func groupExportColumns(dir *ldap_cache.Manager) []exportColumn[ldap.Group] {
 		// The count the list row shows. The member DNs themselves are not
 		// exported: the list can name entries the viewer may not read.
 		{"Members", func(g ldap.Group) []string { return []string{strconv.Itoa(len(g.Members))} }},
-		{"Member of", func(g ldap.Group) []string { return memberOf(g.DN(), g.MemberOf) }},
+		{colMemberOf, func(g ldap.Group) []string { return memberOf(g.DN(), g.MemberOf) }},
 		{"DN", func(g ldap.Group) []string { return []string{g.DN()} }},
 	}
 }
@@ -313,7 +316,7 @@ func computerExportColumns(dir *ldap_cache.Manager) []exportColumn[ldap.Computer
 		{"Description", func(cp ldap.Computer) []string { return []string{cp.Description} }},
 		{"Enabled", func(cp ldap.Computer) []string { return []string{yesNo(cp.Enabled)} }},
 		{"Last logon", func(cp ldap.Computer) []string { return []string{exportTime(cp.LastLogon)} }},
-		{"Member of", func(cp ldap.Computer) []string { return memberOf(cp.DN(), cp.Groups) }},
+		{colMemberOf, func(cp ldap.Computer) []string { return memberOf(cp.DN(), cp.Groups) }},
 		{"DN", func(cp ldap.Computer) []string { return []string{cp.DN()} }},
 	}
 }

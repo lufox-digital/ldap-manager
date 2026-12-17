@@ -119,17 +119,25 @@ func TestReadOnlyModeKeepsBrowsingAndHidesWriteControls(t *testing.T) {
 			for _, control := range readOnlyWriteControls {
 				assert.NotContains(t, body, control)
 			}
-			if tc.list {
-				for _, control := range []string{`data-bulk-export="`, `data-select-all-visible`, `class="list-row__check"`} {
-					assert.Contains(t, body, control, "read-only list keeps the selection for the export")
-				}
-
-				return
-			}
-			for _, control := range readOnlySelectionControls {
-				assert.NotContains(t, body, control)
-			}
+			assertReadOnlySelection(t, body, tc.list)
 		})
+	}
+}
+
+// assertReadOnlySelection checks the selection markup of a read-only page:
+// a list page keeps it for the export, every other page has none.
+func assertReadOnlySelection(t *testing.T, body string, list bool) {
+	t.Helper()
+
+	if list {
+		for _, control := range []string{`data-bulk-export="`, `data-select-all-visible`, `class="list-row__check"`} {
+			assert.Contains(t, body, control, "read-only list keeps the selection for the export")
+		}
+
+		return
+	}
+	for _, control := range readOnlySelectionControls {
+		assert.NotContains(t, body, control)
 	}
 }
 
