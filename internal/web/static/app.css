@@ -796,6 +796,9 @@ kbd[data-shortcut-hint] {
     color: var(--fg);
     text-decoration: none;
     min-height: var(--density-touch-size);
+    /* The info card is a <section>; Pico's section margin would shorten it
+     * next to its neighbour and add to the gap below. The grid sets the gaps. */
+    margin: 0;
 }
 
 a.home__quick-card:hover,
