@@ -78,7 +78,7 @@ func (a *App) handleUsersExport(c fiber.Ctx) error {
 			return f.apply(dir, dir.FindUsers(f.showDisabled)), f.names()
 		},
 		search:  templates.UserMatchesSearch,
-		byDN:    lookupUserByDN,
+		byDN:    exportUserByDN,
 		sort:    sortUsersByCN,
 		columns: userExportColumns,
 	})
@@ -93,7 +93,7 @@ func (a *App) handleGroupsExport(c fiber.Ctx) error {
 			return f.apply(dir.FindGroups()), f.names()
 		},
 		search:  templates.GroupMatchesSearch,
-		byDN:    lookupGroupByDN,
+		byDN:    exportGroupByDN,
 		sort:    sortGroupsByCN,
 		columns: groupExportColumns,
 	})
@@ -108,7 +108,7 @@ func (a *App) handleComputersExport(c fiber.Ctx) error {
 			return f.apply(dir.FindComputers(true)), f.names()
 		},
 		search:  templates.ComputerMatchesSearch,
-		byDN:    lookupComputerByDN,
+		byDN:    exportComputerByDN,
 		sort:    sortComputersByCN,
 		columns: computerExportColumns,
 	})
@@ -167,6 +167,43 @@ func runExport[T any](a *App, c fiber.Ctx, spec listExport[T]) error {
 	return c.Send(buf.Bytes())
 }
 
+// exportUserByDN looks a selected DN up in the viewer's user index. Like
+// FindUsers, it leaves out a DN the computer cache holds, because Active
+// Directory lists computer accounts among the users.
+func exportUserByDN(dir *ldap_cache.Manager, dn string) (ldap.User, bool) {
+	if _, isComputer := dir.Computers.FindByDN(dn); isComputer {
+		return ldap.User{}, false
+	}
+
+	u, ok := dir.Users.FindByDN(dn)
+	if !ok {
+		return ldap.User{}, false
+	}
+
+	return *u, true
+}
+
+// exportGroupByDN looks a selected DN up in the viewer's group index.
+func exportGroupByDN(dir *ldap_cache.Manager, dn string) (ldap.Group, bool) {
+	g, ok := dir.Groups.FindByDN(dn)
+	if !ok {
+		return ldap.Group{}, false
+	}
+
+	return *g, true
+}
+
+// exportComputerByDN looks a selected DN up in the viewer's computer index,
+// disabled computers included.
+func exportComputerByDN(dir *ldap_cache.Manager, dn string) (ldap.Computer, bool) {
+	cp, ok := dir.Computers.FindByDN(dn)
+	if !ok {
+		return ldap.Computer{}, false
+	}
+
+	return *cp, true
+}
+
 // selectByDN resolves the selected DNs, each once, against the viewer's
 // directory snapshot. It returns the entries found, in selection order, and
 // how many distinct DNs found none.
@@ -198,8 +235,9 @@ func selectByDN[T any](dir *ldap_cache.Manager, dns []string, byDN func(*ldap_ca
 // encoding/csv is not used because it quotes a field only when it holds a
 // comma, quote or line break. Excel in a locale whose list separator is ";"
 // splits an unquoted field at a semicolon, so a value like "x;=cmd()" would
-// start a new cell with a formula. Here every field is quoted, and a field
-// that starts like a formula is neutralised (see csvSafeCell).
+// start a new cell with a formula. Here every field is quoted, and text
+// that starts like a formula, at the start of a field or after a ";" or ","
+// within it, is neutralised (see csvSafeCell).
 func writeExportCSV[T any](buf *bytes.Buffer, columns []exportColumn[T], rows []T) {
 	buf.WriteString("\uFEFF")
 
@@ -233,18 +271,41 @@ func writeCSVRecord(buf *bytes.Buffer, fields []string) {
 	buf.WriteString("\r\n")
 }
 
-// csvSafeCell prefixes an apostrophe to a cell that a spreadsheet would
-// read as a formula: one starting with =, +, - or @ (also their full-width
-// forms, which some spreadsheets fold), a tab or a line break (OWASP, CSV
-// injection). The apostrophe makes the spreadsheet show the value as text.
+// csvSafeCell neutralises what a spreadsheet would read as a formula
+// (OWASP, CSV injection): text starting with =, +, - or @ (also their
+// full-width forms, which some spreadsheets fold), a tab or a line break.
+// It puts an apostrophe, which makes the spreadsheet show the value as
+// text, before the cell and after every ";" or "," that such text follows:
+// a spreadsheet that splits at that separator regardless of the quotes
+// would otherwise start a new cell with a formula there.
 func csvSafeCell(s string) string {
+	var b strings.Builder
+
+	if startsLikeFormula(s) {
+		b.WriteByte('\'')
+	}
+
+	for i, r := range s {
+		b.WriteRune(r)
+
+		if (r == ';' || r == ',') && startsLikeFormula(s[i+1:]) {
+			b.WriteByte('\'')
+		}
+	}
+
+	return b.String()
+}
+
+// startsLikeFormula reports whether s starts with a character that makes a
+// spreadsheet read the cell as a formula.
+func startsLikeFormula(s string) bool {
 	r, _ := utf8.DecodeRuneInString(s)
 	switch r {
 	case '=', '+', '-', '@', '\t', '\r', '\n', '\uFF1D', '\uFF0B', '\uFF0D', '\uFF20':
-		return "'" + s
+		return true
 	}
 
-	return s
+	return false
 }
 
 // visibleGroupsOf returns a function listing the DNs of the groups an entry

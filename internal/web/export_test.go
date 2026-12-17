@@ -4,13 +4,16 @@ import (
 	"bytes"
 	"context"
 	"encoding/csv"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	ldap "github.com/netresearch/simple-ldap-go"
 	"github.com/rs/zerolog"
@@ -18,6 +21,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/netresearch/ldap-manager/internal/ldap_cache"
 	"github.com/netresearch/ldap-manager/internal/ldap_cache/cachetest"
 )
 
@@ -132,7 +136,7 @@ func TestCSVSafeCell(t *testing.T) {
 		assert.Equal(t, "'"+in, csvSafeCell(in), "%q starts like a formula", in)
 	}
 
-	for _, in := range []string{"", "plain", "Jürgen Müller", "a=b", "x;=y", " =y", "'quoted"} {
+	for _, in := range []string{"", "plain", "Jürgen Müller", "a=b", "x; y", "a,b", " =y", "'quoted"} {
 		assert.Equal(t, in, csvSafeCell(in), "%q is left as it is", in)
 	}
 }
@@ -157,7 +161,7 @@ func TestWriteExportCSV(t *testing.T) {
 		"\"Name\",\"Values\"\r\n" +
 		"\"He said \"\"hi\"\"\",\"a; b\"\r\n" +
 		"\"Jürgen Müller\",\"line1\nline2\"\r\n" +
-		"\"'=cmd()\",\"x;=y\"\r\n" +
+		"\"'=cmd()\",\"x;'=y\"\r\n" +
 		"\"solo\",\"\"\r\n"
 	assert.Equal(t, want, buf.String())
 
@@ -424,4 +428,92 @@ func TestExport_SelectionNeedsCSRFToken(t *testing.T) {
 	resp, body = postExport(t, app, "/export/users.csv", cookies, form)
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
 	assert.True(t, strings.HasPrefix(body, "\uFEFF"))
+}
+
+// TestWriteExportCSV_NoFormulaAfterSeparator reads the export the way a
+// spreadsheet in a ";" or "," locale may: split at every separator,
+// quotes or not. No piece may start with a formula character, so a value
+// such as "x;=1+1;" cannot become a cell of its own that holds a formula.
+func TestWriteExportCSV_NoFormulaAfterSeparator(t *testing.T) {
+	t.Parallel()
+
+	columns := []exportColumn[string]{{"Value", func(r string) []string { return []string{r} }}}
+	values := []string{
+		"x;=1+1;", "x,=1+1", "a;+1", "a;-1", "a;@SUM(A1)", "a;\tx", "a;\rx", "a;\nx",
+		"a,\uFF1D1", "=1;=2,+3", "x;;=y",
+	}
+
+	var buf bytes.Buffer
+	writeExportCSV(&buf, columns, values)
+
+	for _, line := range strings.Split(strings.TrimPrefix(buf.String(), "\uFEFF"), "\r\n") {
+		for _, cell := range strings.FieldsFunc(line, func(r rune) bool { return r == ';' || r == ',' }) {
+			cell = strings.TrimLeft(cell, "\"")
+			if cell == "" {
+				continue
+			}
+			r, _ := utf8.DecodeRuneInString(cell)
+			assert.NotContains(t, "=+-@\t\r\n\uFF1D\uFF0B\uFF0D\uFF20", string(r),
+				"cell %q of line %q starts like a formula", cell, line)
+		}
+	}
+}
+
+// TestExport_SelectionCostDoesNotGrowWithDirectory pins that a selection
+// export looks each DN up in the directory index instead of copying the
+// whole directory once per selected DN: 150 DNs against 20,000 users must
+// stay far below what one copy per DN allocates.
+func TestExport_SelectionCostDoesNotGrowWithDirectory(t *testing.T) {
+	app, store := setupFullTestApp(t)
+	users := make([]ldap.User, 0, 20000)
+	for i := range 20000 {
+		users = append(users, cachetest.NewUserWithDN(fmt.Sprintf("cn=u%05d", i), fmt.Sprintf("u%05d", i), fmt.Sprintf("u%05d", i), true, nil))
+	}
+	cachetest.Seed(app.ldapCache, users, nil, nil)
+	cookies := createAuthSession(t, app, store)
+
+	form := url.Values{}
+	for i := range 150 {
+		form.Add("target_dn", fmt.Sprintf("cn=u%05d", i*100))
+	}
+
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	resp, body := postExport(t, app, "/export/users.csv", cookies, form)
+	runtime.ReadMemStats(&after)
+
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.Len(t, exportColumnValues(t, body, "DN"), 150)
+	allocated := after.TotalAlloc - before.TotalAlloc
+	assert.Less(t, allocated, uint64(64<<20), "a 150-DN selection allocated %d bytes", allocated)
+}
+
+// TestExportUserByDN_LeavesOutComputerAccounts pins that a selected DN
+// the computer cache holds is not exported as a user, as FindUsers leaves
+// it out of the users list: Active Directory lists computer accounts among
+// the users. It seeds the Manager directly, because the handler tests'
+// snapshot copy already drops such DNs.
+func TestExportUserByDN_LeavesOutComputerAccounts(t *testing.T) {
+	t.Parallel()
+
+	dir := ldap_cache.New(nil)
+	cachetest.Seed(dir,
+		[]ldap.User{
+			cachetest.NewUserWithDN(fxAliceDN, "usr-alice", "alice", true, nil),
+			cachetest.NewUserWithDN(fxWs01DN, "ws01", "ws01$", true, nil),
+		},
+		nil,
+		[]ldap.Computer{cachetest.NewComputerWithDN(fxWs01DN, "ws01", "ws01$", true, nil)},
+	)
+
+	u, ok := exportUserByDN(dir, fxAliceDN)
+	require.True(t, ok)
+	assert.Equal(t, fxAliceDN, u.DN())
+
+	_, ok = exportUserByDN(dir, fxWs01DN)
+	assert.False(t, ok, "a computer account is not a user")
+
+	_, ok = exportUserByDN(dir, "cn=nobody,dc=test,dc=local")
+	assert.False(t, ok)
 }

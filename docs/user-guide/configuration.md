@@ -74,8 +74,9 @@ membership that user cannot read. Two controls produce a file:
 The columns are fixed. Users: name, username, display name, email, title, department, description, enabled, last
 logon (UTC, RFC 3339), member of, DN. Groups: name, description, member count, member of, DN. Computers: name, account
 name, DNS host name, operating system, OS version, description, enabled, last logon, member of, DN. Group DNs in
-"member of" are separated by `;`. The file is UTF-8 with a byte order mark; a cell that starts with `=`, `+`, `-`,
-`@`, a tab or a line break gets a leading apostrophe so that spreadsheets show it as text.
+"member of" are separated by `;`. The file is UTF-8 with a byte order mark. Text that starts with `=`, `+`, `-`, `@`,
+a tab or a line break gets a leading apostrophe so that spreadsheets show it as text, at the start of a cell and after
+a `;` or `,` inside it, where a spreadsheet that splits at that character would start a new cell.
 
 Each export writes one log line at info level with the user's DN, the list type, the row count, the number of left-out
 entries and the names of the filters used. It records no filter values and no exported data.

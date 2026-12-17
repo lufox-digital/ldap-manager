@@ -70,6 +70,17 @@ func TestExport_SelectionByKeyboard(t *testing.T) {
 		want = append(want, dn)
 	}
 
+	// The live region must be in the accessibility tree before the export
+	// writes into it; a region that appears with its text is often not
+	// announced. GetByRole skips elements the tree leaves out.
+	region := page.Locator(".bulk-bar").GetByRole("status")
+	n, err := region.Count()
+	require.NoError(t, err)
+	require.Equal(t, 1, n, "the empty status region must stay in the accessibility tree")
+	display, err := region.Evaluate("el => getComputedStyle(el).display", nil)
+	require.NoError(t, err)
+	assert.NotEqual(t, "none", display)
+
 	exportBtn := page.Locator(".bulk-bar button[data-bulk-export-action]")
 	require.NoError(t, exportBtn.Focus())
 	dl, err := page.ExpectDownload(func() error { return page.Keyboard().Press("Enter") })
