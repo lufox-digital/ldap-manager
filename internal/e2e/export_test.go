@@ -48,7 +48,7 @@ func dnColumn(t *testing.T, header []string, records [][]string) []string {
 // TestExport_SelectionByKeyboard selects two users with the keyboard,
 // activates "Export selected" with Enter and checks the downloaded file
 // and the status line. It runs against the app built by NewApp, so the
-// export routes are reached through the production route order.
+// export routes are reached through the production route setup.
 func TestExport_SelectionByKeyboard(t *testing.T) {
 	cfg := DefaultTestConfig()
 	tb := NewTestBrowser(t, cfg)
@@ -209,4 +209,41 @@ func TestExport_FilterLinkKeepsTypedFilter(t *testing.T) {
 		header, records := readDownload(t, dl)
 		assert.ElementsMatch(t, want, dnColumn(t, header, records), "%s q=%q", tc.path, tc.query)
 	}
+}
+
+// TestExport_SelectionNeedsCSRFTokenInProduction posts a selection export
+// through the routes NewApp registers, once without and once with the
+// page's CSRF token. The unit test of the same rule runs on a hand-wired
+// harness; this one fails if setupRoutes leaves the CSRF middleware out.
+func TestExport_SelectionNeedsCSRFTokenInProduction(t *testing.T) {
+	cfg := DefaultTestConfig()
+	tb := NewTestBrowser(t, cfg)
+	defer tb.Close()
+
+	page := tb.NewPage(t)
+	tp := NewTestPage(t, page, cfg)
+	require.NoError(t, tp.LoginAsAdmin())
+	tp.Navigate("/users")
+
+	dn, err := page.Locator("input[data-bulk]").First().GetAttribute("value")
+	require.NoError(t, err)
+
+	post := func(withToken bool) int {
+		status, err := page.Evaluate(`async ([dn, withToken]) => {
+			const body = new URLSearchParams();
+			if (withToken) body.append("csrf_token", document.querySelector("main[data-csrf]").getAttribute("data-csrf"));
+			body.append("target_dn", dn);
+			const res = await fetch("/export/users.csv", {method: "POST", body, credentials: "same-origin"});
+			return res.status;
+		}`, []any{dn, withToken})
+		require.NoError(t, err)
+
+		code, ok := status.(int)
+		require.True(t, ok, "fetch status: %#v", status)
+
+		return code
+	}
+
+	assert.Equal(t, 403, post(false), "a selection export without the CSRF token must be refused")
+	assert.Equal(t, 200, post(true), "the same request with the page's token must pass")
 }
