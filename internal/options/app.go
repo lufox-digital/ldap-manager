@@ -26,6 +26,7 @@ type Opts struct {
 	ReadonlyUser     string
 	ReadonlyPassword string
 	ReadOnlyMode     bool // Disables directory writes throughout the web app.
+	DisableExport    bool // Removes the CSV export of the list pages and its routes.
 
 	// AdminGroupDN gates the password-expiry roster. A viewer is treated as an
 	// admin when they are a member of this group OR carry AD's adminCount=1.
@@ -351,6 +352,10 @@ func Parse() (*Opts, error) {
 	if err != nil {
 		return nil, err
 	}
+	disableExport, err := envBoolOrDefault("DISABLE_EXPORT", false)
+	if err != nil {
+		return nil, err
+	}
 
 	persistSessions, err := envBoolOrDefault("PERSIST_SESSIONS", false)
 	if err != nil {
@@ -421,8 +426,10 @@ func Parse() (*Opts, error) {
 			"User that can read all users in your LDAP directory.")
 		fReadonlyPassword = flag.String("readonly-password", envStringOrDefault("LDAP_READONLY_PASSWORD", ""),
 			"Password for the readonly user.")
-		fReadOnlyMode = flag.Bool("read-only-mode", readOnlyMode, "Disable all LDAP write operations in the web app.")
-		fAdminGroup   = flag.String("admin-group", envStringOrDefault("LDAP_ADMIN_GROUP", ""),
+		fReadOnlyMode  = flag.Bool("read-only-mode", readOnlyMode, "Disable all LDAP write operations in the web app.")
+		fDisableExport = flag.Bool("disable-export", disableExport,
+			"Turn off the CSV export of the user, group and computer lists.")
+		fAdminGroup = flag.String("admin-group", envStringOrDefault("LDAP_ADMIN_GROUP", ""),
 			"DN of the group whose members may view the password-expiry roster. "+
 				"Members of this group, or accounts with AD adminCount=1, are admins. "+
 				"Required to grant access on OpenLDAP, which has no adminCount.")
@@ -568,6 +575,7 @@ func Parse() (*Opts, error) {
 		ReadonlyUser:     *fReadonlyUser,
 		ReadonlyPassword: *fReadonlyPassword,
 		ReadOnlyMode:     *fReadOnlyMode,
+		DisableExport:    *fDisableExport,
 		AdminGroupDN:     *fAdminGroup,
 
 		PersistSessions: *fPersistSessions,

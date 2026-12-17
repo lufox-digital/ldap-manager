@@ -1,0 +1,427 @@
+package web
+
+import (
+	"bytes"
+	"context"
+	"encoding/csv"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"regexp"
+	"strings"
+	"testing"
+
+	ldap "github.com/netresearch/simple-ldap-go"
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/netresearch/ldap-manager/internal/ldap_cache/cachetest"
+)
+
+const (
+	fxWs01DN = "cn=ws01,ou=computers,dc=test,dc=local"
+	fxSrv1DN = "cn=srv1,ou=servers,dc=test,dc=local"
+	// fxHiddenGroupDN is named by a memberOf value but missing from the
+	// viewer's snapshot, as a group the viewer may not read would be.
+	fxHiddenGroupDN = "cn=grp-hidden,ou=groups,dc=test,dc=local"
+)
+
+// seedExportFixture seeds the directory fixture plus two computers, a
+// formula-shaped description and a memberOf value naming a group outside
+// the snapshot.
+func seedExportFixture(t *testing.T, app *App) {
+	t.Helper()
+
+	users := fixtureUsers()
+	users[0].Description = "=HYPERLINK(\"https://evil.example\")"
+	users[0].Groups = []string{fxMidDN, fxHiddenGroupDN}
+	groups := fixtureGroups()
+	groups = append(groups, fixtureGroup("cn=grp-team,ou=groups,dc=test,dc=local", "grp-team", []string{fxAliceDN}, nil))
+	computers := []ldap.Computer{
+		cachetest.NewComputerWithDN(fxWs01DN, "ws01", "ws01$", true, []string{fxOtherDN}),
+		cachetest.NewComputerWithDN(fxSrv1DN, "srv1", "srv1$", false, nil),
+	}
+	cachetest.Seed(app.ldapCache, users, groups, computers)
+}
+
+// readExport parses an export body: it must start with the UTF-8 BOM and
+// hold a header record.
+func readExport(t *testing.T, body string) (header []string, records [][]string) {
+	t.Helper()
+
+	require.True(t, strings.HasPrefix(body, "\uFEFF"), "export must start with a UTF-8 BOM")
+	all, err := csv.NewReader(strings.NewReader(strings.TrimPrefix(body, "\uFEFF"))).ReadAll()
+	require.NoError(t, err)
+	require.NotEmpty(t, all, "export must hold a header record")
+
+	return all[0], all[1:]
+}
+
+// exportColumnValues returns the values of the named column.
+func exportColumnValues(t *testing.T, body, column string) []string {
+	t.Helper()
+
+	header, records := readExport(t, body)
+	idx := -1
+	for i, h := range header {
+		if h == column {
+			idx = i
+		}
+	}
+	require.GreaterOrEqual(t, idx, 0, "column %q in %v", column, header)
+
+	out := make([]string, 0, len(records))
+	for _, r := range records {
+		out = append(out, r[idx])
+	}
+
+	return out
+}
+
+var listRowCheckRe = regexp.MustCompile(`class="list-row__check" data-bulk value="([^"]+)"`)
+
+// listedDNs returns the DNs of the rows a list page renders.
+func listedDNs(t *testing.T, app *App, path string, cookies []*http.Cookie) []string {
+	t.Helper()
+
+	status, body := getBody(t, app, path, cookies, nil)
+	require.Equal(t, http.StatusOK, status, "GET %s", path)
+
+	var out []string
+	for _, m := range listRowCheckRe.FindAllStringSubmatch(body, -1) {
+		out = append(out, m[1])
+	}
+
+	return out
+}
+
+func postExport(t *testing.T, app *App, path string, cookies []*http.Cookie, form url.Values) (*http.Response, string) {
+	t.Helper()
+
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, path, strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	for _, c := range cookies {
+		req.AddCookie(c)
+	}
+
+	resp, err := app.fiber.Test(req)
+	require.NoError(t, err)
+	defer func() { _ = resp.Body.Close() }()
+
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+
+	return resp, string(body)
+}
+
+// exportPathFor is the export address of a list page path such as "/users".
+func exportPathFor(list string) string {
+	return "/export" + list + ".csv"
+}
+
+func TestCSVSafeCell(t *testing.T) {
+	t.Parallel()
+
+	for _, in := range []string{
+		"=1+1", "+49 30 1234", "-2", "@SUM(A1)", "\tx", "\rx", "\nx",
+		"\uFF1D1+1", "\uFF0B1", "\uFF0D1", "\uFF20x",
+	} {
+		assert.Equal(t, "'"+in, csvSafeCell(in), "%q starts like a formula", in)
+	}
+
+	for _, in := range []string{"", "plain", "Jürgen Müller", "a=b", "x;=y", " =y", "'quoted"} {
+		assert.Equal(t, in, csvSafeCell(in), "%q is left as it is", in)
+	}
+}
+
+func TestWriteExportCSV(t *testing.T) {
+	t.Parallel()
+
+	columns := []exportColumn[[]string]{
+		{"Name", func(r []string) []string { return r[:1] }},
+		{"Values", func(r []string) []string { return r[1:] }},
+	}
+
+	var buf bytes.Buffer
+	writeExportCSV(&buf, columns, [][]string{
+		{`He said "hi"`, "a", "b"},
+		{"Jürgen Müller", "line1\nline2"},
+		{"=cmd()", "x;=y"},
+		{"solo"},
+	})
+
+	want := "\uFEFF" +
+		"\"Name\",\"Values\"\r\n" +
+		"\"He said \"\"hi\"\"\",\"a; b\"\r\n" +
+		"\"Jürgen Müller\",\"line1\nline2\"\r\n" +
+		"\"'=cmd()\",\"x;=y\"\r\n" +
+		"\"solo\",\"\"\r\n"
+	assert.Equal(t, want, buf.String())
+
+	buf.Reset()
+	writeExportCSV(&buf, columns, nil)
+	assert.Equal(t, "\uFEFF\"Name\",\"Values\"\r\n", buf.String(), "an empty result is the header alone")
+}
+
+// TestExport_FilterExportMatchesList proves the filter export holds
+// exactly the rows the list page renders for the same query parameters.
+func TestExport_FilterExportMatchesList(t *testing.T) {
+	app, store := setupFullTestApp(t)
+	seedExportFixture(t, app)
+	cookies := createAuthSession(t, app, store)
+
+	for _, qs := range []string{
+		"/users", "/users?show-disabled=1", "/users?ou=ou%3Dpeople", "/users?memberOf=" + url.QueryEscape(fxMidDN),
+		"/users?show-disabled=1&ou=ou%3Dpeople&last-logon=never",
+		"/groups", "/groups?ou=ou%3Dteams", "/groups?member=" + url.QueryEscape(fxAliceDN),
+		"/computers", "/computers?ou=ou%3Dservers",
+		"/users?ou=ou%3Dnowhere",
+	} {
+		t.Run(qs, func(t *testing.T) {
+			path, query, _ := strings.Cut(qs, "?")
+			exportPath := exportPathFor(path)
+			if query != "" {
+				exportPath += "?" + query
+			}
+
+			status, body := getBody(t, app, exportPath, cookies, nil)
+			require.Equal(t, http.StatusOK, status)
+			assert.Equal(t, sorted(listedDNs(t, app, qs, cookies)), sorted(exportColumnValues(t, body, "DN")))
+		})
+	}
+}
+
+var searchItemRe = regexp.MustCompile(`data-search-text="([^"]*)"`)
+
+// TestExport_TypedSearchMatchesListFilter proves that "q" keeps the rows
+// the list's text filter keeps. The rule below is the one in
+// static/js/v2-search-filter.js: the trimmed, lower-cased query is
+// contained in the lower-cased data-search-text of the row.
+func TestExport_TypedSearchMatchesListFilter(t *testing.T) {
+	app, store := setupFullTestApp(t)
+	seedExportFixture(t, app)
+	cookies := createAuthSession(t, app, store)
+
+	for _, page := range []string{"/users?show-disabled=1", "/groups", "/computers"} {
+		status, html := getBody(t, app, page, cookies, nil)
+		require.Equal(t, http.StatusOK, status)
+		texts := searchItemRe.FindAllStringSubmatch(html, -1)
+		dns := listRowCheckRe.FindAllStringSubmatch(html, -1)
+		require.Len(t, dns, len(texts), "one search text per row on %s", page)
+
+		for _, q := range []string{"alice", "  ALICE ", "usr-", "OU=PEOPLE", "ws01", "grp-team", "nothing-matches", " "} {
+			t.Run(page+" q="+q, func(t *testing.T) {
+				var want []string
+				query := strings.ToLower(strings.TrimSpace(q))
+				for i, m := range texts {
+					haystack := strings.ToLower(htmlUnescape(m[1]))
+					if strings.Contains(haystack, query) {
+						want = append(want, dns[i][1])
+					}
+				}
+
+				path, query2, _ := strings.Cut(page, "?")
+				v, err := url.ParseQuery(query2)
+				require.NoError(t, err)
+				v.Set("q", q)
+
+				status, body := getBody(t, app, exportPathFor(path)+"?"+v.Encode(), cookies, nil)
+				require.Equal(t, http.StatusOK, status)
+				assert.Equal(t, sorted(want), sorted(exportColumnValues(t, body, "DN")))
+			})
+		}
+	}
+}
+
+func htmlUnescape(s string) string {
+	return strings.NewReplacer("&amp;", "&", "&lt;", "<", "&gt;", ">", "&#34;", `"`, "&#39;", "'", "&quot;", `"`).Replace(s)
+}
+
+// TestExport_Selection covers the selection export: duplicates count once,
+// DNs outside the viewer's snapshot or of another type are left out and
+// counted, and read-only mode keeps the export.
+func TestExport_Selection(t *testing.T) {
+	for _, readOnly := range []bool{false, true} {
+		t.Run(map[bool]string{false: "writable", true: "read-only"}[readOnly], func(t *testing.T) {
+			app, store := setupFullTestApp(t)
+			app.readOnlyMode = readOnly
+			seedExportFixture(t, app)
+			cookies := createAuthSession(t, app, store)
+
+			resp, body := postExport(t, app, "/export/users.csv", cookies, url.Values{"target_dn": {
+				fxAliceDN, fxCarolDN, fxAliceDN, fxMidDN, "cn=nobody,ou=people,dc=test,dc=local",
+			}})
+			require.Equal(t, http.StatusOK, resp.StatusCode)
+			assert.Equal(t, "2", resp.Header.Get(exportOmittedHeader), "a group DN and an unknown DN are left out")
+			assert.Equal(t, []string{fxAliceDN, fxCarolDN}, exportColumnValues(t, body, "DN"))
+
+			resp, body = postExport(t, app, "/export/groups.csv", cookies, url.Values{"target_dn": {fxMidDN, fxAliceDN}})
+			require.Equal(t, http.StatusOK, resp.StatusCode)
+			assert.Equal(t, "1", resp.Header.Get(exportOmittedHeader))
+			assert.Equal(t, []string{fxMidDN}, exportColumnValues(t, body, "DN"))
+
+			resp, body = postExport(t, app, "/export/computers.csv", cookies, url.Values{"target_dn": {fxSrv1DN}})
+			require.Equal(t, http.StatusOK, resp.StatusCode)
+			assert.Equal(t, "0", resp.Header.Get(exportOmittedHeader))
+			assert.Equal(t, []string{fxSrv1DN}, exportColumnValues(t, body, "DN"))
+		})
+	}
+}
+
+func TestExport_EmptySelectionIsRefused(t *testing.T) {
+	app, store := setupFullTestApp(t)
+	seedExportFixture(t, app)
+	cookies := createAuthSession(t, app, store)
+
+	resp, _ := postExport(t, app, "/export/users.csv", cookies, url.Values{})
+	assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+}
+
+// TestExport_Columns pins the response headers and the cell values: the
+// formula guard, multi-valued membership from both sources with groups
+// outside the snapshot left out, and the member count.
+func TestExport_Columns(t *testing.T) {
+	app, store := setupFullTestApp(t)
+	seedExportFixture(t, app)
+	cookies := createAuthSession(t, app, store)
+
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/export/users.csv?show-disabled=1", http.NoBody)
+	for _, c := range cookies {
+		req.AddCookie(c)
+	}
+	resp, err := app.fiber.Test(req)
+	require.NoError(t, err)
+	raw, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+
+	assert.Equal(t, "text/csv; charset=utf-8", resp.Header.Get("Content-Type"))
+	assert.Equal(t, `attachment; filename="users.csv"`, resp.Header.Get("Content-Disposition"))
+	assert.Equal(t, "private, no-store", resp.Header.Get("Cache-Control"))
+
+	header, records := readExport(t, string(raw))
+	assert.Equal(t, []string{
+		"Name", "Username", "Display name", "Email", "Title", "Department", "Description",
+		"Enabled", "Last logon", "Member of", "DN",
+	}, header)
+	require.Len(t, records, 3)
+
+	alice := records[0]
+	assert.Equal(t, "usr-alice", alice[0])
+	assert.Equal(t, "'=HYPERLINK(\"https://evil.example\")", alice[6])
+	assert.Equal(t, "yes", alice[7])
+	// memberOf names grp-mid and the hidden group; grp-team lists alice in
+	// its member list only. The hidden group is not in the snapshot.
+	assert.Equal(t, "cn=grp-mid,ou=groups,dc=test,dc=local; cn=grp-team,ou=groups,dc=test,dc=local", alice[9])
+	assert.NotContains(t, string(raw), fxHiddenGroupDN)
+	assert.Equal(t, "no", records[2][7], "carol is disabled")
+
+	status, body := getBody(t, app, "/export/groups.csv?ou=ou%3Dgroups", cookies, nil)
+	require.Equal(t, http.StatusOK, status)
+	assert.Equal(t, []string{"2", "0", "1", "1"}, exportColumnValues(t, body, "Members"), "grp-mid, grp-other, grp-root, grp-team")
+	assert.Equal(t, []string{fxRootDN, "", "", ""}, exportColumnValues(t, body, "Member of"))
+}
+
+// TestExport_Disabled proves DISABLE_EXPORT removes both the routes and the
+// controls.
+func TestExport_Disabled(t *testing.T) {
+	app, store := setupFullTestApp(t)
+	app.exportDisabled = true
+	seedExportFixture(t, app)
+	cookies := createAuthSession(t, app, store)
+
+	for _, list := range []string{"/users", "/groups", "/computers"} {
+		status, body := getBody(t, app, exportPathFor(list), cookies, nil)
+		assert.Equal(t, http.StatusForbidden, status, "GET %s", exportPathFor(list))
+		assert.NotContains(t, body, "\uFEFF")
+
+		resp, _ := postExport(t, app, exportPathFor(list), cookies, url.Values{"target_dn": {fxAliceDN}})
+		assert.Equal(t, http.StatusForbidden, resp.StatusCode, "POST %s", exportPathFor(list))
+
+		status, body = getBody(t, app, list, cookies, nil)
+		require.Equal(t, http.StatusOK, status)
+		assert.NotContains(t, body, "data-export-link")
+		assert.NotContains(t, body, "data-bulk-export")
+		assert.Contains(t, body, "data-bulk-writes", "the write actions stay")
+	}
+}
+
+// TestExport_ControlsOnListPages pins the controls the export adds while
+// writes are allowed: the filter export link carrying the list's filters,
+// and the export marker beside the write marker.
+func TestExport_ControlsOnListPages(t *testing.T) {
+	app, store := setupFullTestApp(t)
+	seedExportFixture(t, app)
+	cookies := createAuthSession(t, app, store)
+
+	status, body := getBody(t, app, "/users?ou=ou%3Dpeople&show-disabled=1", cookies, nil)
+	require.Equal(t, http.StatusOK, status)
+	assert.Contains(t, body, `href="/export/users.csv?ou=ou%3Dpeople&amp;show-disabled=1"`)
+	assert.Contains(t, body, `data-bulk-export="4096"`)
+	assert.Contains(t, body, "data-bulk-writes")
+
+	for _, list := range []string{"/groups", "/computers"} {
+		status, body = getBody(t, app, list, cookies, nil)
+		require.Equal(t, http.StatusOK, status)
+		assert.Contains(t, body, `href="`+exportPathFor(list)+`"`)
+	}
+}
+
+// TestExport_LogLine checks the audit line: viewer, type, row count and the
+// names of the filters, never their values or the exported entries.
+func TestExport_LogLine(t *testing.T) {
+	var buf bytes.Buffer
+	previous := log.Logger
+	log.Logger = zerolog.New(&buf)
+	t.Cleanup(func() { log.Logger = previous })
+
+	app, store := setupFullTestApp(t)
+	seedExportFixture(t, app)
+	cookies := createAuthSession(t, app, store)
+
+	status, _ := getBody(t, app, "/export/users.csv?ou=ou%3Dpeople&q=alice", cookies, nil)
+	require.Equal(t, http.StatusOK, status)
+	resp, _ := postExport(t, app, "/export/groups.csv", cookies, url.Values{"target_dn": {fxMidDN, "cn=gone"}})
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+
+	logged := buf.String()
+	assert.Contains(t, logged, `"user":"cn=john.doe,ou=users,dc=test,dc=com","type":"users","rows":1,"omitted":0,"filters":["ou","q"],"message":"directory export"`)
+	assert.Contains(t, logged, `"type":"groups","rows":1,"omitted":1,"filters":["selection"],"message":"directory export"`)
+	for _, value := range []string{"ou=people", "alice", fxMidDN, "cn=gone"} {
+		assert.NotContains(t, logged, value)
+	}
+}
+
+// TestExport_SelectionNeedsCSRFToken runs the selection export through the
+// real RequireAuth and CSRF chain: without a token it is refused, with the
+// token the list page exposes it is answered.
+func TestExport_SelectionNeedsCSRFToken(t *testing.T) {
+	app, store := setupCSRFBulkTestApp(t)
+	cookies := createAuthSession(t, app, store)
+	form := url.Values{"target_dn": {"cn=john.doe,ou=users,dc=example,dc=com"}}
+
+	resp, body := postExport(t, app, "/export/users.csv", cookies, form)
+	assert.Equal(t, http.StatusForbidden, resp.StatusCode)
+	assert.NotContains(t, body, "\uFEFF")
+
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/users", http.NoBody)
+	for _, c := range cookies {
+		req.AddCookie(c)
+	}
+	getResp, err := app.fiber.Test(req)
+	require.NoError(t, err)
+	page, err := io.ReadAll(getResp.Body)
+	require.NoError(t, err)
+	_ = getResp.Body.Close()
+	m := dataCSRFRe.FindSubmatch(page)
+	require.NotNil(t, m)
+	cookies = append(cookies, getResp.Cookies()...)
+
+	form.Set("csrf_token", string(m[1]))
+	resp, body = postExport(t, app, "/export/users.csv", cookies, form)
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.True(t, strings.HasPrefix(body, "\uFEFF"))
+}

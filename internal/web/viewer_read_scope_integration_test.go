@@ -259,6 +259,9 @@ func TestViewerReadScope_Integration(t *testing.T) {
 		{"/api/search-index.json", scopeViewerDN},
 		{"/api/graph.json?entity=" + url.QueryEscape(scopeGroupDN), scopeGroupDN},
 		{"/api/graph.json?entity=" + url.QueryEscape(scopeViewerDN), scopeViewerDN},
+		{"/export/users.csv", scopeViewerDN},
+		{"/export/users.csv?show-disabled=1", scopeViewerDN},
+		{"/export/groups.csv", scopeGroupDN},
 	} {
 		t.Run("no hidden entry in "+route.path, func(t *testing.T) {
 			status, body := scopeBody(t, app, route.path, cookies)
@@ -267,6 +270,26 @@ func TestViewerReadScope_Integration(t *testing.T) {
 			require.NotContains(t, body, scopeHiddenCN)
 		})
 	}
+
+	t.Run("selection export leaves out the hidden entry and counts it", func(t *testing.T) {
+		form := url.Values{"target_dn": {scopeViewerDN, scopeHiddenDN}}
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/export/users.csv",
+			strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		for _, c := range cookies {
+			req.AddCookie(c)
+		}
+		resp, err := app.fiber.Test(req)
+		require.NoError(t, err)
+		defer func() { _ = resp.Body.Close() }()
+		body, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		require.Equal(t, "1", resp.Header.Get(exportOmittedHeader), "the hidden DN is counted as left out")
+		require.Contains(t, string(body), scopeViewerDN)
+		require.NotContains(t, string(body), scopeHiddenCN)
+	})
 
 	t.Run("hidden entry detail is not found", func(t *testing.T) {
 		// The 404 page echoes the requested path, so the body names the

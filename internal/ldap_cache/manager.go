@@ -757,6 +757,24 @@ func memberGroupDNs(dn string, memberOf []string, idx map[string][]string) []str
 	return unionDNs(memberOf, idx[dn])
 }
 
+// MemberGroupLookup answers MemberGroupDNs for many entries against one
+// group list. It indexes the member lists once, so each lookup costs a map
+// read instead of a scan over every group.
+type MemberGroupLookup struct {
+	idx map[string][]string
+}
+
+// NewMemberGroupLookup indexes the member lists of groups.
+func NewMemberGroupLookup(groups []ldap.Group) MemberGroupLookup {
+	return MemberGroupLookup{idx: memberGroupIndex(groups)}
+}
+
+// GroupDNs returns what MemberGroupDNs(dn, memberOf, groups) returns for the
+// groups the lookup was built from.
+func (l MemberGroupLookup) GroupDNs(dn string, memberOf []string) []string {
+	return memberGroupDNs(dn, memberOf, l.idx)
+}
+
 // unionDNs returns memberOf followed by fromLists, each DN once.
 func unionDNs(memberOf, fromLists []string) []string {
 	seen := make(map[string]struct{}, len(memberOf)+len(fromLists))

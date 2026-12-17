@@ -49,6 +49,7 @@ type App struct {
 	directoryLoader directoryLoader
 	adminGroupDN    string // Group whose members may see the password-expiry roster (empty => adminCount only)
 	readOnlyMode    bool
+	exportDisabled  bool // DISABLE_EXPORT: the list pages offer no CSV export
 
 	// adminCheck resolves whether a viewer DN is an admin. Nil in production,
 	// where isAdmin is used. Tests inject it to exercise the admit path and
@@ -305,21 +306,22 @@ func NewApp(opts *options.Opts) (*App, error) {
 	}
 
 	a := &App{
-		ldapConfig:    opts.LDAP,
-		ldapOpts:      ldapOpts,
-		ldapReadonly:  ldapReadonly,
-		ldapCache:     ldapCache,
-		viewerDirs:    newViewerDirectories(viewerDirectoryTTL),
-		adminGroupDN:  opts.AdminGroupDN,
-		readOnlyMode:  opts.ReadOnlyMode,
-		templateCache: templateCache,
-		sessionStore:  sessionStore,
-		csrfHandler:   csrfHandler,
-		fiber:         f,
-		rateLimiter:   NewRateLimiter(DefaultRateLimiterConfig()),
-		stopCacheLog:  make(chan struct{}),
-		pinnedStore:   pinnedStore,
-		pinnedDB:      pinnedDB,
+		ldapConfig:     opts.LDAP,
+		ldapOpts:       ldapOpts,
+		ldapReadonly:   ldapReadonly,
+		ldapCache:      ldapCache,
+		viewerDirs:     newViewerDirectories(viewerDirectoryTTL),
+		adminGroupDN:   opts.AdminGroupDN,
+		readOnlyMode:   opts.ReadOnlyMode,
+		exportDisabled: opts.DisableExport,
+		templateCache:  templateCache,
+		sessionStore:   sessionStore,
+		csrfHandler:    csrfHandler,
+		fiber:          f,
+		rateLimiter:    NewRateLimiter(DefaultRateLimiterConfig()),
+		stopCacheLog:   make(chan struct{}),
+		pinnedStore:    pinnedStore,
+		pinnedDB:       pinnedDB,
 	}
 
 	// Setup all routes
@@ -489,6 +491,9 @@ func (a *App) setupRoutes() {
 	cacheable.Get("/users", a.handleUsersV2)
 	cacheable.Get("/groups", a.handleGroupsV2)
 	cacheable.Get("/computers", a.handleComputersV2)
+
+	// CSV export of the list pages.
+	a.registerExportRoutes(protected)
 
 	// Detail pages contain CSRF tokens in forms — must NOT be cached
 	// to avoid serving stale tokens that cause 403 on form submission

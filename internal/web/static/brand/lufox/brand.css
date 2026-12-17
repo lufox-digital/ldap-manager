@@ -323,6 +323,7 @@
 :root[data-brand="lufox"] input[type="search"].list-page__search,
 :root[data-brand="lufox"] input[type="text"].list-page__search,
 :root[data-brand="lufox"] .filter-chip,
+:root[data-brand="lufox"] .list-page__export,
 :root[data-brand="lufox"] .list-page__rail,
 :root[data-brand="lufox"] .list-page__rail-chip,
 :root[data-brand="lufox"] .list-row__link,

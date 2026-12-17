@@ -266,15 +266,14 @@ func (a *App) handleGroupsV2(c fiber.Ctx) error {
 		return res
 	}
 
-	ouFilter := c.Query("ou")
-	memberDN := c.Query("member")
+	filters := groupFiltersFrom(c)
+	ouFilter, memberDN := filters.ou, filters.member
 
 	dir := viewerDirectoryFor(c)
 	all := dir.FindGroups()
 
 	ous := distinctImmediateOUsFromGroups(all)
-	groups := filterGroupsByOU(all, ouFilter)
-	groups = filterGroupsByMember(groups, memberDN)
+	groups := filters.apply(all)
 
 	currentView := pickView(c)
 

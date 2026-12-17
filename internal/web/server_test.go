@@ -143,6 +143,7 @@ func setupFullTestApp(t *testing.T) (*App, *session.Store) {
 	protected.Get("/users", app.templateCacheMiddleware(), app.handleUsersV2)
 	protected.Get("/groups", app.templateCacheMiddleware(), app.handleGroupsV2)
 	protected.Get("/computers", app.templateCacheMiddleware(), app.handleComputersV2)
+	app.registerExportRoutes(protected)
 	protected.Get("/users/*", app.handleUserV2)
 	protected.Get("/groups/*", app.handleGroupV2)
 	protected.Get("/computers/*", app.handleComputerV2)

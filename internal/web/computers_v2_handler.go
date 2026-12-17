@@ -74,11 +74,12 @@ func (a *App) handleComputersV2(c fiber.Ctx) error {
 		return res
 	}
 
-	ouFilter := c.Query("ou")
+	filters := computerFiltersFrom(c)
+	ouFilter := filters.ou
 
 	dir := viewerDirectoryFor(c)
 	all := dir.FindComputers(true)
-	computers := filterComputersByOU(all, ouFilter)
+	computers := filters.apply(all)
 
 	currentView := pickView(c)
 

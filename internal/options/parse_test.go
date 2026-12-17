@@ -73,6 +73,7 @@ func TestParse_InvalidEnvVars(t *testing.T) {
 		{"InvalidLogLevel", "LOG_LEVEL", "invalid_level"},
 		{"InvalidLDAPIsAD", "LDAP_IS_AD", notABool},
 		{"InvalidLDAPReadOnlyMode", "LDAP_READ_ONLY_MODE", notABool},
+		{"InvalidDisableExport", "DISABLE_EXPORT", notABool},
 		{"InvalidPersistSessions", "PERSIST_SESSIONS", notABool},
 		{"InvalidSessionDuration", "SESSION_DURATION", notADuration},
 		{"InvalidCookieSecure", "COOKIE_SECURE", notABool},
@@ -168,7 +169,7 @@ func TestParse_DefaultValues(t *testing.T) {
 
 	// Clear all optional env vars that might be set by .env files
 	optionalVars := []string{
-		"LOG_LEVEL", "LDAP_IS_AD", "LDAP_READ_ONLY_MODE", "PERSIST_SESSIONS", "SESSION_PATH", "SESSION_DURATION",
+		"LOG_LEVEL", "LDAP_IS_AD", "LDAP_READ_ONLY_MODE", "DISABLE_EXPORT", "PERSIST_SESSIONS", "SESSION_PATH", "SESSION_DURATION",
 		"COOKIE_SECURE", "LDAP_TLS_SKIP_VERIFY",
 		"LDAP_TLS_MIN_VERSION", "LDAP_TLS_MAX_VERSION", "LDAP_TLS_CIPHER_SUITES",
 		"LDAP_TLS_CA_FILE", "LDAP_TLS_SERVER_NAME",
@@ -206,6 +207,9 @@ func assertDefaultFlagValues(t *testing.T, opts *Opts) {
 	}
 	if opts.ReadOnlyMode {
 		t.Error("ReadOnlyMode: expected false (default)")
+	}
+	if opts.DisableExport {
+		t.Error("DisableExport: expected false (default): exports are on unless turned off")
 	}
 	if opts.PersistSessions {
 		t.Error("PersistSessions: expected false (default)")
@@ -274,6 +278,34 @@ func TestParse_ReadOnlyMode(t *testing.T) {
 			}
 			if opts.ReadOnlyMode != tc.want {
 				t.Errorf("ReadOnlyMode = %t, want %t", opts.ReadOnlyMode, tc.want)
+			}
+		})
+	}
+}
+
+func TestParse_DisableExport(t *testing.T) {
+	defer setEnvVars(t, validEnvVarsForParse())()
+	t.Setenv("DISABLE_EXPORT", "true")
+	args := os.Args
+	t.Cleanup(func() { os.Args = args })
+
+	for _, tc := range []struct {
+		name string
+		args []string
+		want bool
+	}{
+		{name: "environment", want: true},
+		{name: "flag overrides environment", args: []string{"--disable-export=false"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resetFlags()
+			os.Args = append([]string{args[0]}, tc.args...)
+			opts, err := Parse()
+			if err != nil {
+				t.Fatalf("Parse: %v", err)
+			}
+			if opts.DisableExport != tc.want {
+				t.Errorf("DisableExport = %t, want %t", opts.DisableExport, tc.want)
 			}
 		})
 	}

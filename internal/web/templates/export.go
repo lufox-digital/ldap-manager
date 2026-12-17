@@ -1,0 +1,78 @@
+package templates
+
+import (
+	"context"
+	"strconv"
+	"strings"
+
+	"github.com/a-h/templ"
+	ldap "github.com/netresearch/simple-ldap-go"
+)
+
+type exportKey struct{}
+
+// WithExport marks the request as one whose viewer may export the list
+// pages. limit is the largest request body the server accepts; the list
+// page hands it to the selection export, which must fit its POST into it.
+func WithExport(ctx context.Context, limit int) context.Context {
+	return context.WithValue(ctx, exportKey{}, limit)
+}
+
+// exportAllowed reports whether the list pages offer the CSV export.
+func exportAllowed(ctx context.Context) bool {
+	_, ok := ctx.Value(exportKey{}).(int)
+
+	return ok
+}
+
+// exportLimitAttr is the request body limit for the data-bulk-export
+// attribute the selection export reads.
+func exportLimitAttr(ctx context.Context) string {
+	limit, _ := ctx.Value(exportKey{}).(int)
+
+	return strconv.Itoa(limit)
+}
+
+// selectionAllowed reports whether the list rows carry selection
+// checkboxes: for the bulk write actions, for the selection export, or both.
+func selectionAllowed(ctx context.Context) bool {
+	return directoryWritesAllowed(ctx) || exportAllowed(ctx)
+}
+
+// exportHref is the filter export URL of a list page: path plus the
+// page's active filters.
+func exportHref(path, filterQS string) templ.SafeURL {
+	if filterQS == "" {
+		return templ.SafeURL(path)
+	}
+
+	return templ.SafeURL(path + "?" + filterQS)
+}
+
+// matchesSearch applies the rule of the list pages' text filter
+// (static/js/v2-search-filter.js): the trimmed, lower-cased query is
+// contained in the lower-cased search text of the row. An empty query
+// matches every row.
+func matchesSearch(text, query string) bool {
+	query = strings.ToLower(strings.TrimSpace(query))
+
+	return query == "" || strings.Contains(strings.ToLower(text), query)
+}
+
+// UserMatchesSearch reports whether the users list keeps u visible for the
+// typed filter query.
+func UserMatchesSearch(u ldap.User, query string) bool {
+	return matchesSearch(userSearchText(u), query)
+}
+
+// GroupMatchesSearch reports whether the groups list keeps g visible for
+// the typed filter query.
+func GroupMatchesSearch(g ldap.Group, query string) bool {
+	return matchesSearch(groupSearchText(g), query)
+}
+
+// ComputerMatchesSearch reports whether the computers list keeps cp
+// visible for the typed filter query.
+func ComputerMatchesSearch(cp ldap.Computer, query string) bool {
+	return matchesSearch(computerSearchText(cp), query)
+}

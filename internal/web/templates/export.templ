@@ -1,0 +1,14 @@
+package templates
+
+// exportLink is the "Export CSV" control of a list page header. It
+// downloads the rows the page shows: the server applies the filters in
+// filterQS, and static/js/v2-bulk.js adds the typed text filter as "q"
+// when the link is activated.
+templ exportLink(path, filterQS, noun string) {
+	<a
+		class="list-page__export"
+		href={ exportHref(path, filterQS) }
+		data-export-link
+		title={ "Download the " + noun + " this page shows as a CSV file" }
+	>Export CSV</a>
+}

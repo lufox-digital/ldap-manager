@@ -35,12 +35,18 @@ templ UsersListV2(users []ldap.User, showDisabled bool, ouFilter string, lastLog
 		<main
 			id="main-content"
 			class="list-page"
-			if directoryWritesAllowed(ctx) {
+			if selectionAllowed(ctx) {
 				data-bulk-scope="users"
 				data-csrf={ csrfToken }
 			}
+			if directoryWritesAllowed(ctx) {
+				data-bulk-writes
+			}
 			if directoryWritesAllowed(ctx) && directoryIsActiveDirectory(ctx) {
 				data-bulk-disable
+			}
+			if exportAllowed(ctx) {
+				data-bulk-export={ exportLimitAttr(ctx) }
 			}
 		>
 			<header class="list-page__head">
@@ -50,12 +56,15 @@ templ UsersListV2(users []ldap.User, showDisabled bool, ouFilter string, lastLog
 					@recencyLegend()
 				</div>
 				<div class="list-page__head-controls">
+					if exportAllowed(ctx) {
+						@exportLink("/export/users.csv", UsersFilterQS(showDisabled, ouFilter, lastLogon, memberOfDN), "users")
+					}
 					@listGraphToggle("/users", currentView, UsersFilterQS(showDisabled, ouFilter, lastLogon, memberOfDN))
 				</div>
 			</header>
 			@listFlashes(flashes)
 			<div class="list-page__filters" data-search-filter>
-				if directoryWritesAllowed(ctx) {
+				if selectionAllowed(ctx) {
 					<label class="list-page__select-all" title="Select all users currently visible in the list (after filtering)">
 						<input type="checkbox" data-select-all-visible aria-label="Select all visible users"/>
 						<span>all</span>
@@ -145,8 +154,8 @@ templ recencyLegend() {
 }
 
 templ userRowV2(u ldap.User, adminDNs map[string]struct{}) {
-	<li class={ "list-row", templ.KV("list-row--selectable", directoryWritesAllowed(ctx)), templ.KV("list-row--disabled", !u.Enabled) } data-search-item data-search-text={ userSearchText(u) }>
-		if directoryWritesAllowed(ctx) {
+	<li class={ "list-row", templ.KV("list-row--selectable", selectionAllowed(ctx)), templ.KV("list-row--disabled", !u.Enabled) } data-search-item data-search-text={ userSearchText(u) }>
+		if selectionAllowed(ctx) {
 			<label class="list-row__check-wrap" aria-label={ "Select " + u.CN() }>
 				<input
 					type="checkbox"

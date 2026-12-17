@@ -103,6 +103,7 @@ func setupCSRFBulkTestApp(t *testing.T) (*App, *session.Store) {
 	protected.Get("/groups", app.templateCacheMiddleware(), app.handleGroupsV2)
 	protected.Get("/computers", app.templateCacheMiddleware(), app.handleComputersV2)
 	protected.Post("/groups/bulk", app.handleBulkGroups)
+	app.registerExportRoutes(protected)
 
 	return app, store
 }
