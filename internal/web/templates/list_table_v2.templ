@@ -105,7 +105,7 @@ templ GroupsListTableV2(groups []ldap.Group, currentView, filterQS, sortKey, sor
 					<thead>
 						<tr>
 							@tableSortHeader("/groups", "cn", "CN", sortKey, sortDir, filterQS)
-							@tableSortHeader("/groups", "members", "Members", sortKey, sortDir, filterQS)
+							@tableSortHeader("/groups", "members", "Members", sortKey, sortDir, filterQS, "list-table__num")
 							@tableSortHeader("/groups", "dn", "DN", sortKey, sortDir, filterQS)
 						</tr>
 					</thead>
@@ -184,9 +184,10 @@ templ ComputersListTableV2(computers []ldap.Computer, currentView, filterQS, sor
 // tableSortHeader renders a column header that toggles the sort
 // direction when clicked. The href encodes ?view=table&sort=...&dir=...
 // plus the preserved filterQS so click navigation lands on the same
-// filtered subset with a refreshed sort.
-templ tableSortHeader(base, key, label, currentSort, currentDir, filterQS string) {
-	<th scope="col" class="list-table__sort-th" aria-sort={ ariaSortValue(key, currentSort, currentDir) }>
+// filtered subset with a refreshed sort. Extra classes match the header to
+// the alignment of its column, e.g. list-table__num.
+templ tableSortHeader(base, key, label, currentSort, currentDir, filterQS string, classes ...string) {
+	<th scope="col" class={ "list-table__sort-th", classes } aria-sort={ ariaSortValue(key, currentSort, currentDir) }>
 		<a class="list-table__sort-link" href={ templ.URL(buildTableSortHref(base, key, currentSort, currentDir, filterQS)) }>
 			{ label }
 			<span class="list-table__sort-indicator" aria-hidden="true">{ sortIndicator(key, currentSort, currentDir) }</span>

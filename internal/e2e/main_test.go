@@ -66,6 +66,7 @@ olcAccess: {1}to *
 //     renders without a 500)
 //   - uid=testuser1 in ou=users (second user for list-visibility checks)
 //   - cn=developers in ou=groups (non-empty group detail page)
+//   - cn=workstation-01 in ou=computers (non-empty computers list and table)
 //
 // The osixia/openldap container also owns cn=admin,dc=example,dc=com (root
 // DN, password=LDAP_ADMIN_PASSWORD) — that's what the app uses as its // pragma: allowlist secret
@@ -116,6 +117,15 @@ objectClass: top
 cn: viewers
 description: Read-only observers (used by e2e add-to-group round-trip)
 member: cn=admin-user,ou=users,dc=example,dc=com
+
+dn: ou=computers,dc=example,dc=com
+objectClass: organizationalUnit
+ou: computers
+
+dn: cn=workstation-01,ou=computers,dc=example,dc=com
+objectClass: device
+objectClass: top
+cn: workstation-01
 `
 
 // TestMain boots the e2e harness:
