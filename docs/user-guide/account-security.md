@@ -53,7 +53,7 @@ directory decides. If it refuses, the page shows the refusal and nothing else ha
 with the service account, and the service account never unlocks. A user who may not change the lock in the directory
 cannot unlock here, whatever the settings below say.
 
-Two checks of the application come before the directory:
+Three checks of the application come before the directory:
 
 - `LDAP_UNLOCK_GROUP` (`--unlock-group`, optional): the DN of a group. If it is set, only its members may unlock.
   This is separate from `LDAP_ADMIN_GROUP`, which also opens the password expiry overview. Membership is read from
@@ -61,6 +61,9 @@ Two checks of the application come before the directory:
   service account, or the group is not in the cache, for example because the DN is mistyped), the unlock is refused
   for everyone. A change of the group's members counts after the next refresh of that cache. The button is shown to
   everyone who sees a removable lock; the refusal names the reason.
+- The lock: just before the write, the section is read once more with the acting user's sign-in, and only a lock it
+  reads as removable is sent on. An account that does not read as locked, or whose lock state cannot be read, is not
+  sent (`refused_not_locked`, `refused_state_not_readable`).
 - Privileged accounts: an account with `adminCount=1`, or that is a member of `LDAP_ADMIN_GROUP`, may be unlocked only
   by an administrator (the same admin test as the password expiry overview). The application judges this from what the
   acting user's own sign-in reads of the target, never from the service account's cache. Membership counts when
@@ -90,9 +93,10 @@ The signed-in user needs these rights in the directory, in addition to reading t
 - The log line of each unlock request, refused ones included, carries `event=account_unlock`, the acting user's DN
   (`actor`), the account's DN (`target`), `action=unlock` and a `result` such as `unlocked`,
   `refused_by_directory`, `refused_not_in_unlock_group`, `refused_unlock_group_not_checkable`,
-  `refused_privileged_target`, `refused_target_not_readable`, `refused_not_locked`, `refused_administrative_lock`,
-  `refused_not_supported`, `outcome_unknown_timeout` or `failed`. A directory refusal adds its numeric result code as
-  `ldap_result`. The line never holds a password, an attribute value or the text of an error.
+  `refused_privileged_target`, `refused_target_not_readable`, `refused_state_not_readable`, `refused_not_locked`,
+  `refused_administrative_lock`, `refused_not_supported`, `outcome_unknown_timeout` or `failed`. A directory refusal
+  adds its numeric result code as `ldap_result`. The line never holds a password, an attribute value or the text of an
+  error.
 - The request is a POST with the CSRF token, needs a signed-in session, and is refused with 403 in read-only mode.
 - An unlock that gets no answer within 10 seconds may still have been applied. The page then says so and shows the
   state read afterwards.

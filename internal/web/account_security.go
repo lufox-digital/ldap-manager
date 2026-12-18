@@ -457,7 +457,7 @@ func buildAccountSecurity(
 		case row.Label == labelFailed:
 			vm.Failed = row.Value
 		case row.Label == labelLocked:
-			vm.LockKnown = row.Value == "Yes" || row.Value == "No"
+			vm.LockKnown = row.Level != templates.SecurityUnknown
 
 			if vm.Locked {
 				vm.LockKind = row.Lock

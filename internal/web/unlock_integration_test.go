@@ -139,6 +139,8 @@ func TestUnlock_PpolicyIntegration(t *testing.T) {
 
 		require.Equal(t, http.StatusOK, status)
 		has(t, body, "Unlock sent.")
+		has(t, body, "The state read afterwards is shown below.")
+		lacks(t, body, "could not be read")
 		assert.Contains(t, securityText(t, body), "Locked No lock recorded")
 		lacks(t, body, "data-unlock-form")
 		assert.True(t, strings.HasPrefix(lockStamp(t, env, secUser("lockedplain")), "|"), "the stamp is gone: %s",

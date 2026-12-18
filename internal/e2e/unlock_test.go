@@ -291,7 +291,7 @@ func TestUnlockAccount_Keyboard(t *testing.T) {
 	activeElementMatches(t, page, "#account-unlock-result")
 
 	result, _ := page.Locator("#account-unlock-result").InnerText()
-	if !strings.Contains(result, "Unlock sent.") {
+	if !strings.Contains(result, "Unlock sent.") || !strings.Contains(result, "The state read afterwards is shown below.") {
 		t.Fatalf("result = %q", result)
 	}
 

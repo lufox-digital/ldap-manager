@@ -78,8 +78,8 @@ type AccountSecurityVM struct {
 	// LockKind is the kind of the lock the "Locked" row reports; LockNone
 	// unless Locked.
 	LockKind LockKind
-	// LockKnown is true when the "Locked" row reads Yes or No, false when the
-	// live read could not establish it.
+	// LockKnown is true when the "Locked" row states a lock or none, false when
+	// the live read could not establish it.
 	LockKnown bool
 	// Failed is the value of the failed sign-in attempts row.
 	Failed string

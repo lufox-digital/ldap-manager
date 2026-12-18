@@ -286,6 +286,51 @@ func TestUnlock_AccountThatDoesNotReadAsLockedIsNotUnlocked(t *testing.T) {
 	assert.Empty(t, u.unlockCalls())
 }
 
+// An OpenLDAP account reads "No lock recorded" once the stamp is gone, not the
+// literal "No": the state was read, so the result must not say it was not.
+func TestUnlock_OpenLDAPStateReadAfterTheUnlockIsNotReportedUnreadable(t *testing.T) {
+	u := &fakeUnlockClient{fakeSecurityClient: newFakeSecurityClient()}
+	u.put(fxAliceDN, map[string][]string{
+		"pwdAccountLockedTime": {ldapTime(time.Now().Add(-time.Minute))}, "pwdPolicySubentry": {secPolicyDN},
+	})
+	u.put(secPolicyDN, lockingPolicy("3600"))
+	u.onUnlock = func() { u.put(fxAliceDN, map[string][]string{"pwdPolicySubentry": {secPolicyDN}}) }
+	app, cookies := unlockApp(t, false, u)
+	app.ldapConfig.IsActiveDirectory = false
+
+	status, body := postForm(t, app, "/users/unlock", cookies, unlockForm(fxAliceDN), htmxHeader)
+
+	require.Equal(t, http.StatusOK, status)
+	assert.Len(t, u.unlockCalls(), 1)
+	has(t, body, "Unlock sent.")
+	has(t, body, "The state read afterwards is shown below.")
+	lacks(t, body, "could not be read")
+}
+
+// A lock state that cannot be read is not "not locked": the refusal says so,
+// and the directory is not asked.
+func TestUnlock_LockStateThatCannotBeReadIsNotUnlocked(t *testing.T) {
+	u := &fakeUnlockClient{fakeSecurityClient: newFakeSecurityClient()}
+	u.put(fxAliceDN, map[string][]string{
+		"pwdAccountLockedTime": {ldapTime(time.Now().Add(-time.Minute))}, "pwdPolicySubentry": {secPolicyDN},
+	}) // the policy entry is not readable, so the lock row reads Unknown
+	app, cookies := unlockApp(t, false, u)
+	app.ldapConfig.IsActiveDirectory = false
+	logged := captureLog(t)
+
+	status, body := postForm(t, app, "/users/unlock", cookies, unlockForm(fxAliceDN), htmxHeader)
+
+	require.Equal(t, http.StatusOK, status)
+	assert.Empty(t, u.unlockCalls())
+	has(t, body, "Not unlocked.")
+	has(t, body, "lock state of this account could not be read just now")
+	lacks(t, body, "does not read this account as locked")
+
+	lines := auditLines(logged.String())
+	require.Len(t, lines, 1)
+	assert.Contains(t, lines[0], `"result":"refused_state_not_readable"`)
+}
+
 // An accepted unlock whose state cannot be read afterwards is not reported as
 // a success the section then contradicts with "Unknown" rows.
 func TestUnlock_AcceptedButStateNotReadableAfterwards(t *testing.T) {

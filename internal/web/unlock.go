@@ -32,6 +32,7 @@ const (
 	unlockNotFound         = "refused_target_not_found"
 	unlockTimedOut         = "outcome_unknown_timeout"
 	unlockNotLocked        = "refused_not_locked"
+	unlockStateUnreadable  = "refused_state_not_readable"
 	unlockFailed           = "failed"
 	unlockBadRequest       = "rejected_bad_request"
 )
@@ -147,7 +148,11 @@ func (a *App) unlockAccount(c fiber.Ctx, actor, target string) (*unlockRefusal, 
 		return refusal, fiber.StatusForbidden
 	}
 
-	err = client.UnlockUserContext(ctx, target)
+	// The section read has its own time limit: the write gets a fresh one.
+	writeCtx, cancelWrite := context.WithTimeout(c.Context(), unlockTimeout)
+	defer cancelWrite()
+
+	err = client.UnlockUserContext(writeCtx, target)
 	if err == nil {
 		logUnlock(actor, target, unlockOK, 0)
 
@@ -177,6 +182,9 @@ func (a *App) unlockableLockRefusal(c fiber.Ctx, target string) *unlockRefusal {
 		return nil
 	case vm.Locked && vm.LockKind == templates.LockAdministrative:
 		return &unlockRefusal{unlockAdminLock, adminLockText}
+	case !vm.LockKnown:
+		return &unlockRefusal{unlockStateUnreadable, "The lock state of this account could not be read just now, " +
+			"so nothing was sent to the directory."}
 	default:
 		return &unlockRefusal{unlockNotLocked, "Your account does not read this account as locked by a lock that can be removed here, " +
 			"so nothing was sent to the directory."}
