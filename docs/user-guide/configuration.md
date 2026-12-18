@@ -75,8 +75,12 @@ The columns are fixed. Users: name, username, display name, email, title, depart
 logon (UTC, RFC 3339), member of, DN. Groups: name, description, member count, member of, DN. Computers: name, account
 name, DNS host name, operating system, OS version, description, enabled, last logon, member of, DN. Group DNs in
 "member of" are separated by `;`. The file is UTF-8 with a byte order mark. Text that starts with `=`, `+`, `-`, `@`,
-a tab or a line break gets a leading apostrophe so that spreadsheets show it as text, at the start of a cell and after
-a `;` or `,` inside it, where a spreadsheet that splits at that character would start a new cell.
+a tab or a line break, after any spaces, gets an apostrophe right before that character so that spreadsheets show it
+as text. This applies at the start of a cell and after a `;` or `,` inside it, where a spreadsheet that splits at
+that character would start a new cell; a value such as `50,-` is therefore exported as `50,'-`. The DN and "member
+of" columns are checked at the start of the cell only, so every DN matches the directory exactly. A DN with an escaped
+comma followed by such a character (`cn=a\,-b,...`) can therefore start a formula in a spreadsheet that splits at
+commas inside quoted cells; creating such an entry needs write access to the directory.
 
 Each export writes one log line at info level with the user's DN, the list type, the row count, the number of left-out
 entries and the names of the filters used. It records no filter values and no exported data.

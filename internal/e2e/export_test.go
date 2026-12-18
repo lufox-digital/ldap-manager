@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"encoding/csv"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -220,6 +221,49 @@ func TestExport_FilterLinkKeepsTypedFilter(t *testing.T) {
 		header, records := readDownload(t, dl)
 		assert.ElementsMatch(t, want, dnColumn(t, header, records), "%s q=%q", tc.path, tc.query)
 	}
+}
+
+// TestExport_FilterLinkHrefFollowsTypedFilter reads the href of the
+// "Export CSV" link without activating it, because a middle click, "Open
+// in new tab", "Copy link" and dragging use the href as it stands. It must
+// carry the typed text as q after typing, follow a change, and lose q when
+// the filter is cleared with Escape.
+func TestExport_FilterLinkHrefFollowsTypedFilter(t *testing.T) {
+	cfg := DefaultTestConfig()
+	tb := NewTestBrowser(t, cfg)
+	defer tb.Close()
+
+	page := tb.NewPage(t)
+	tp := NewTestPage(t, page, cfg)
+	require.NoError(t, tp.LoginAsAdmin())
+	tp.Navigate("/users?show-disabled=1")
+
+	input := page.Locator("[data-search-input]")
+	link := page.Locator("a[data-export-link]")
+	query := func() url.Values {
+		t.Helper()
+		href, err := link.GetAttribute("href")
+		require.NoError(t, err)
+		u, err := url.Parse(href)
+		require.NoError(t, err)
+		assert.Equal(t, "/export/users.csv", u.Path)
+		assert.Equal(t, "1", u.Query().Get("show-disabled"), "the list's own filters stay in the href")
+
+		return u.Query()
+	}
+
+	require.NoError(t, input.Fill(" BulkUser01 "))
+	assert.Equal(t, "BulkUser01", query().Get("q"), "after typing")
+
+	require.NoError(t, input.Fill("DEV"))
+	assert.Equal(t, "DEV", query().Get("q"), "after changing the text")
+
+	require.NoError(t, input.Press("Escape"))
+	assert.False(t, query().Has("q"), "after clearing with Escape")
+
+	require.NoError(t, input.Fill("x"))
+	require.NoError(t, input.Fill(""))
+	assert.False(t, query().Has("q"), "after deleting the text")
 }
 
 // TestExport_SelectionNeedsCSRFTokenInProduction posts a selection export

@@ -136,8 +136,21 @@ func TestCSVSafeCell(t *testing.T) {
 		assert.Equal(t, "'"+in, csvSafeCell(in), "%q starts like a formula", in)
 	}
 
-	for _, in := range []string{"", "plain", "Jürgen Müller", "a=b", "x; y", "a,b", " =y", "'quoted"} {
+	for _, in := range []string{"", "plain", "Jürgen Müller", "a=b", "x; y", "a,b", "'quoted"} {
 		assert.Equal(t, in, csvSafeCell(in), "%q is left as it is", in)
+	}
+
+	// Text after a separator, and spaces before the formula character: a
+	// spreadsheet that trims spaces would otherwise see the formula. The
+	// apostrophe goes right before it, so a trimmed cell starts with it.
+	for in, want := range map[string]string{
+		" =y":            " '=y",
+		"x; =y":          "x; '=y",
+		"x,  -1":         "x,  '-1",
+		"x;=y":           "x;'=y",
+		"Pauschale 50,-": "Pauschale 50,'-",
+	} {
+		assert.Equal(t, want, csvSafeCell(in), "%q", in)
 	}
 }
 
@@ -440,7 +453,7 @@ func TestWriteExportCSV_NoFormulaAfterSeparator(t *testing.T) {
 	columns := []exportColumn[string]{{"Value", func(r string) []string { return []string{r} }}}
 	values := []string{
 		"x;=1+1;", "x,=1+1", "a;+1", "a;-1", "a;@SUM(A1)", "a;\tx", "a;\rx", "a;\nx",
-		"a,\uFF1D1", "=1;=2,+3", "x;;=y",
+		"a,\uFF1D1", "=1;=2,+3", "x;;=y", "x; =1+1", "a,  -1", " =y",
 	}
 
 	var buf bytes.Buffer
@@ -448,7 +461,7 @@ func TestWriteExportCSV_NoFormulaAfterSeparator(t *testing.T) {
 
 	for _, line := range strings.Split(strings.TrimPrefix(buf.String(), "\uFEFF"), "\r\n") {
 		for _, cell := range strings.FieldsFunc(line, func(r rune) bool { return r == ';' || r == ',' }) {
-			cell = strings.TrimLeft(cell, "\"")
+			cell = strings.TrimLeft(cell, "\" ")
 			if cell == "" {
 				continue
 			}
@@ -516,4 +529,42 @@ func TestExportUserByDN_LeavesOutComputerAccounts(t *testing.T) {
 
 	_, ok = exportUserByDN(dir, "cn=nobody,dc=test,dc=local")
 	assert.False(t, ok)
+}
+
+// TestWriteExportCSV_DNColumnsStayExact pins that the DN and "Member of"
+// columns are neutralised only at the start of the cell: a DN may hold an
+// escaped comma followed by "-" or "=", and an apostrophe there would make
+// the exported DN differ from the directory's.
+func TestWriteExportCSV_DNColumnsStayExact(t *testing.T) {
+	t.Parallel()
+
+	const dn = `cn=Pauschale 50\,-,ou=people,dc=test,dc=local`
+	const group = `cn=a\,=b,ou=groups,dc=test,dc=local`
+	columns := []exportColumn[[]string]{
+		{colMemberOf, func(r []string) []string { return r[1:] }},
+		{colDN, func(r []string) []string { return r[:1] }},
+		{"Description", func(r []string) []string { return r[:1] }},
+	}
+
+	var buf bytes.Buffer
+	writeExportCSV(&buf, columns, [][]string{{dn, group, dn}, {"=x", "-y"}})
+
+	_, records := readExport(t, buf.String())
+	require.Len(t, records, 2)
+	assert.Equal(t, []string{group + "; " + dn, dn, `cn=Pauschale 50\,'-,ou=people,dc=test,dc=local`}, records[0])
+	assert.Equal(t, []string{"'-y", "'=x", "'=x"}, records[1], "the start of a DN cell is still neutralised")
+}
+
+// TestExport_SelectedDNStaysExact exports a user whose DN holds an escaped
+// comma followed by "-" and checks the DN column against the directory.
+func TestExport_SelectedDNStaysExact(t *testing.T) {
+	app, store := setupFullTestApp(t)
+	const dn = `cn=Pauschale 50\,-,ou=people,dc=test,dc=local`
+	cachetest.Seed(app.ldapCache, []ldap.User{cachetest.NewUserWithDN(dn, "Pauschale 50,-", "pauschale", true, nil)}, nil, nil)
+	cookies := createAuthSession(t, app, store)
+
+	resp, body := postExport(t, app, "/export/users.csv", cookies, url.Values{"target_dn": {dn}})
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.Equal(t, []string{dn}, exportColumnValues(t, body, "DN"))
+	assert.Equal(t, []string{"Pauschale 50,'-"}, exportColumnValues(t, body, "Name"), "other columns keep the guard")
 }

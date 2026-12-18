@@ -276,22 +276,36 @@
       });
   }
 
-  // The filter export link carries the list's filters in its href; the
-  // typed text filter is read when the link is activated (click or Enter),
-  // not from the debounced filter state, and added as "q".
-  document.addEventListener("click", function (ev) {
-    var link = ev.target && ev.target.closest ? ev.target.closest("a[data-export-link]") : null;
-    if (!link) return;
+  // The filter export link carries the list's filters in its href, and
+  // the typed text filter as "q". The href follows the filter input on
+  // every change, so a middle click, "Open in new tab", "Copy link" and
+  // dragging get the same file as a click. Escape clears the input
+  // without an input event (v2-search-filter.js), so keydown is watched
+  // too; this listener runs after the input's own one.
+  function syncExportLinks() {
     var input = document.querySelector("[data-search-input]");
     var q = input ? input.value.trim() : "";
-    var url = new URL(link.href, window.location.href);
-    if (q) {
-      url.searchParams.set("q", q);
-    } else {
-      url.searchParams.delete("q");
+    var links = document.querySelectorAll("a[data-export-link]");
+    for (var i = 0; i < links.length; i++) {
+      var url = new URL(links[i].href, window.location.href);
+      if (q) {
+        url.searchParams.set("q", q);
+      } else {
+        url.searchParams.delete("q");
+      }
+      links[i].href = url.pathname + url.search;
     }
-    link.href = url.pathname + url.search;
-  });
+  }
+
+  function onSearchInput(ev) {
+    if (!ev.target || !ev.target.matches || !ev.target.matches("[data-search-input]")) return;
+    if (ev.type === "keydown" && ev.key !== "Escape") return;
+    syncExportLinks();
+  }
+
+  document.addEventListener("input", onSearchInput);
+  document.addEventListener("keydown", onSearchInput);
+  document.addEventListener("DOMContentLoaded", syncExportLinks);
 
   function clearSelection() {
     selected.clear();

@@ -19,6 +19,10 @@ import (
 // colMemberOf heads the group-membership column of every export.
 const colMemberOf = "Member of"
 
+// colDN is the column of the entry's DN. It and colMemberOf hold DNs, which
+// the export keeps exact (see csvSafeStart).
+const colDN = "DN"
+
 // exportOmittedHeader carries, on a selection export, how many of the
 // selected DNs were left out because the viewer's directory snapshot holds
 // no such entry of the exported type: the entry is gone, has another type,
@@ -237,20 +241,26 @@ func selectByDN[T any](dir *ldap_cache.Manager, dns []string, byDN func(*ldap_ca
 // splits an unquoted field at a semicolon, so a value like "x;=cmd()" would
 // start a new cell with a formula. Here every field is quoted, and text
 // that starts like a formula, at the start of a field or after a ";" or ","
-// within it, is neutralised (see csvSafeCell).
+// within it, is neutralised (see csvSafeCell). The DN and "Member of"
+// columns are neutralised at their start only (see csvSafeStart).
 func writeExportCSV[T any](buf *bytes.Buffer, columns []exportColumn[T], rows []T) {
 	buf.WriteString("\uFEFF")
 
 	record := make([]string, len(columns))
 	for i, col := range columns {
-		record[i] = col.Label
+		record[i] = csvSafeCell(col.Label)
 	}
 
 	writeCSVRecord(buf, record)
 
 	for _, row := range rows {
 		for i, col := range columns {
-			record[i] = strings.Join(col.Values(row), "; ")
+			cell := strings.Join(col.Values(row), "; ")
+			if col.Label == colDN || col.Label == colMemberOf {
+				record[i] = csvSafeStart(cell)
+			} else {
+				record[i] = csvSafeCell(cell)
+			}
 		}
 
 		writeCSVRecord(buf, record)
@@ -264,7 +274,7 @@ func writeCSVRecord(buf *bytes.Buffer, fields []string) {
 		}
 
 		buf.WriteByte('"')
-		buf.WriteString(strings.ReplaceAll(csvSafeCell(field), `"`, `""`))
+		buf.WriteString(strings.ReplaceAll(field, `"`, `""`))
 		buf.WriteByte('"')
 	}
 
@@ -275,31 +285,56 @@ func writeCSVRecord(buf *bytes.Buffer, fields []string) {
 // (OWASP, CSV injection): text starting with =, +, - or @ (also their
 // full-width forms, which some spreadsheets fold), a tab or a line break.
 // It puts an apostrophe, which makes the spreadsheet show the value as
-// text, before the cell and after every ";" or "," that such text follows:
-// a spreadsheet that splits at that separator regardless of the quotes
-// would otherwise start a new cell with a formula there.
+// text, before such text at the start of the cell and after every ";" or
+// ",": a spreadsheet that splits at that separator regardless of the
+// quotes would otherwise start a new cell with a formula there. Spaces
+// before the formula character are skipped, and the apostrophe goes right
+// before it, so a spreadsheet that trims the cell still sees it first.
 func csvSafeCell(s string) string {
 	var b strings.Builder
 
-	if startsLikeFormula(s) {
-		b.WriteByte('\'')
-	}
+	cellStart := true
+	for _, r := range s {
+		if cellStart && r != ' ' {
+			if isFormulaRune(r) {
+				b.WriteByte('\'')
+			}
 
-	for i, r := range s {
+			cellStart = false
+		}
+
 		b.WriteRune(r)
 
-		if (r == ';' || r == ',') && startsLikeFormula(s[i+1:]) {
-			b.WriteByte('\'')
+		if r == ';' || r == ',' {
+			cellStart = true
 		}
 	}
 
 	return b.String()
 }
 
-// startsLikeFormula reports whether s starts with a character that makes a
-// spreadsheet read the cell as a formula.
-func startsLikeFormula(s string) bool {
-	r, _ := utf8.DecodeRuneInString(s)
+// csvSafeStart neutralises a formula at the start of the cell only. The
+// DN and "Member of" columns use it: a DN may hold an escaped comma
+// followed by "-" or "=", and must stay exactly as the directory has it.
+func csvSafeStart(s string) string {
+	if isFormulaRune(firstNonSpace(s)) {
+		return "'" + s
+	}
+
+	return s
+}
+
+// firstNonSpace returns the first rune of s that is not a space, or
+// utf8.RuneError for an empty or all-space s.
+func firstNonSpace(s string) rune {
+	r, _ := utf8.DecodeRuneInString(strings.TrimLeft(s, " "))
+
+	return r
+}
+
+// isFormulaRune reports whether a cell starting with r is read as a
+// formula by a spreadsheet.
+func isFormulaRune(r rune) bool {
 	switch r {
 	case '=', '+', '-', '@', '\t', '\r', '\n', '\uFF1D', '\uFF0B', '\uFF0D', '\uFF20':
 		return true
@@ -347,7 +382,7 @@ func userExportColumns(dir *ldap_cache.Manager) []exportColumn[ldap.User] {
 		{"Enabled", func(u ldap.User) []string { return []string{yesNo(u.Enabled)} }},
 		{"Last logon", func(u ldap.User) []string { return []string{exportTime(u.LastLogon)} }},
 		{colMemberOf, func(u ldap.User) []string { return memberOf(u.DN(), u.Groups) }},
-		{"DN", func(u ldap.User) []string { return []string{u.DN()} }},
+		{colDN, func(u ldap.User) []string { return []string{u.DN()} }},
 	}
 }
 
@@ -361,7 +396,7 @@ func groupExportColumns(dir *ldap_cache.Manager) []exportColumn[ldap.Group] {
 		// exported: the list can name entries the viewer may not read.
 		{"Members", func(g ldap.Group) []string { return []string{strconv.Itoa(len(g.Members))} }},
 		{colMemberOf, func(g ldap.Group) []string { return memberOf(g.DN(), g.MemberOf) }},
-		{"DN", func(g ldap.Group) []string { return []string{g.DN()} }},
+		{colDN, func(g ldap.Group) []string { return []string{g.DN()} }},
 	}
 }
 
@@ -378,7 +413,7 @@ func computerExportColumns(dir *ldap_cache.Manager) []exportColumn[ldap.Computer
 		{"Enabled", func(cp ldap.Computer) []string { return []string{yesNo(cp.Enabled)} }},
 		{"Last logon", func(cp ldap.Computer) []string { return []string{exportTime(cp.LastLogon)} }},
 		{colMemberOf, func(cp ldap.Computer) []string { return memberOf(cp.DN(), cp.Groups) }},
-		{"DN", func(cp ldap.Computer) []string { return []string{cp.DN()} }},
+		{colDN, func(cp ldap.Computer) []string { return []string{cp.DN()} }},
 	}
 }
 
