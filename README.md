@@ -25,6 +25,7 @@ Supports both Active Directory and OpenLDAP with per-user credential binding.
 
 - Browse, search, and filter users, groups, and computers
 - Export a filtered list or a selection of users, groups, or computers as CSV, JSON or LDIF
+- Compare two users side by side: attributes and direct group memberships
 - View and edit user details, group memberships, and attributes
 - Per-user LDAP credential binding (no shared admin account required)
 - Active Directory and OpenLDAP support with automatic detection

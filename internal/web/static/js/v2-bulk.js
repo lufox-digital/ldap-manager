@@ -5,7 +5,8 @@
  *   - data-bulk checkboxes → maintain a Set of selected DNs.
  *   - Floating .bulk-bar → shows count + scope-appropriate action buttons.
  *   - Actions per scope:
- *       users:     Export, Add to group…, Remove from group…, Disable, Delete, Cancel
+ *       users:     Export, Compare (exactly two selected), Add to group…,
+ *                  Remove from group…, Disable, Delete, Cancel
  *       groups:    Export, Add members…, Delete, Cancel
  *       computers: Export, Disable, Delete, Cancel
  *     The write actions only when the list template sets
@@ -137,6 +138,17 @@
       bar.appendChild(btn);
     }
 
+    if (scope === "users") {
+      // A link, not a button: it only navigates, to /compare, and works
+      // with a middle click. It shows while exactly two users are selected.
+      var compare = document.createElement("a");
+      compare.className = "bulk-bar__action";
+      compare.textContent = "Compare";
+      compare.setAttribute("data-bulk-compare", "");
+      compare.hidden = true;
+      bar.appendChild(compare);
+    }
+
     var cancelBtn = document.createElement("button");
     cancelBtn.type = "button";
     cancelBtn.className = "bulk-bar__cancel";
@@ -185,7 +197,25 @@
         n + " " + (n === 1 ? noun : noun + "s") + " selected";
     }
     syncExportAction();
+    syncCompareLink();
     reserveBarSpace();
+  }
+
+  // syncCompareLink points the Compare link at the two selected users and
+  // shows it only while exactly two are selected.
+  function syncCompareLink() {
+    var link = bar ? bar.querySelector("[data-bulk-compare]") : null;
+    if (!link) return;
+    if (selected.size !== 2) {
+      link.hidden = true;
+      link.removeAttribute("href");
+      return;
+    }
+    var dns = Array.from(selected);
+    link.href =
+      "/compare?type=user&a=" + encodeURIComponent(dns[0]) +
+      "&b=" + encodeURIComponent(dns[1]);
+    link.hidden = false;
   }
 
   // ─── export ─────────────────────────────────────────────────────────

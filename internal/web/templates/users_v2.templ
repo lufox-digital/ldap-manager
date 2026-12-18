@@ -352,6 +352,7 @@ templ userDrawerContentsCtx(vm UserDrawerVM, inDrawer bool) {
 		@pinStarButton("user", vm.User.DN(), vm.Pinned, vm.CSRFToken)
 	</header>
 	<p class="drawer__dn">{ vm.User.DN() }</p>
+	<p class="drawer__compare"><a href={ CompareLinkHref(vm.User.DN()) }>Compare with…</a></p>
 	if vm.FlashError != "" {
 		<div class="drawer__flash drawer__flash--error" role="alert">{ vm.FlashError }</div>
 	}

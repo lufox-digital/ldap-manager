@@ -266,6 +266,7 @@ func TestViewerReadScope_Integration(t *testing.T) {
 		{"/export/users.ldif?show-disabled=1", scopeViewerDN},
 		{"/export/groups.json", scopeGroupDN},
 		{"/export/groups.ldif", scopeGroupDN},
+		{"/compare?type=user&a=" + url.QueryEscape(scopeViewerDN), scopeViewerDN},
 	} {
 		t.Run("no hidden entry in "+route.path, func(t *testing.T) {
 			status, body := scopeBody(t, app, route.path, cookies)
@@ -302,6 +303,29 @@ func TestViewerReadScope_Integration(t *testing.T) {
 		status, body := scopeBody(t, app, "/users/"+url.PathEscape(scopeHiddenDN), cookies)
 		require.Equal(t, http.StatusNotFound, status)
 		require.Contains(t, body, "Page not found")
+	})
+
+	t.Run("comparison treats the hidden entry like a missing one", func(t *testing.T) {
+		// A hidden user answers exactly like a user that does not exist,
+		// whichever side it is on, so the page cannot probe for entries.
+		missingDN := "cn=never-existed,ou=users," + scopeBaseDN
+		for _, side := range []string{"a", "b"} {
+			compare := func(other string) string {
+				if side == "a" {
+					return "/compare?type=user&a=" + url.QueryEscape(other) + "&b=" + url.QueryEscape(scopeViewerDN)
+				}
+
+				return "/compare?type=user&a=" + url.QueryEscape(scopeViewerDN) + "&b=" + url.QueryEscape(other)
+			}
+
+			hiddenStatus, hiddenBody := scopeBody(t, app, compare(scopeHiddenDN), cookies)
+			missingStatus, missingBody := scopeBody(t, app, compare(missingDN), cookies)
+
+			require.Equal(t, http.StatusNotFound, hiddenStatus)
+			require.Equal(t, missingStatus, hiddenStatus)
+			require.Equal(t, missingBody, hiddenBody)
+			require.NotContains(t, hiddenBody, scopeHiddenCN)
+		}
 	})
 
 	t.Run("password-expiry roster lists only what the admin's bind reads", func(t *testing.T) {

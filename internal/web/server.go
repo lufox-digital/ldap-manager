@@ -497,6 +497,10 @@ func (a *App) setupRoutes() {
 	// CSV export of the list pages.
 	a.registerExportRoutes(protected)
 
+	// Side-by-side comparison of two users. A read, so read-only mode keeps
+	// it; uncached because it renders the viewer's own snapshot.
+	protected.Get("/compare", a.handleCompare)
+
 	// Detail pages contain CSRF tokens in forms — must NOT be cached
 	// to avoid serving stale tokens that cause 403 on form submission
 	protected.Get("/users/*", a.handleUserV2)

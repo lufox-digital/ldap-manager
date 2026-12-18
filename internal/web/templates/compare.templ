@@ -1,0 +1,218 @@
+// internal/web/templates/compare.templ
+package templates
+
+import (
+	"fmt"
+	"net/url"
+
+	ldap "github.com/netresearch/simple-ldap-go"
+)
+
+// CompareSubject is one of the two users of a comparison.
+type CompareSubject struct {
+	Name string
+	DN   string
+}
+
+// CompareSubjectOf is the CompareSubject of u.
+func CompareSubjectOf(u ldap.User) CompareSubject {
+	return CompareSubject{Name: u.CN(), DN: u.DN()}
+}
+
+// CompareRow is one attribute of the comparison. A and B hold the values
+// of the two users, none for an attribute that is not set or not visible.
+type CompareRow struct {
+	Label string
+	A, B  []string
+	Same  bool
+}
+
+// CompareGroup is a group in one of the three membership lists.
+type CompareGroup struct {
+	CN string
+	DN string
+}
+
+// CompareGroupOf is the CompareGroup of g.
+func CompareGroupOf(g ldap.Group) CompareGroup {
+	return CompareGroup{CN: g.CN(), DN: g.DN()}
+}
+
+// ComparePageVM is the view-model of the comparison page.
+type ComparePageVM struct {
+	A, B      CompareSubject
+	Rows      []CompareRow
+	Differing int // rows whose values differ
+	OnlyA     []CompareGroup
+	Both      []CompareGroup
+	OnlyB     []CompareGroup
+	DiffOnly  bool // show only the rows whose values differ
+}
+
+// CompareCandidate is a user the picker offers as the second user.
+type CompareCandidate struct {
+	DN    string
+	Label string
+}
+
+// ComparePageV2 renders the side-by-side comparison of two users.
+templ ComparePageV2(vm ComparePageVM, palettePinned []PinnedEntry) {
+	@baseV2PageScroll("Compare " + vm.A.Name + " and " + vm.B.Name) {
+		@topnavV2("/users")
+		<main id="main-content" class="list-table-page compare-page">
+			<header class="list-table-page__head">
+				<h1 class="list-table-page__title">Compare users</h1>
+				<p class="list-table-page__count">{ compareSummary(vm) }</p>
+			</header>
+			<section class="compare-section" aria-labelledby="compare-attributes">
+				<h2 id="compare-attributes" class="compare-section__title">Attributes</h2>
+				<form class="compare-toolbar" method="get" action="/compare">
+					<input type="hidden" name="type" value="user"/>
+					<input type="hidden" name="a" value={ vm.A.DN }/>
+					<input type="hidden" name="b" value={ vm.B.DN }/>
+					<label class="compare-toolbar__switch">
+						<input type="checkbox" role="switch" name="diff" value="1" data-compare-diff-only checked?={ vm.DiffOnly }/>
+						Show differences only
+					</label>
+					<noscript><button type="submit" class="compare-toolbar__apply">Apply</button></noscript>
+				</form>
+				<p class="sr-only" role="status" data-compare-status></p>
+				<table class="list-table compare-table" data-compare-table>
+					<caption class="sr-only">{ "Attributes of " + vm.A.Name + " and " + vm.B.Name }</caption>
+					<thead>
+						<tr>
+							<th scope="col">Attribute</th>
+							<th scope="col">@compareHead(vm.A)</th>
+							<th scope="col">@compareHead(vm.B)</th>
+							<th scope="col">Result</th>
+						</tr>
+					</thead>
+					<tbody>
+						for _, row := range vm.Rows {
+							<tr data-compare-row data-compare-same?={ row.Same } hidden?={ vm.DiffOnly && row.Same }>
+								<th scope="row">{ row.Label }</th>
+								<td>@compareValues(row.A)</td>
+								<td>@compareValues(row.B)</td>
+								<td>
+									if row.Same {
+										Same
+									} else {
+										<strong>Different</strong>
+									}
+								</td>
+							</tr>
+						}
+					</tbody>
+				</table>
+				<p class="compare-note">
+					"Not set or not visible" means the attribute has no value or your account may not read it.
+					The directory does not tell the two apart.
+				</p>
+			</section>
+			<section class="compare-section" aria-labelledby="compare-groups">
+				<h2 id="compare-groups" class="compare-section__title">Direct group memberships visible to you</h2>
+				<p class="compare-note">
+					Only groups you may read, and only the groups a user is a direct member of.
+					Nested groups and effective permissions are not shown.
+				</p>
+				<div class="compare-groups">
+					@compareGroupList(compareOnlyTitle(vm.A, vm.B), vm.OnlyA)
+					@compareGroupList("Both", vm.Both)
+					@compareGroupList(compareOnlyTitle(vm.B, vm.A), vm.OnlyB)
+				</div>
+			</section>
+			@paletteV2WithPinned(palettePinned)
+		</main>
+	}
+}
+
+// ComparePickerV2 renders the choice of the second user for a comparison
+// with first.
+templ ComparePickerV2(first CompareSubject, candidates []CompareCandidate, palettePinned []PinnedEntry) {
+	@baseV2PageScroll("Compare " + first.Name + " with…") {
+		@topnavV2("/users")
+		<main id="main-content" class="list-table-page compare-page">
+			<header class="list-table-page__head">
+				<h1 class="list-table-page__title">{ "Compare " + first.Name + " with…" }</h1>
+			</header>
+			<form class="compare-picker" method="get" action="/compare">
+				<input type="hidden" name="type" value="user"/>
+				<input type="hidden" name="a" value={ first.DN }/>
+				<label for="compare-b">Second user</label>
+				<select id="compare-b" name="b" required>
+					<option value="">Choose a user…</option>
+					for _, c := range candidates {
+						<option value={ c.DN }>{ c.Label }</option>
+					}
+				</select>
+				<button type="submit">Compare</button>
+			</form>
+			<p><a href={ compareUserHref(first.DN) }>{ "Back to " + first.Name }</a></p>
+			@paletteV2WithPinned(palettePinned)
+		</main>
+	}
+}
+
+// compareHead is the column head of one user: the name as a link to the
+// user page, the DN below it for two users of the same name.
+templ compareHead(s CompareSubject) {
+	<a href={ compareUserHref(s.DN) }>{ s.Name }</a>
+	<span class="compare-table__dn">{ s.DN }</span>
+}
+
+// compareValues renders the values of one cell, or the not-set text.
+templ compareValues(values []string) {
+	if len(values) == 0 {
+		<span class="compare-table__unset">not set or not visible</span>
+	} else {
+		for _, v := range values {
+			<span class="compare-table__value">{ v }</span>
+		}
+	}
+}
+
+// compareGroupList is one of the three membership lists, under its own
+// heading with the count.
+templ compareGroupList(title string, groups []CompareGroup) {
+	<div class="compare-groups__list">
+		<h3>{ fmt.Sprintf("%s (%d)", title, len(groups)) }</h3>
+		if len(groups) == 0 {
+			<p class="compare-note">None.</p>
+		} else {
+			<ul>
+				for _, g := range groups {
+					<li><a href={ compareGroupHref(g.DN) } title={ g.DN }>{ g.CN }</a></li>
+				}
+			</ul>
+		}
+	</div>
+}
+
+// CompareLinkHref is the address of the page that offers the choice of a
+// second user for a comparison with the user dn.
+func CompareLinkHref(dn string) templ.SafeURL {
+	return templ.URL("/compare?type=user&a=" + url.QueryEscape(dn))
+}
+
+func compareUserHref(dn string) templ.SafeURL {
+	return templ.URL("/users/" + url.PathEscape(dn))
+}
+
+func compareGroupHref(dn string) templ.SafeURL {
+	return templ.URL("/groups/" + url.PathEscape(dn))
+}
+
+// compareOnlyTitle is the heading of the list of groups only s is in. Two
+// users of the same name get their DN added, so the headings tell them apart.
+func compareOnlyTitle(s, other CompareSubject) string {
+	if s.Name == other.Name {
+		return "Only " + s.Name + " (" + s.DN + ")"
+	}
+
+	return "Only " + s.Name
+}
+
+// compareSummary is the line under the page title.
+func compareSummary(vm ComparePageVM) string {
+	return fmt.Sprintf("%d of %d attributes differ", vm.Differing, len(vm.Rows))
+}
