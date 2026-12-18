@@ -2,6 +2,8 @@ package web
 
 import (
 	"bytes"
+	"encoding/base64"
+	"encoding/json"
 	"slices"
 	"strconv"
 	"strings"
@@ -21,20 +23,67 @@ const colMemberOf = "Member of"
 // colDN is the column of the entry's DN.
 const colDN = "DN"
 
+// keyMemberOf and keyDN are the JSON keys of the colMemberOf and colDN
+// columns. keyDN is also the "dn" line of an LDIF record.
+const (
+	keyMemberOf = "memberOf"
+	keyDN       = "dn"
+)
+
 // exportOmittedHeader carries, on a selection export, how many of the
 // selected DNs were left out because the viewer's directory snapshot holds
 // no such entry of the exported type: the entry is gone, has another type,
 // or the viewer may not read it.
 const exportOmittedHeader = "X-Export-Omitted"
 
-// exportColumn is one fixed column of a CSV export: its header and the
-// values of an entry. A column with several values is written as one cell.
-type exportColumn[T any] struct {
-	Label  string
-	Values func(T) []string
+// exportFormat is the file format of an export, named by the extension of
+// its route.
+type exportFormat string
+
+const (
+	formatCSV  exportFormat = "csv"
+	formatJSON exportFormat = "json"
+	formatLDIF exportFormat = "ldif"
+)
+
+// exportFormats lists the formats every export route is registered for.
+var exportFormats = []exportFormat{formatCSV, formatJSON, formatLDIF}
+
+// Valid reports whether f is one of exportFormats.
+func (f exportFormat) Valid() bool {
+	return slices.Contains(exportFormats, f)
 }
 
-// listExport describes the CSV export of one list page.
+// contentType is the media type of the file, or "" for an unknown format.
+func (f exportFormat) contentType() string {
+	switch f {
+	case formatCSV:
+		return "text/csv; charset=utf-8"
+	case formatJSON:
+		return "application/json"
+	case formatLDIF:
+		return "text/x-ldif; charset=utf-8"
+	default:
+		return ""
+	}
+}
+
+// exportColumn is one fixed column of an export. Label heads the CSV
+// column, Key names the field in JSON and, for an Attr column, the LDAP
+// attribute in LDIF. Values gives the entry's values; the CSV writes
+// several as one cell, JSON writes a Multi column as an array. JSON, when
+// set, gives the typed JSON value of a derived column (a bool, a number,
+// or nil for none).
+type exportColumn[T any] struct {
+	Label  string
+	Key    string
+	Attr   bool
+	Multi  bool
+	Values func(T) []string
+	JSON   func(T) any
+}
+
+// listExport describes the export of one list page.
 type listExport[T any] struct {
 	kind     string                                                     // "users": file name and log type
 	filtered func(c fiber.Ctx, dir *ldap_cache.Manager) ([]T, []string) // rows of the list, names of the set filters
@@ -44,20 +93,24 @@ type listExport[T any] struct {
 	columns  func(dir *ldap_cache.Manager) []exportColumn[T]            // fixed columns
 }
 
-// registerExportRoutes wires the CSV export of the three list pages. GET
+// registerExportRoutes wires the export of the three list pages, as CSV,
+// JSON and LDIF. GET
 // exports the rows the list shows for its query parameters plus "q", the
 // typed text filter; POST exports the selected target_dn values. Neither
 // writes to the directory, so read-only mode keeps them, and both read only
 // the viewer's own directory snapshot. The paths sit outside /users/*,
 // /groups/* and /computers/*, where every path is a detail page.
 func (a *App) registerExportRoutes(protected fiber.Router) {
-	for path, handler := range map[string]fiber.Handler{
-		"/export/users.csv":     a.handleUsersExport,
-		"/export/groups.csv":    a.handleGroupsExport,
-		"/export/computers.csv": a.handleComputersExport,
+	for kind, handler := range map[string]func(exportFormat) fiber.Handler{
+		"users":     a.handleUsersExport,
+		"groups":    a.handleGroupsExport,
+		"computers": a.handleComputersExport,
 	} {
-		protected.Get(path, a.requireExports, handler)
-		protected.Post(path, a.requireExports, handler)
+		for _, format := range exportFormats {
+			path := "/export/" + kind + "." + string(format)
+			protected.Get(path, a.requireExports, handler(format))
+			protected.Post(path, a.requireExports, handler(format))
+		}
 	}
 }
 
@@ -65,61 +118,67 @@ func (a *App) registerExportRoutes(protected fiber.Router) {
 // way requireDirectoryWrites refuses writes in read-only mode.
 func (a *App) requireExports(c fiber.Ctx) error {
 	if a.exportDisabled {
-		return sendError(c, fiber.StatusForbidden, "Export disabled", "CSV export is turned off on this server.")
+		return sendError(c, fiber.StatusForbidden, "Export disabled", "Export is turned off on this server.")
 	}
 
 	return c.Next()
 }
 
-func (a *App) handleUsersExport(c fiber.Ctx) error {
-	return runExport(a, c, listExport[ldap.User]{
-		kind: "users",
-		filtered: func(c fiber.Ctx, dir *ldap_cache.Manager) ([]ldap.User, []string) {
-			f := userFiltersFrom(c)
+func (a *App) handleUsersExport(format exportFormat) fiber.Handler {
+	return func(c fiber.Ctx) error {
+		return runExport(a, c, format, listExport[ldap.User]{
+			kind: "users",
+			filtered: func(c fiber.Ctx, dir *ldap_cache.Manager) ([]ldap.User, []string) {
+				f := userFiltersFrom(c)
 
-			return f.apply(dir, dir.FindUsers(f.showDisabled)), f.names()
-		},
-		search:  templates.UserMatchesSearch,
-		byDN:    exportUserByDN,
-		sort:    sortUsersByCN,
-		columns: userExportColumns,
-	})
+				return f.apply(dir, dir.FindUsers(f.showDisabled)), f.names()
+			},
+			search:  templates.UserMatchesSearch,
+			byDN:    exportUserByDN,
+			sort:    sortUsersByCN,
+			columns: userExportColumns,
+		})
+	}
 }
 
-func (a *App) handleGroupsExport(c fiber.Ctx) error {
-	return runExport(a, c, listExport[ldap.Group]{
-		kind: "groups",
-		filtered: func(c fiber.Ctx, dir *ldap_cache.Manager) ([]ldap.Group, []string) {
-			f := groupFiltersFrom(c)
+func (a *App) handleGroupsExport(format exportFormat) fiber.Handler {
+	return func(c fiber.Ctx) error {
+		return runExport(a, c, format, listExport[ldap.Group]{
+			kind: "groups",
+			filtered: func(c fiber.Ctx, dir *ldap_cache.Manager) ([]ldap.Group, []string) {
+				f := groupFiltersFrom(c)
 
-			return f.apply(dir.FindGroups()), f.names()
-		},
-		search:  templates.GroupMatchesSearch,
-		byDN:    exportGroupByDN,
-		sort:    sortGroupsByCN,
-		columns: groupExportColumns,
-	})
+				return f.apply(dir.FindGroups()), f.names()
+			},
+			search:  templates.GroupMatchesSearch,
+			byDN:    exportGroupByDN,
+			sort:    sortGroupsByCN,
+			columns: groupExportColumns,
+		})
+	}
 }
 
-func (a *App) handleComputersExport(c fiber.Ctx) error {
-	return runExport(a, c, listExport[ldap.Computer]{
-		kind: "computers",
-		filtered: func(c fiber.Ctx, dir *ldap_cache.Manager) ([]ldap.Computer, []string) {
-			f := computerFiltersFrom(c)
+func (a *App) handleComputersExport(format exportFormat) fiber.Handler {
+	return func(c fiber.Ctx) error {
+		return runExport(a, c, format, listExport[ldap.Computer]{
+			kind: "computers",
+			filtered: func(c fiber.Ctx, dir *ldap_cache.Manager) ([]ldap.Computer, []string) {
+				f := computerFiltersFrom(c)
 
-			return f.apply(dir.FindComputers(true)), f.names()
-		},
-		search:  templates.ComputerMatchesSearch,
-		byDN:    exportComputerByDN,
-		sort:    sortComputersByCN,
-		columns: computerExportColumns,
-	})
+				return f.apply(dir.FindComputers(true)), f.names()
+			},
+			search:  templates.ComputerMatchesSearch,
+			byDN:    exportComputerByDN,
+			sort:    sortComputersByCN,
+			columns: computerExportColumns,
+		})
+	}
 }
 
-// runExport answers an export request with a CSV file and writes one log
-// line naming the viewer, the type, the row count and the filters used,
-// never their values.
-func runExport[T any](a *App, c fiber.Ctx, spec listExport[T]) error {
+// runExport answers an export request with a file in the given format and
+// writes one log line naming the viewer, the type, the format, the row
+// count and the filters used, never their values.
+func runExport[T any](a *App, c fiber.Ctx, format exportFormat, spec listExport[T]) error {
 	viewerDN, handled, res := a.resolveViewerDN(c)
 	if handled {
 		return res
@@ -153,9 +212,18 @@ func runExport[T any](a *App, c fiber.Ctx, spec listExport[T]) error {
 	spec.sort(rows)
 
 	var buf bytes.Buffer
-	writeExportCSV(&buf, spec.columns(dir), rows)
+
+	switch format {
+	case formatJSON:
+		writeExportJSON(&buf, spec.columns(dir), rows)
+	case formatLDIF:
+		writeExportLDIF(&buf, spec.columns(dir), rows)
+	default:
+		writeExportCSV(&buf, spec.columns(dir), rows)
+	}
 
 	log.Info().
+		Str("format", string(format)).
 		Str("user", viewerDN).
 		Str("type", spec.kind).
 		Int("rows", len(rows)).
@@ -163,8 +231,8 @@ func runExport[T any](a *App, c fiber.Ctx, spec listExport[T]) error {
 		Strs("filters", filters).
 		Msg("directory export")
 
-	c.Attachment(spec.kind + ".csv")
-	c.Set(fiber.HeaderContentType, "text/csv; charset=utf-8")
+	c.Attachment(spec.kind + "." + string(format))
+	c.Set(fiber.HeaderContentType, format.contentType())
 
 	return c.Send(buf.Bytes())
 }
@@ -273,6 +341,149 @@ func writeCSVRecord(buf *bytes.Buffer, fields []string) {
 	buf.WriteString("\r\n")
 }
 
+// writeExportJSON writes the rows as a JSON array with one object per row,
+// one object per line. Its keys are the column keys in column order: a
+// Multi column is an array of strings, a column with a JSON function holds
+// its typed value, any other column a string. The CSV formula guard does
+// not apply: JSON carries the directory's values unchanged.
+func writeExportJSON[T any](buf *bytes.Buffer, columns []exportColumn[T], rows []T) {
+	if len(rows) == 0 {
+		buf.WriteString("[]\n")
+
+		return
+	}
+
+	buf.WriteString("[\n")
+
+	for i, row := range rows {
+		if i > 0 {
+			buf.WriteString(",\n")
+		}
+
+		buf.WriteByte('{')
+
+		for j, col := range columns {
+			if j > 0 {
+				buf.WriteByte(',')
+			}
+
+			writeJSONValue(buf, col.Key)
+			buf.WriteByte(':')
+
+			switch {
+			case col.JSON != nil:
+				writeJSONValue(buf, col.JSON(row))
+			case col.Multi:
+				values := col.Values(row)
+				if values == nil {
+					values = []string{}
+				}
+
+				writeJSONValue(buf, values)
+			default:
+				writeJSONValue(buf, strings.Join(col.Values(row), "; "))
+			}
+		}
+
+		buf.WriteByte('}')
+	}
+
+	buf.WriteString("\n]\n")
+}
+
+// writeJSONValue writes v as JSON without escaping <, > and &, which only
+// matters for JSON inside HTML. v is a string, a []string, a bool, an int
+// or nil, which encoding/json cannot fail on.
+func writeJSONValue(buf *bytes.Buffer, v any) {
+	var b bytes.Buffer
+
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(v)
+	buf.Write(bytes.TrimSuffix(b.Bytes(), []byte("\n")))
+}
+
+// writeExportLDIF writes the rows as LDIF content records (RFC 2849): a
+// version line, then per row a blank line, the "dn" line and one line per
+// value of each Attr column, under the column key as attribute name.
+// Empty values and derived columns are left out. The file is a report of
+// the exported attributes, not a dump of the entries: it holds no
+// objectClass and no group member list.
+func writeExportLDIF[T any](buf *bytes.Buffer, columns []exportColumn[T], rows []T) {
+	buf.WriteString("version: 1\n")
+
+	var dnColumn func(T) []string
+
+	for _, col := range columns {
+		if col.Key == keyDN {
+			dnColumn = col.Values
+		}
+	}
+
+	for _, row := range rows {
+		buf.WriteByte('\n')
+
+		if dnColumn != nil {
+			writeLDIFAttrVal(buf, keyDN, strings.Join(dnColumn(row), ""))
+		}
+
+		for _, col := range columns {
+			if !col.Attr {
+				continue
+			}
+
+			for _, v := range col.Values(row) {
+				if v != "" {
+					writeLDIFAttrVal(buf, col.Key, v)
+				}
+			}
+		}
+	}
+}
+
+// writeLDIFAttrVal writes one "name: value" line, or "name:: base64" when
+// the value is not an RFC 2849 SAFE-STRING: it starts with a space, ":" or
+// "<", or holds a byte outside printable ASCII (NUL, CR, LF, other control
+// characters, DEL and every byte of a non-ASCII character). A value ending
+// in a space is encoded too, as the RFC's note 8 asks. Lines are not
+// folded, which the RFC allows.
+func writeLDIFAttrVal(buf *bytes.Buffer, name, value string) {
+	buf.WriteString(name)
+
+	if ldifNeedsBase64(value) {
+		buf.WriteString(":: ")
+		buf.WriteString(base64.StdEncoding.EncodeToString([]byte(value)))
+	} else {
+		buf.WriteString(": ")
+		buf.WriteString(value)
+	}
+
+	buf.WriteByte('\n')
+}
+
+func ldifNeedsBase64(value string) bool {
+	if value == "" {
+		return false
+	}
+
+	switch value[0] {
+	case ' ', ':', '<':
+		return true
+	}
+
+	if value[len(value)-1] == ' ' {
+		return true
+	}
+
+	for i := range len(value) {
+		if value[i] < 0x20 || value[i] > 0x7e {
+			return true
+		}
+	}
+
+	return false
+}
+
 // csvSafeCell neutralises what a spreadsheet would read as a formula
 // (OWASP, CSV injection): text starting with =, +, - or @ (also their
 // full-width forms, which some spreadsheets fold), a tab or a line break.
@@ -363,17 +574,17 @@ func userExportColumns(dir *ldap_cache.Manager) []exportColumn[ldap.User] {
 	memberOf := visibleGroupsOf(dir)
 
 	return []exportColumn[ldap.User]{
-		{"Name", func(u ldap.User) []string { return []string{u.CN()} }},
-		{"Username", func(u ldap.User) []string { return []string{u.SAMAccountName} }},
-		{"Display name", func(u ldap.User) []string { return []string{u.DisplayName} }},
-		{"Email", func(u ldap.User) []string { return []string{derefOrEmpty(u.Mail)} }},
-		{"Title", func(u ldap.User) []string { return []string{u.Title} }},
-		{"Department", func(u ldap.User) []string { return []string{u.Department} }},
-		{"Description", func(u ldap.User) []string { return []string{u.Description} }},
-		{"Enabled", func(u ldap.User) []string { return []string{yesNo(u.Enabled)} }},
-		{"Last logon", func(u ldap.User) []string { return []string{exportTime(u.LastLogon)} }},
-		{colMemberOf, func(u ldap.User) []string { return memberOf(u.DN(), u.Groups) }},
-		{colDN, func(u ldap.User) []string { return []string{u.DN()} }},
+		attrColumn("Name", "cn", func(u ldap.User) string { return u.CN() }),
+		attrColumn("Username", "sAMAccountName", func(u ldap.User) string { return u.SAMAccountName }),
+		attrColumn("Display name", "displayName", func(u ldap.User) string { return u.DisplayName }),
+		attrColumn("Email", "mail", func(u ldap.User) string { return derefOrEmpty(u.Mail) }),
+		attrColumn("Title", "title", func(u ldap.User) string { return u.Title }),
+		attrColumn("Department", "department", func(u ldap.User) string { return u.Department }),
+		attrColumn("Description", "description", func(u ldap.User) string { return u.Description }),
+		enabledColumn(func(u ldap.User) bool { return u.Enabled }),
+		lastLogonColumn(func(u ldap.User) int64 { return u.LastLogon }),
+		memberOfColumn(func(u ldap.User) []string { return memberOf(u.DN(), u.Groups) }),
+		dnColumn(func(u ldap.User) string { return u.DN() }),
 	}
 }
 
@@ -381,13 +592,18 @@ func groupExportColumns(dir *ldap_cache.Manager) []exportColumn[ldap.Group] {
 	memberOf := visibleGroupsOf(dir)
 
 	return []exportColumn[ldap.Group]{
-		{"Name", func(g ldap.Group) []string { return []string{g.CN()} }},
-		{"Description", func(g ldap.Group) []string { return []string{g.Description} }},
+		attrColumn("Name", "cn", func(g ldap.Group) string { return g.CN() }),
+		attrColumn("Description", "description", func(g ldap.Group) string { return g.Description }),
 		// The count the list row shows. The member DNs themselves are not
 		// exported: the list can name entries the viewer may not read.
-		{"Members", func(g ldap.Group) []string { return []string{strconv.Itoa(len(g.Members))} }},
-		{colMemberOf, func(g ldap.Group) []string { return memberOf(g.DN(), g.MemberOf) }},
-		{colDN, func(g ldap.Group) []string { return []string{g.DN()} }},
+		{
+			Label:  "Members",
+			Key:    "memberCount",
+			Values: func(g ldap.Group) []string { return []string{strconv.Itoa(len(g.Members))} },
+			JSON:   func(g ldap.Group) any { return len(g.Members) },
+		},
+		memberOfColumn(func(g ldap.Group) []string { return memberOf(g.DN(), g.MemberOf) }),
+		dnColumn(func(g ldap.Group) string { return g.DN() }),
 	}
 }
 
@@ -395,17 +611,63 @@ func computerExportColumns(dir *ldap_cache.Manager) []exportColumn[ldap.Computer
 	memberOf := visibleGroupsOf(dir)
 
 	return []exportColumn[ldap.Computer]{
-		{"Name", func(cp ldap.Computer) []string { return []string{cp.CN()} }},
-		{"Account name", func(cp ldap.Computer) []string { return []string{cp.SAMAccountName} }},
-		{"DNS host name", func(cp ldap.Computer) []string { return []string{cp.DNSHostName} }},
-		{"Operating system", func(cp ldap.Computer) []string { return []string{cp.OS} }},
-		{"OS version", func(cp ldap.Computer) []string { return []string{cp.OSVersion} }},
-		{"Description", func(cp ldap.Computer) []string { return []string{cp.Description} }},
-		{"Enabled", func(cp ldap.Computer) []string { return []string{yesNo(cp.Enabled)} }},
-		{"Last logon", func(cp ldap.Computer) []string { return []string{exportTime(cp.LastLogon)} }},
-		{colMemberOf, func(cp ldap.Computer) []string { return memberOf(cp.DN(), cp.Groups) }},
-		{colDN, func(cp ldap.Computer) []string { return []string{cp.DN()} }},
+		attrColumn("Name", "cn", func(cp ldap.Computer) string { return cp.CN() }),
+		attrColumn("Account name", "sAMAccountName", func(cp ldap.Computer) string { return cp.SAMAccountName }),
+		attrColumn("DNS host name", "dNSHostName", func(cp ldap.Computer) string { return cp.DNSHostName }),
+		attrColumn("Operating system", "operatingSystem", func(cp ldap.Computer) string { return cp.OS }),
+		attrColumn("OS version", "operatingSystemVersion", func(cp ldap.Computer) string { return cp.OSVersion }),
+		attrColumn("Description", "description", func(cp ldap.Computer) string { return cp.Description }),
+		enabledColumn(func(cp ldap.Computer) bool { return cp.Enabled }),
+		lastLogonColumn(func(cp ldap.Computer) int64 { return cp.LastLogon }),
+		memberOfColumn(func(cp ldap.Computer) []string { return memberOf(cp.DN(), cp.Groups) }),
+		dnColumn(func(cp ldap.Computer) string { return cp.DN() }),
 	}
+}
+
+// attrColumn is a single-valued column holding a directory attribute.
+func attrColumn[T any](label, attr string, value func(T) string) exportColumn[T] {
+	return exportColumn[T]{
+		Label:  label,
+		Key:    attr,
+		Attr:   true,
+		Values: func(row T) []string { return []string{value(row)} },
+	}
+}
+
+// enabledColumn is the derived account state: "yes" or "no", a bool in JSON.
+func enabledColumn[T any](enabled func(T) bool) exportColumn[T] {
+	return exportColumn[T]{
+		Label:  "Enabled",
+		Key:    "enabled",
+		Values: func(row T) []string { return []string{yesNo(enabled(row))} },
+		JSON:   func(row T) any { return enabled(row) },
+	}
+}
+
+// lastLogonColumn is the derived last logon time, null in JSON for none.
+func lastLogonColumn[T any](unix func(T) int64) exportColumn[T] {
+	return exportColumn[T]{
+		Label:  "Last logon",
+		Key:    "lastLogon",
+		Values: func(row T) []string { return []string{exportTime(unix(row))} },
+		JSON: func(row T) any {
+			if t := exportTime(unix(row)); t != "" {
+				return t
+			}
+
+			return nil
+		},
+	}
+}
+
+// memberOfColumn lists the DNs of the visible groups an entry belongs to.
+func memberOfColumn[T any](groups func(T) []string) exportColumn[T] {
+	return exportColumn[T]{Label: colMemberOf, Key: keyMemberOf, Attr: true, Multi: true, Values: groups}
+}
+
+// dnColumn is the entry's DN; in LDIF it is the record's "dn" line.
+func dnColumn[T any](dn func(T) string) exportColumn[T] {
+	return exportColumn[T]{Label: colDN, Key: keyDN, Values: func(row T) []string { return []string{dn(row)} }}
 }
 
 func derefOrEmpty(p *string) string {

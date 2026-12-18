@@ -7,6 +7,7 @@ toolchain go1.27.5
 require (
 	github.com/a-h/templ v0.3.1118
 	github.com/go-ldap/ldap/v3 v3.4.15
+	github.com/go-ldap/ldif v0.0.0-20260814080914-716cb106d6e4
 	github.com/gofiber/fiber/v3 v3.7.0
 	github.com/gofiber/storage/bbolt/v2 v2.2.8
 	github.com/gofiber/storage/memory/v2 v2.1.2

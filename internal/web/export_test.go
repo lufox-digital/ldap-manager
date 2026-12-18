@@ -177,8 +177,8 @@ func TestWriteExportCSV(t *testing.T) {
 	t.Parallel()
 
 	columns := []exportColumn[[]string]{
-		{"Name", func(r []string) []string { return r[:1] }},
-		{"Values", func(r []string) []string { return r[1:] }},
+		{Label: "Name", Values: func(r []string) []string { return r[:1] }},
+		{Label: "Values", Values: func(r []string) []string { return r[1:] }},
 	}
 
 	var buf bytes.Buffer
@@ -471,7 +471,7 @@ func TestExport_SelectionNeedsCSRFToken(t *testing.T) {
 func TestWriteExportCSV_NoFormulaAfterSeparator(t *testing.T) {
 	t.Parallel()
 
-	columns := []exportColumn[string]{{"Value", func(r string) []string { return []string{r} }}}
+	columns := []exportColumn[string]{{Label: "Value", Values: func(r string) []string { return []string{r} }}}
 	values := []string{
 		"x;=1+1;", "a;+1", "a;-1", "a;@SUM(A1)", "a;\tx", "a;\rx", "a;\nx",
 		"a;\uFF1D1", "=1;=2,+3", "x;;=y", "x; =1+1", "a;  -1", " =y",
@@ -571,8 +571,8 @@ func TestWriteExportCSV_DNColumns(t *testing.T) {
 	const spaceDN = `cn=a\, -b,ou=people,dc=test,dc=local`
 	const semiDN = `cn=a\;=b,ou=groups,dc=test,dc=local`
 	columns := []exportColumn[[]string]{
-		{colMemberOf, func(r []string) []string { return r[1:] }},
-		{colDN, func(r []string) []string { return r[:1] }},
+		{Label: colMemberOf, Values: func(r []string) []string { return r[1:] }},
+		{Label: colDN, Values: func(r []string) []string { return r[:1] }},
 	}
 
 	var buf bytes.Buffer

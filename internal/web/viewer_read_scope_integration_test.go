@@ -262,6 +262,10 @@ func TestViewerReadScope_Integration(t *testing.T) {
 		{"/export/users.csv", scopeViewerDN},
 		{"/export/users.csv?show-disabled=1", scopeViewerDN},
 		{"/export/groups.csv", scopeGroupDN},
+		{"/export/users.json?show-disabled=1", scopeViewerDN},
+		{"/export/users.ldif?show-disabled=1", scopeViewerDN},
+		{"/export/groups.json", scopeGroupDN},
+		{"/export/groups.ldif", scopeGroupDN},
 	} {
 		t.Run("no hidden entry in "+route.path, func(t *testing.T) {
 			status, body := scopeBody(t, app, route.path, cookies)
