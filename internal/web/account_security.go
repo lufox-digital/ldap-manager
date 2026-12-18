@@ -192,6 +192,62 @@ func (a *App) attachSecurity(c fiber.Ctx, vm *templates.UserDrawerVM, userDN str
 	vm.SecurityInlineURL = "/users/" + url.PathEscape(userDN) + "?security=inline"
 }
 
+func toAny(hs []fiber.Handler) []any {
+	out := make([]any, len(hs))
+	for i, h := range hs {
+		out[i] = h
+	}
+
+	return out
+}
+
+// registerAccountSecurityRoute wires the section route behind auth (auth is
+// the middleware the caller's route group would apply) and the guard below.
+// It sits outside the protected group because the guard has to run first.
+func (a *App) registerAccountSecurityRoute(r fiber.Router, auth ...fiber.Handler) {
+	chain := append([]any{a.accountSecurityGuard}, toAny(auth)...)
+	r.Get("/account-security/*", chain[0], append(chain[1:], a.handleAccountSecurityFragment)...)
+}
+
+// accountSecurityGuard makes every answer to the placeholder's htmx request one
+// that htmx can swap: an ended session gets HX-Redirect to /login (htmx would
+// otherwise follow the 303 and swap the login page into the section), and any
+// other failure (directory unavailable, bad DN) gets the Unknown section with
+// status 200, which htmx 2 swaps, where it drops 4xx and 5xx bodies.
+func (a *App) accountSecurityGuard(c fiber.Ctx) error {
+	err := c.Next()
+	if c.Get("HX-Request") != "true" {
+		return err
+	}
+
+	status := c.Response().StatusCode()
+
+	var fiberErr *fiber.Error
+	if errors.As(err, &fiberErr) {
+		status = fiberErr.Code
+	}
+
+	switch {
+	case status == fiber.StatusUnauthorized || (status >= 300 && status < 400):
+		c.Response().ResetBody()
+		c.Status(fiber.StatusOK)
+		c.Response().Header.Del(fiber.HeaderLocation)
+		c.Set("HX-Redirect", "/login")
+
+		return nil
+	case err != nil || status != fiber.StatusOK:
+		c.Response().ResetBody()
+		c.Status(fiber.StatusOK)
+		c.Set(fiber.HeaderContentType, fiber.MIMETextHTMLCharsetUTF8)
+		c.Set(fiber.HeaderCacheControl, "no-store")
+
+		return templates.AccountSecurityFragment(unknownSecurity("The account security could not be loaded just now.")).
+			Render(c.Context(), c.Response().BodyWriter())
+	}
+
+	return nil
+}
+
 // handleAccountSecurityFragment answers the htmx request of the placeholder
 // with the section and the live "locked" badge. It needs no CSRF token (GET,
 // read-only) and works in read-only mode; the signed-in user's own bind reads it.

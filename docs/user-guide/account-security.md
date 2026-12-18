@@ -12,12 +12,14 @@ link, "Show the account security", that opens the same page with the section rea
 page then waits for the directory.
 
 The values are read with the signed-in user's own directory sign-in and never with the service account. At most one
-read per session runs at a time: a second request of the same session waits for the first. Connecting, signing in and
-every read together (the section opens several connections) may take at most 6 seconds; after that every row reads
-"Unknown". Inline edits and group changes do not read the section; the drawer they return loads it again. If the
-directory rejects the session's password in any of these steps, the section ends the session as every other page does,
-so an old tab does not keep signing in with a stale password and lock the account. A rejection that arrives after the
-6 seconds ends the session on the next request. A user sees only what the directory lets that user read.
+read per session runs at a time: a second request of the same session waits for the first. Connecting, signing in
+and every read together (the section opens several connections) may take at most 6 seconds; after that every row
+reads "Unknown". Inline edits and group changes do not read the section; the drawer they return loads it again. If
+the session has ended, the placeholder's request sends the browser to the sign-in page (`HX-Redirect`); any other
+failure of the request shows the section with "Unknown" rows. If the directory rejects the session's password in any
+of these steps, the section ends the session as every other page does, so an old tab does not keep signing in with a
+stale password and lock the account. A rejection that arrives after the 6 seconds ends the session on the next
+request. A user sees only what the directory lets that user read.
 
 ## What "Unknown" means
 

@@ -499,6 +499,10 @@ func (a *App) setupRoutes() {
 	// Without a session it only redirects to the login page.
 	f.Get("/logout", a.logoutHandler)
 
+	// The section route is registered before the protected group, which would
+	// otherwise run its middleware first; it applies the same auth itself.
+	a.registerAccountSecurityRoute(f, a.RequireAuth(), a.csrfHandler)
+
 	// Protected routes with template caching for GET requests
 	protected := f.Group("/", a.RequireAuth(), a.csrfHandler)
 
@@ -520,7 +524,6 @@ func (a *App) setupRoutes() {
 	// Detail pages contain CSRF tokens in forms — must NOT be cached
 	// to avoid serving stale tokens that cause 403 on form submission
 	protected.Get("/users/*", a.handleUserV2)
-	protected.Get("/account-security/*", a.handleAccountSecurityFragment)
 	protected.Get("/groups/*", a.handleGroupV2)
 	protected.Get("/computers/*", a.handleComputerV2)
 

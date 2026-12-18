@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"errors"
+	"io"
 	"iter"
 	"net/http"
 	"net/http/httptest"
@@ -15,8 +16,10 @@ import (
 	goldap "github.com/go-ldap/ldap/v3"
 	ldap "github.com/netresearch/simple-ldap-go"
 
+	"github.com/netresearch/ldap-manager/internal/ldap_cache"
 	"github.com/netresearch/ldap-manager/internal/ldap_cache/cachetest"
 
+	"github.com/gofiber/fiber/v3"
 	"github.com/gofiber/fiber/v3/middleware/session"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -183,6 +186,94 @@ func TestAccountSecurityFragment_EntryOutsideTheBaseIsNotRead(t *testing.T) {
 
 	assert.Empty(t, f.requests, "no search for an entry outside the base")
 	has(t, body, "outside the directory base")
+}
+
+// htmx swaps only a 200 fragment, so every other answer of the section route
+// is turned into one: an ended session redirects through HX-Redirect (htmx
+// would follow a 303 and swap the login page into the section), and any other
+// failure is the Unknown section.
+func TestAccountSecurityFragment_HTMXAnswersAreAlwaysSwappable(t *testing.T) {
+	hx := map[string]string{"HX-Request": "true"}
+
+	requireRedirect := func(t *testing.T, app *App, cookies []*http.Cookie) {
+		t.Helper()
+
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, sectionPath, http.NoBody)
+		req.Header.Set("HX-Request", "true")
+
+		for _, ck := range cookies {
+			req.AddCookie(ck)
+		}
+
+		resp, err := app.fiber.Test(req)
+		require.NoError(t, err)
+
+		defer func() { _ = resp.Body.Close() }()
+
+		raw, _ := io.ReadAll(resp.Body)
+
+		assert.Equal(t, http.StatusOK, resp.StatusCode)
+		assert.Equal(t, "/login", resp.Header.Get("HX-Redirect"))
+		assert.Empty(t, resp.Header.Get("Location"))
+		assert.Empty(t, string(raw), "no login page in the body")
+	}
+
+	t.Run("no session redirects with HX-Redirect", func(t *testing.T) {
+		app, _ := securityApp(t, false, lockedAliceFixture())
+
+		requireRedirect(t, app, nil)
+	})
+
+	t.Run("rejected credentials end the session with HX-Redirect", func(t *testing.T) {
+		app, cookies := securityApp(t, false, lockedAliceFixture())
+		app.directoryLoader = func(_, _ string) (*ldap_cache.Manager, error) {
+			return nil, errors.New("invalid credentials")
+		}
+
+		requireRedirect(t, app, cookies)
+	})
+
+	t.Run("directory unavailable gives a 200 Unknown section", func(t *testing.T) {
+		app, cookies := securityApp(t, false, lockedAliceFixture())
+		app.directoryLoader = func(_, _ string) (*ldap_cache.Manager, error) {
+			return nil, errDirectoryUnavailable
+		}
+
+		status, body := getBody(t, app, sectionPath, cookies, hx)
+
+		assert.Equal(t, http.StatusOK, status)
+		has(t, body, "data-account-security")
+		has(t, body, "could not be loaded just now")
+		lacks(t, body, "<html")
+	})
+
+	// A malformed DN cannot reach the handler through a real request (the
+	// router already decodes the path), so the 400 of the handler is driven
+	// through the guard directly.
+	t.Run("a 400 of the handler gives a 200 Unknown section for htmx and stays 400 otherwise", func(t *testing.T) {
+		app, _ := securityApp(t, false, lockedAliceFixture())
+
+		f := fiber.New()
+		f.Get("/x", app.accountSecurityGuard, func(c fiber.Ctx) error {
+			return sendError(c, fiber.StatusBadRequest, "Invalid link", "invalid user link")
+		})
+
+		for header, want := range map[string]int{"true": http.StatusOK, "": http.StatusBadRequest} {
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/x", http.NoBody)
+			if header != "" {
+				req.Header.Set("HX-Request", header)
+			}
+
+			resp, err := f.Test(req)
+			require.NoError(t, err)
+
+			raw, _ := io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+
+			assert.Equal(t, want, resp.StatusCode, "HX-Request %q", header)
+			assert.Equal(t, header != "", strings.Contains(string(raw), "could not be loaded just now"), "HX-Request %q", header)
+		}
+	})
 }
 
 // One read of the section per session is in flight; a second request waits for

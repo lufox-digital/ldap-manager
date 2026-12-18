@@ -138,6 +138,8 @@ func setupFullTestApp(t *testing.T) (*App, *session.Store) {
 	// Logout sits before the protected group, as in production.
 	f.Get("/logout", app.logoutHandler)
 
+	app.registerAccountSecurityRoute(f, app.RequireAuth())
+
 	protected := f.Group("/", app.RequireAuth())
 	protected.Get("/", app.handleHomeV2)
 	protected.Get("/users", app.templateCacheMiddleware(), app.handleUsersV2)
@@ -145,7 +147,6 @@ func setupFullTestApp(t *testing.T) (*App, *session.Store) {
 	protected.Get("/computers", app.templateCacheMiddleware(), app.handleComputersV2)
 	app.registerExportRoutes(protected)
 	protected.Get("/users/*", app.handleUserV2)
-	protected.Get("/account-security/*", app.handleAccountSecurityFragment)
 	protected.Get("/groups/*", app.handleGroupV2)
 	protected.Get("/computers/*", app.handleComputerV2)
 	// Admin-only password-expiry roster, mirroring production's
