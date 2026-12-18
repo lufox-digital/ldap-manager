@@ -253,6 +253,7 @@ func setupLDAPTestApp(t *testing.T, env *ldapIntegrationEnv) (*App, *session.Sto
 	f.Get("/logout", app.logoutHandler)
 	app.registerAccountSecurityRoute(f, app.requireSession())
 
+	app.registerUnlockRoute(f, app.RequireAuth())
 	protected := f.Group("/", app.RequireAuth())
 	protected.Get("/", app.handleHomeV2)
 	protected.Get("/users", app.templateCacheMiddleware(), app.handleUsersV2)
@@ -265,7 +266,6 @@ func setupLDAPTestApp(t *testing.T, env *ldapIntegrationEnv) (*App, *session.Sto
 	protected.Get("/computers/*", app.handleComputerV2)
 	protected.Get("/api/graph.json", app.handleGraphJSON)
 	protected.Get("/api/search-index.json", app.handleSearchIndex)
-	protected.Post("/users/unlock", app.requireDirectoryWrites, app.handleUnlock)
 	protected.Post("/users/*", app.userModifyHandler)
 	protected.Post("/groups/*", app.groupModifyHandler)
 	protected.Get("/password-expiry", app.RequireAdmin(), app.handlePasswordExpiryV2)

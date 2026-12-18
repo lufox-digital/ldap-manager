@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -59,6 +60,8 @@ type App struct {
 	// unlockClient overrides the signed-in user's own client for an unlock.
 	// Nil in production; tests inject a fake.
 	unlockClient unlockClient
+	// unlockWriteTimeout overrides unlockTimeout; tests shorten it.
+	unlockWriteTimeout time.Duration
 
 	// adminCheck resolves whether a viewer DN is an admin. Nil in production,
 	// where isAdmin is used. Tests inject it to exercise the admit path and
@@ -511,6 +514,10 @@ func (a *App) setupRoutes() {
 	// otherwise run its middleware first; it applies the same auth itself.
 	a.registerAccountSecurityRoute(f, a.requireSession(), a.csrfHandler)
 
+	// The unlock is registered before the group for the same reason: its guard
+	// has to answer what the group's middleware refuses.
+	a.registerUnlockRoute(f, a.RequireAuth(), a.csrfHandler)
+
 	// Protected routes with template caching for GET requests
 	protected := f.Group("/", a.RequireAuth(), a.csrfHandler)
 
@@ -573,9 +580,6 @@ func (a *App) registerDirectoryWriteRoutes(protected fiber.Router) {
 	protected.Post("/users/bulk", a.requireDirectoryWrites, a.handleBulkUsers)
 	protected.Post("/groups/bulk", a.requireDirectoryWrites, a.handleBulkGroups)
 	protected.Post("/computers/bulk", a.requireDirectoryWrites, a.handleBulkComputers)
-	// One account per request; registered before the wildcard that would
-	// read "unlock" as a DN.
-	protected.Post("/users/unlock", a.requireDirectoryWrites, a.handleUnlock)
 	protected.Post("/users/*", a.requireDirectoryWrites, a.userModifyHandler)
 	protected.Post("/groups/*", a.requireDirectoryWrites, a.groupModifyHandler)
 }
@@ -651,6 +655,11 @@ func (a *App) Shutdown(ctx context.Context) error {
 // redirect; rejected credentials also end the session. Any other bind failure
 // returns fiber.StatusServiceUnavailable and keeps the session.
 func (a *App) getUserLDAP(c fiber.Ctx) (*ldap.LDAP, error) {
+	return a.getUserLDAPWith(c)
+}
+
+// getUserLDAPWith is getUserLDAP with options added to the dial.
+func (a *App) getUserLDAPWith(c fiber.Ctx, extra ...ldap.Option) (*ldap.LDAP, error) {
 	sess, err := a.sessionStore.Get(c)
 	if err != nil {
 		return nil, fmt.Errorf("getUserLDAP: session error: %w", err)
@@ -664,7 +673,7 @@ func (a *App) getUserLDAP(c fiber.Ctx) (*ldap.LDAP, error) {
 		return nil, fiber.NewError(fiber.StatusUnauthorized, "session expired or missing credentials")
 	}
 
-	client, err := ldap.New(a.ldapConfig, dn, password, a.ldapOpts...)
+	client, err := ldap.New(a.ldapConfig, dn, password, append(slices.Clone(a.ldapOpts), extra...)...)
 	if err != nil {
 		if isRejectedCredentials(err) {
 			return nil, a.endSessionOnRejectedCredentials(sess)

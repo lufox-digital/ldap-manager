@@ -13,10 +13,12 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	goldap "github.com/go-ldap/ldap/v3"
+	"github.com/gofiber/fiber/v3"
 	ldap "github.com/netresearch/simple-ldap-go"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
@@ -143,6 +145,15 @@ func unlockApp(t *testing.T, readOnly bool, u *fakeUnlockClient) (*App, []*http.
 func postForm(t *testing.T, app *App, path string, cookies []*http.Cookie, form url.Values, headers map[string]string) (int, string) {
 	t.Helper()
 
+	resp, body := postFormResponse(t, app, path, cookies, form, headers)
+
+	return resp.StatusCode, body
+}
+
+// postFormResponse is postForm with the response headers.
+func postFormResponse(t *testing.T, app *App, path string, cookies []*http.Cookie, form url.Values, headers map[string]string) (*http.Response, string) {
+	t.Helper()
+
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
@@ -162,7 +173,7 @@ func postForm(t *testing.T, app *App, path string, cookies []*http.Cookie, form 
 	body, err := io.ReadAll(resp.Body)
 	require.NoError(t, err)
 
-	return resp.StatusCode, string(body)
+	return resp, string(body)
 }
 
 var htmxHeader = map[string]string{"HX-Request": "true"}
@@ -429,6 +440,10 @@ func TestUnlock_OtherOutcomes(t *testing.T) {
 			err: errors.New("connection reset by SECRET-HOST"), result: unlockFailed,
 			text: "The unlock failed.", status: http.StatusBadGateway,
 		},
+		"client side error code: connection lost": {
+			err:    fmt.Errorf("unlock: %w", goldap.NewError(goldap.ErrorNetwork, errors.New("SECRET connection closed"))),
+			result: "outcome_unknown_connection", text: "may still have been applied", status: http.StatusBadGateway, title: "Outcome unknown.",
+		},
 		"other result code of the directory": {
 			err:    goldap.NewError(goldap.LDAPResultConstraintViolation, errors.New("SECRET-DETAIL")),
 			result: unlockRefusedDir, text: "The directory refused the unlock.", status: http.StatusForbidden,
@@ -469,10 +484,16 @@ func TestUnlock_ReadOnlyModeRefusesAndOffersNothing(t *testing.T) {
 	u := lockedAlice()
 	app, cookies := unlockApp(t, true, u)
 
-	status, body := postForm(t, app, "/users/unlock", cookies, unlockForm(fxAliceDN), htmxHeader)
+	status, body := postForm(t, app, "/users/unlock", cookies, unlockForm(fxAliceDN), nil)
 	assert.Equal(t, http.StatusForbidden, status)
 	assert.Contains(t, body, "read-only mode")
 	assert.Empty(t, u.unlockCalls())
+
+	status, body = postForm(t, app, "/users/unlock", cookies, unlockForm(fxAliceDN), htmxHeader)
+	assert.Equal(t, http.StatusOK, status, "htmx drops the body of an error status")
+	has(t, body, "Not unlocked.")
+	has(t, body, "read-only mode")
+	lacks(t, body, "data-unlock-form")
 
 	status, body = getBody(t, app, sectionPath, cookies, htmxHeader)
 	require.Equal(t, http.StatusOK, status)
@@ -498,9 +519,13 @@ func TestUnlock_OneAccountPerRequest(t *testing.T) {
 			u := lockedAlice()
 			app, cookies := unlockApp(t, false, u)
 
-			status, _ := postForm(t, app, "/users/unlock", cookies, form, htmxHeader)
-
+			status, _ := postForm(t, app, "/users/unlock", cookies, form, nil)
 			assert.Equal(t, http.StatusBadRequest, status)
+
+			status, body := postForm(t, app, "/users/unlock", cookies, form, htmxHeader)
+			assert.Equal(t, http.StatusOK, status, "htmx drops the body of an error status")
+			has(t, body, "Not unlocked.")
+			has(t, body, "one valid account")
 			assert.Empty(t, u.unlockCalls(), "nothing was written")
 		})
 	}
@@ -873,28 +898,36 @@ func TestLockKinds(t *testing.T) {
 	assert.Equal(t, templates.LockAdministrative, permanent.LockKind)
 }
 
-// The form carries a token, and the token of the section is the one the CSRF
-// middleware accepts: a post without it is refused, a post with it unlocks.
-func TestUnlock_NeedsTheCSRFTokenTheSectionCarries(t *testing.T) {
+// csrfUnlockApp mounts the unlock route behind the real session and CSRF
+// middleware, as setupRoutes does, and returns the cookies and the token the
+// section carries.
+func csrfUnlockApp(t *testing.T) (app *App, cookies []*http.Cookie, token string, u *fakeUnlockClient) {
+	t.Helper()
+
 	app, store := setupCSRFBulkTestApp(t)
-	u := lockedAlice()
+	u = lockedAlice()
 	app.securityClient = u
 	app.unlockClient = u
 	app.adminCheck = func(string) bool { return false }
 	app.ldapConfig.BaseDN = "dc=test,dc=local"
 	app.ldapConfig.IsActiveDirectory = true
 
+	// A new router: the bulk harness has put its CSRF group in front of
+	// everything, and the routes go in production order here.
+	app.fiber = fiber.New(fiber.Config{ErrorHandler: handle500})
+
 	csrf := createCSRFConfig(&options.Opts{CookieSecure: false}, store)
 	app.registerAccountSecurityRoute(app.fiber, app.requireSession(), csrf)
+	app.registerUnlockRoute(app.fiber, app.RequireAuth(), csrf)
 	protected := app.fiber.Group("/", app.RequireAuth(), csrf)
 	app.registerDirectoryWriteRoutes(protected)
 
-	cookies := createAuthSession(t, app, store)
+	session := createAuthSession(t, app, store)
 
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, sectionPath, http.NoBody)
 	req.Header.Set("HX-Request", "true")
 
-	for _, c := range cookies {
+	for _, c := range session {
 		req.AddCookie(c)
 	}
 
@@ -909,18 +942,122 @@ func TestUnlock_NeedsTheCSRFTokenTheSectionCarries(t *testing.T) {
 	m := regexp.MustCompile(`name="csrf_token" value="([^"]+)"`).FindStringSubmatch(string(raw))
 	require.NotNil(t, m, "the form carries the token")
 
-	all := append(append([]*http.Cookie{}, cookies...), resp.Cookies()...)
+	return app, append(append([]*http.Cookie{}, session...), resp.Cookies()...), m[1], u
+}
 
-	status, _ := postForm(t, app, "/users/unlock", all, unlockForm(fxAliceDN), htmxHeader)
+// The form carries a token, and the token of the section is the one the CSRF
+// middleware accepts: a post without it is refused, a post with it unlocks.
+func TestUnlock_NeedsTheCSRFTokenTheSectionCarries(t *testing.T) {
+	app, all, token, u := csrfUnlockApp(t)
+
+	status, _ := postForm(t, app, "/users/unlock", all, unlockForm(fxAliceDN), nil)
 	assert.Equal(t, http.StatusForbidden, status, "no token")
 	assert.Empty(t, u.unlockCalls())
 
-	status, _ = postForm(t, app, "/users/unlock", all, url.Values{"target_dn": {fxAliceDN}, "csrf_token": {"wrong"}}, htmxHeader)
+	status, _ = postForm(t, app, "/users/unlock", all, url.Values{"target_dn": {fxAliceDN}, "csrf_token": {"wrong"}}, nil)
 	assert.Equal(t, http.StatusForbidden, status, "a wrong token")
 	assert.Empty(t, u.unlockCalls())
 
-	status, body := postForm(t, app, "/users/unlock", all, url.Values{"target_dn": {fxAliceDN}, "csrf_token": {m[1]}}, htmxHeader)
+	status, body := postForm(t, app, "/users/unlock", all, url.Values{"target_dn": {fxAliceDN}, "csrf_token": {token}}, htmxHeader)
 	require.Equal(t, http.StatusOK, status)
 	has(t, body, "Unlock sent.")
 	assert.Equal(t, []string{fxAliceDN}, u.unlockCalls())
+}
+
+// htmx drops the body of an error status and follows a redirect, so a request
+// the middleware refuses must still get an answer it can swap: a readable
+// refusal in the section, or the instruction to go to the login page.
+func TestUnlock_HtmxGetsASwappableAnswerWhenTheRequestIsRefusedEarly(t *testing.T) {
+	t.Run("expired CSRF token", func(t *testing.T) {
+		app, all, _, u := csrfUnlockApp(t)
+
+		for name, form := range map[string]url.Values{
+			"no token":    unlockForm(fxAliceDN),
+			"stale token": {"target_dn": {fxAliceDN}, "csrf_token": {"stale"}},
+		} {
+			resp, body := postFormResponse(t, app, "/users/unlock", all, form, htmxHeader)
+
+			assert.Equal(t, http.StatusOK, resp.StatusCode, name)
+			assert.Empty(t, resp.Header.Get("HX-Redirect"), name)
+			has(t, body, "Not unlocked.")
+			has(t, body, "Reload the page")
+			has(t, body, "id=\"account-unlock-result\"")
+			lacks(t, body, "data-unlock-form", "a form with the expired token is not offered again")
+		}
+
+		assert.Empty(t, u.unlockCalls())
+	})
+
+	t.Run("expired session", func(t *testing.T) {
+		app, _, token, u := csrfUnlockApp(t)
+
+		resp, body := postFormResponse(t, app, "/users/unlock", nil,
+			url.Values{"target_dn": {fxAliceDN}, "csrf_token": {token}}, htmxHeader)
+
+		assert.Equal(t, http.StatusOK, resp.StatusCode)
+		assert.Equal(t, "/login", resp.Header.Get("HX-Redirect"))
+		lacks(t, body, "<form", "the login page is not swapped into the section")
+		assert.Empty(t, u.unlockCalls())
+
+		resp, _ = postFormResponse(t, app, "/users/unlock", nil, unlockForm(fxAliceDN), nil)
+		assert.Empty(t, resp.Header.Get("HX-Redirect"), "a plain form post is redirected as before")
+		assert.NotEqual(t, http.StatusOK, resp.StatusCode)
+	})
+}
+
+// blockingUnlockClient does not answer the write until released and ignores its
+// context, as the library does for a Modify that is already on the wire.
+type blockingUnlockClient struct {
+	*fakeUnlockClient
+	release chan struct{}
+	closed  atomic.Bool
+}
+
+func (b *blockingUnlockClient) UnlockUserContext(ctx context.Context, dn string) error {
+	_ = b.fakeUnlockClient.UnlockUserContext(ctx, dn)
+
+	<-b.release
+
+	return nil
+}
+
+func (b *blockingUnlockClient) Close() error {
+	b.closed.Store(true)
+
+	return nil
+}
+
+// The library checks the context only before it sends the Modify, so a write
+// that does not return must not hold the request: it ends at the deadline with
+// an unknown outcome, and the client is closed only when the write has ended.
+func TestUnlock_WriteThatDoesNotReturnEndsWithOutcomeUnknown(t *testing.T) {
+	u := lockedAlice()
+	u.onUnlock = nil
+	blocked := &blockingUnlockClient{fakeUnlockClient: u, release: make(chan struct{})}
+	app, cookies := unlockApp(t, false, u)
+	app.unlockClient = blocked
+	app.unlockWriteTimeout = 100 * time.Millisecond
+	logged := captureLog(t)
+
+	var once sync.Once
+
+	free := func() { once.Do(func() { close(blocked.release) }) }
+	t.Cleanup(free)
+
+	start := time.Now()
+	status, body := postForm(t, app, "/users/unlock", cookies, unlockForm(fxAliceDN), htmxHeader)
+
+	require.Equal(t, http.StatusOK, status)
+	assert.Less(t, time.Since(start), 900*time.Millisecond, "the request did not wait for the write")
+	has(t, body, "Outcome unknown.")
+	lacks(t, body, "Not unlocked.")
+
+	lines := auditLines(logged.String())
+	require.Len(t, lines, 1)
+	assert.Contains(t, lines[0], `"result":"outcome_unknown_timeout"`)
+	assert.False(t, blocked.closed.Load(), "the client is still in use by the write")
+
+	free()
+	require.Eventually(t, blocked.closed.Load, 2*time.Second, 10*time.Millisecond, "the client is closed once the write ended")
+	assert.Len(t, auditLines(logged.String()), 1, "the late end of the write logs nothing more")
 }

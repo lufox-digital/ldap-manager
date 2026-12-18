@@ -366,3 +366,109 @@ func TestUnlockAccount_DirectoryRefusal(t *testing.T) {
 		t.Fatalf("the lock must stay: %v", got)
 	}
 }
+
+// confirmUnlock opens the confirmation of the unlock form and presses Confirm.
+func confirmUnlock(t *testing.T, page playwright.Page) {
+	t.Helper()
+
+	if err := page.Locator("[data-unlock-form] summary").Click(); err != nil {
+		t.Fatalf("open confirmation: %v", err)
+	}
+
+	if err := page.Locator("[data-unlock-form] button[type=submit]").Click(); err != nil {
+		t.Fatalf("confirm: %v", err)
+	}
+}
+
+// htmx drops the body of a 403, so an expired CSRF token must still show a
+// reason in the section, and the form must not be offered again with it.
+func TestUnlockAccount_ExpiredCSRFToken(t *testing.T) {
+	enablePpolicy(t)
+
+	cfg := DefaultTestConfig()
+	tb := NewTestBrowser(t, cfg)
+	defer tb.Close()
+
+	page := tb.NewPage(t)
+	tp := NewTestPage(t, page, cfg)
+	requests := unlockRequests(page)
+
+	if err := tp.LoginAsTestUser(); err != nil {
+		t.Fatalf("login as test user: %v", err)
+	}
+
+	openUnlockUser(t, tp, page, unlockRefusedDN)
+
+	if _, err := page.Evaluate(`() => { document.querySelector('[data-unlock-form] input[name=csrf_token]').value = 'expired' }`); err != nil {
+		t.Fatalf("stale token: %v", err)
+	}
+
+	confirmUnlock(t, page)
+
+	if err := page.Locator("#account-unlock-result").WaitFor(); err != nil {
+		t.Fatalf("no result in the section: %v", err)
+	}
+
+	result, _ := page.Locator("#account-unlock-result").TextContent()
+	for _, want := range []string{"Not unlocked.", "Reload the page"} {
+		if !strings.Contains(result, want) {
+			t.Fatalf("result lacks %q: %q", want, result)
+		}
+	}
+
+	if n, _ := page.Locator("[data-unlock-form]").Count(); n != 0 {
+		t.Fatalf("the form with the expired token is offered again")
+	}
+
+	requireNoAxeViolations(t, page, "user page after an expired token")
+
+	if len(*requests) != 1 {
+		t.Fatalf("one request expected: %v", *requests)
+	}
+
+	if got := lockedTimeOf(t, unlockRefusedDN); len(got) != 1 {
+		t.Fatalf("the lock must stay: %v", got)
+	}
+}
+
+// An ended session must lead to the sign-in page, where htmx would otherwise
+// follow the redirect and swap the login page into the section.
+func TestUnlockAccount_ExpiredSession(t *testing.T) {
+	enablePpolicy(t)
+
+	cfg := DefaultTestConfig()
+	tb := NewTestBrowser(t, cfg)
+	defer tb.Close()
+
+	page := tb.NewPage(t)
+	tp := NewTestPage(t, page, cfg)
+	requests := unlockRequests(page)
+
+	if err := tp.LoginAsTestUser(); err != nil {
+		t.Fatalf("login as test user: %v", err)
+	}
+
+	openUnlockUser(t, tp, page, unlockRefusedDN)
+
+	if err := page.Context().ClearCookies(); err != nil {
+		t.Fatalf("end the session: %v", err)
+	}
+
+	confirmUnlock(t, page)
+
+	if err := page.WaitForURL("**/login**"); err != nil {
+		t.Fatalf("not taken to the sign-in page (at %s): %v", page.URL(), err)
+	}
+
+	if n, _ := page.Locator("#account-unlock-result").Count(); n != 0 {
+		t.Fatalf("a result was swapped in instead of the redirect")
+	}
+
+	if len(*requests) != 1 {
+		t.Fatalf("one request expected: %v", *requests)
+	}
+
+	if got := lockedTimeOf(t, unlockRefusedDN); len(got) != 1 {
+		t.Fatalf("the lock must stay: %v", got)
+	}
+}

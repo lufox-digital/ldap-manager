@@ -232,6 +232,17 @@ func (a *App) registerAccountSecurityRoute(r fiber.Router, auth ...fiber.Handler
 // other failure (directory unavailable, bad DN) gets the Unknown section with
 // status 200, which htmx 2 swaps, where it drops 4xx and 5xx bodies.
 func (a *App) accountSecurityGuard(c fiber.Ctx) error {
+	return hxGuard(c, func(int) error {
+		return templates.AccountSecurityFragment(unknownSecurity("The account security could not be loaded just now.")).
+			Render(c.Context(), c.Response().BodyWriter())
+	})
+}
+
+// hxGuard runs the rest of the chain and, for an htmx request, turns what it
+// answered into something htmx swaps: HX-Redirect for an ended session, and for
+// any other failure the body that refuse renders, with status 200. refuse gets
+// the status of the failed answer. A request without htmx is left as it is.
+func hxGuard(c fiber.Ctx, refuse func(status int) error) error {
 	err := c.Next()
 	if c.Get("HX-Request") != "true" {
 		return err
@@ -258,8 +269,7 @@ func (a *App) accountSecurityGuard(c fiber.Ctx) error {
 		c.Set(fiber.HeaderContentType, fiber.MIMETextHTMLCharsetUTF8)
 		c.Set(fiber.HeaderCacheControl, "no-store")
 
-		return templates.AccountSecurityFragment(unknownSecurity("The account security could not be loaded just now.")).
-			Render(c.Context(), c.Response().BodyWriter())
+		return refuse(status)
 	}
 
 	return nil

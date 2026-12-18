@@ -94,12 +94,19 @@ The signed-in user needs these rights in the directory, in addition to reading t
   (`actor`), the account's DN (`target`), `action=unlock` and a `result` such as `unlocked`,
   `refused_by_directory`, `refused_not_in_unlock_group`, `refused_unlock_group_not_checkable`,
   `refused_privileged_target`, `refused_target_not_readable`, `refused_state_not_readable`, `refused_not_locked`,
-  `refused_administrative_lock`, `refused_not_supported`, `outcome_unknown_timeout` or `failed`. A directory refusal
-  adds its numeric result code as `ldap_result`. The line never holds a password, an attribute value or the text of an
-  error.
+  `refused_administrative_lock`, `refused_not_supported`, `outcome_unknown_timeout`, `outcome_unknown_connection` or
+  `failed`. A directory refusal adds its numeric result code as `ldap_result`. The line never holds a password, an
+  attribute value or the text of an error.
 - The request is a POST with the CSRF token, needs a signed-in session, and is refused with 403 in read-only mode.
-- An unlock that gets no answer within 10 seconds may still have been applied. The page then says so and shows the
-  state read afterwards.
+- An unlock that gets no answer within 10 seconds, or whose connection fails after it was sent, may still have been
+  applied. The page then says "Outcome unknown." and shows the state read afterwards. Only an answer of the directory
+  itself counts as a refusal.
+- The 10 seconds apply to the whole request. The request stops waiting for the write at the limit, and the write ends
+  by itself later. The connection is opened with the same limit. The sign-in on that connection (the bind) has no limit
+  of its own, as in the section read: a directory that accepts the connection and then does not answer the bind can
+  keep that one request longer.
+- A page that was open too long shows "Not unlocked." with the reason in the section (an expired security token: reload
+  the page), and an ended session leads to the sign-in page, instead of showing nothing.
 - On Active Directory the failed attempt count is kept per domain controller. The re-read goes to the server the
   application is connected to, and it can show the old state until the change has replicated.
 
