@@ -4,13 +4,20 @@ The user page shows an "Account security" section: whether the account is locked
 password change, whether a change is required, and when the password expires. The section is read-only. It is also
 shown in [read-only mode](configuration.md#global-read-only-mode).
 
-Every signed-in user sees the section. The values are read when the page opens, with the signed-in user's own
-directory sign-in and never with the service account. Connecting, signing in and every read together (the
-section opens several connections) may take at most 6 seconds; after that every row reads "Unknown" and the rest of the
-page is shown. If the directory rejects the session's password in any of these steps, the section ends the session as
-every other page does, so an old tab does not keep signing in with a stale password and lock the account. A rejection
-that arrives after the 6 seconds ends the session on the next request. A user sees only what the
-directory lets that user read.
+Every signed-in user sees the section. The user page and the drawer open at once with a short placeholder ("Reading
+the account security with your own sign-in"). The browser then loads the section on its own, from `/account-security/`
+and the DN of the user, as an htmx fragment. The fragment also updates the "locked" badge in the page header, and
+announces nothing: the section is no live region and focus stays where it is. Without JavaScript the placeholder holds a
+link, "Show the account security", that opens the same page with the section read inline (`?security=inline`); the
+page then waits for the directory.
+
+The values are read with the signed-in user's own directory sign-in and never with the service account. At most one
+read per session runs at a time: a second request of the same session waits for the first. Connecting, signing in and
+every read together (the section opens several connections) may take at most 6 seconds; after that every row reads
+"Unknown". Inline edits and group changes do not read the section; the drawer they return loads it again. If the
+directory rejects the session's password in any of these steps, the section ends the session as every other page does,
+so an old tab does not keep signing in with a stale password and lock the account. A rejection that arrives after the
+6 seconds ends the session on the next request. A user sees only what the directory lets that user read.
 
 ## What "Unknown" means
 
@@ -38,12 +45,22 @@ The signed-in user needs read access to these attributes of the displayed entry.
 | Locked | `msDS-User-Account-Control-Computed` (lock bit), `lockoutTime` for the time | `pwdAccountLockedTime`, `pwdPolicySubentry`, and `pwdLockout`, `pwdLockoutDuration`, `pwdAttribute` of the policy entry |
 | Failed sign-in attempts | `badPwdCount`, `badPasswordTime` | `pwdFailureTime` |
 | Last password change | `pwdLastSet` | `pwdChangedTime` |
-| Password change required | `pwdLastSet` (value 0) | `pwdReset` |
+| Password change required | `msDS-User-Account-Control-Computed` (password expired bit) | `pwdReset` of the entry and `pwdMustChange` of the policy entry |
 | Password expires | `msDS-UserPasswordExpiryTimeComputed` | `pwdChangedTime` and `pwdMaxAge` of the policy entry |
 
 Active Directory keeps `lockoutTime` after a lock ended, so the section reads the lock state from the computed
 attribute and not from `lockoutTime`. The failed attempt count is kept per domain controller. A count of 0 is also
 what Active Directory returns when it has no record.
+
+The password change required row follows the directory's own rule. Active Directory sets the `UF_PASSWORD_EXPIRED`
+bit (0x800000) of the computed attribute `msDS-User-Account-Control-Computed` when the password has expired or has to
+be changed at the next sign-in. A `pwdLastSet` of 0 alone does not force a change on an account whose password never
+expires (`DONT_EXPIRE_PASSWORD`); see [MS-ADTS 3.1.1.4.5.17][ms-adts-computed]. If that attribute is not readable, the
+row reads "Unknown". OpenLDAP (slapd 2.6.15, `ppolicy.c`) requires a change only when the policy has `pwdMustChange`
+TRUE and the entry has `pwdReset` TRUE. Without `pwdMustChange` in the policy the row reads "Unknown", because a
+missing attribute cannot be told from one the user may not read.
+
+[ms-adts-computed]: https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/b80798ae-1f8c-4d30-9d80-a1f3281e96e2
 
 OpenLDAP decides whether an account is locked in this order (`account_locked()` in slapd 2.6.15). The section
 follows it step by step:

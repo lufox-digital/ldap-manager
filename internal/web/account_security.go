@@ -5,6 +5,7 @@ import (
 	"errors"
 	"iter"
 	"math"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -45,7 +46,7 @@ var (
 		"pwdAccountLockedTime", "pwdFailureTime", "pwdChangedTime", "pwdReset", "pwdPolicySubentry",
 		"pwdStartTime", "pwdEndTime", "pwdAccountTmpLockoutEnd", "pwdLastSuccess",
 	}
-	ppolicyPolicyAttrs = []string{"pwdAttribute", "pwdLockout", "pwdLockoutDuration", "pwdMaxAge", "pwdMaxIdle"}
+	ppolicyPolicyAttrs = []string{"pwdAttribute", "pwdLockout", "pwdLockoutDuration", "pwdMaxAge", "pwdMaxIdle", "pwdMustChange"}
 )
 
 // Row labels of the section.
@@ -104,9 +105,20 @@ func (a *App) accountSecurityFor(c fiber.Ctx, userDN string) *templates.AccountS
 	ctx, cancel := context.WithTimeout(c.Context(), timeout)
 	defer cancel()
 
+	// At most one read per session is in flight: a second request waits for
+	// the first one to end, within its own deadline.
+	release, ok := a.acquireSecuritySlot(ctx, sessionID)
+	if !ok {
+		return unknownSecurity("Another read of this section for your session is still running.")
+	}
+
 	done := make(chan securityRead, 1)
 
-	go func() { done <- a.readAccountSecurity(ctx, dn, password, userDN) }()
+	go func() {
+		got := a.readAccountSecurity(ctx, dn, password, userDN)
+		release()
+		done <- got
+	}()
 
 	select {
 	case got := <-done:
@@ -128,6 +140,73 @@ func (a *App) accountSecurityFor(c fiber.Ctx, userDN string) *templates.AccountS
 
 		return unknownSecurity("The directory did not answer in time.")
 	}
+}
+
+// acquireSecuritySlot waits until no other section read of the session is in
+// flight or ctx ends. The returned release frees the slot; the read that holds
+// it calls release when it ends, even after its request has given up.
+func (a *App) acquireSecuritySlot(ctx context.Context, sessionID string) (release func(), ok bool) {
+	for {
+		a.securityMu.Lock()
+
+		busy, held := a.securityFlights[sessionID]
+		if !held {
+			if a.securityFlights == nil {
+				a.securityFlights = map[string]chan struct{}{}
+			}
+
+			flight := make(chan struct{})
+			a.securityFlights[sessionID] = flight
+			a.securityMu.Unlock()
+
+			return func() {
+				a.securityMu.Lock()
+				delete(a.securityFlights, sessionID)
+				a.securityMu.Unlock()
+				close(flight)
+			}, true
+		}
+
+		a.securityMu.Unlock()
+
+		select {
+		case <-busy:
+		case <-ctx.Done():
+			return nil, false
+		}
+	}
+}
+
+// attachSecurity sets how the account security section reaches the user page
+// or drawer: a placeholder that loads the section as its own fragment, so the
+// page does not wait for the directory. With inline set (the no-JavaScript
+// link of the placeholder) the section is read with the page instead.
+func (a *App) attachSecurity(c fiber.Ctx, vm *templates.UserDrawerVM, userDN string, inline bool) {
+	if inline {
+		vm.Security = a.accountSecurityFor(c, userDN)
+
+		return
+	}
+
+	vm.SecurityFragmentURL = "/account-security/" + url.PathEscape(userDN)
+	vm.SecurityInlineURL = "/users/" + url.PathEscape(userDN) + "?security=inline"
+}
+
+// handleAccountSecurityFragment answers the htmx request of the placeholder
+// with the section and the live "locked" badge. It needs no CSRF token (GET,
+// read-only) and works in read-only mode; the signed-in user's own bind reads it.
+func (a *App) handleAccountSecurityFragment(c fiber.Ctx) error {
+	userDN, err := url.PathUnescape(c.Params("*"))
+	if err != nil {
+		return sendError(c, fiber.StatusBadRequest, "Invalid link", "invalid user link")
+	}
+
+	vm := a.accountSecurityFor(c, userDN)
+
+	c.Set(fiber.HeaderContentType, fiber.MIMETextHTMLCharsetUTF8)
+	c.Set(fiber.HeaderCacheControl, "no-store")
+
+	return templates.AccountSecurityFragment(vm).Render(c.Context(), c.Response().BodyWriter())
 }
 
 // securityRead is the outcome of one read of the section. rejected is set when
@@ -384,23 +463,18 @@ func adFailedRow(entry *goldap.Entry) templates.AccountSecurityRow {
 }
 
 func adPasswordRows(entry *goldap.Entry) (changed, required templates.AccountSecurityRow) {
-	if !hasValue(entry, "pwdLastSet") {
-		why := "pwdLastSet is not readable with your account."
+	required = adMustChangeRow(entry)
 
-		return unknownRow(labelChanged, why), unknownRow(labelMustChange, why)
+	if !hasValue(entry, "pwdLastSet") {
+		return unknownRow(labelChanged, "pwdLastSet is not readable with your account."), required
 	}
 
 	raw := entry.GetAttributeValue("pwdLastSet")
 	if raw == "0" {
 		return templates.AccountSecurityRow{
-			Label: labelChanged, Value: "Not recorded",
-			Detail: "The password was set so that it must be changed at the next sign-in.",
-		}, templates.AccountSecurityRow{
-			Label: labelMustChange, Value: "Yes", Level: templates.SecurityWarn,
-		}
+			Label: labelChanged, Value: "Not recorded", Detail: "pwdLastSet is 0.",
+		}, required
 	}
-
-	required = templates.AccountSecurityRow{Label: labelMustChange, Value: "No"}
 
 	at, ok := fileTimeToTime(raw)
 	if !ok {
@@ -410,13 +484,43 @@ func adPasswordRows(entry *goldap.Entry) (changed, required templates.AccountSec
 	return templates.AccountSecurityRow{Label: labelChanged, Value: formatSecurityTime(at)}, required
 }
 
+// adExpiredBit is UF_PASSWORD_EXPIRED in msDS-User-Account-Control-
+// Computed. [MS-ADTS] 3.1.1.4.5.17 sets it when none of SMARTCARD_REQUIRED,
+// DONT_EXPIRE_PASSWD or the trust-account bits is set in userAccountControl and
+// pwdLastSet is null or 0, or the maximum password age has passed. A pwdLastSet
+// of 0 alone therefore forces no change on an account whose password does not
+// expire.
+const adExpiredBit = 0x800000
+
+func adMustChangeRow(entry *goldap.Entry) templates.AccountSecurityRow {
+	const attr = "msDS-User-Account-Control-Computed"
+
+	if !hasValue(entry, attr) {
+		return unknownRow(labelMustChange, "The computed account state is not readable with your account.")
+	}
+
+	flags, err := strconv.ParseInt(entry.GetAttributeValue(attr), 10, 64)
+	if err != nil {
+		return unknownRow(labelMustChange, "The directory returned an account state this page cannot read.")
+	}
+
+	if flags&adExpiredBit == 0 {
+		return templates.AccountSecurityRow{Label: labelMustChange, Value: "No"}
+	}
+
+	return templates.AccountSecurityRow{
+		Label: labelMustChange, Value: "Yes", Level: templates.SecurityWarn,
+		Detail: "The password has expired or was set to be changed at the next sign-in.",
+	}
+}
+
 // adExpiryRow resolves the expiry with the library's PasswordExpiryFor, which
 // reads Active Directory's constructed expiry attribute and must-change flag.
 func adExpiryRow(
 	ctx context.Context, client securityClient, entry *goldap.Entry, now time.Time,
 ) templates.AccountSecurityRow {
 	user := &ldap.User{
-		MustChangePassword: entry.GetAttributeValue("pwdLastSet") == "0",
+		MustChangePassword: entry.GetAttributeValue("pwdLastSet") == "0" && adMustChangeRow(entry).Value == "Yes",
 		PasswordExpiresAt:  adExpiresAt(entry.GetAttributeValue("msDS-UserPasswordExpiryTimeComputed")),
 	}
 
@@ -476,6 +580,8 @@ type ppolicyPolicy struct {
 	lockout         bool
 	lockoutDuration time.Duration
 	maxAgeVisible   bool
+	// mustChange is pwdMustChange: "TRUE", "FALSE", or "" when not readable.
+	mustChange string
 	// maxIdle is pwdMaxIdle, 0 when absent.
 	maxIdle time.Duration
 	// lockoutWhy is set when the lock settings cannot be established, in words
@@ -504,7 +610,10 @@ func readPpolicy(ctx context.Context, client securityClient, policyDN string) (p
 		return nil, "The attributes of the password policy are not readable with your account."
 	}
 
-	policy = &ppolicyPolicy{maxAgeVisible: hasValue(entry, "pwdMaxAge")}
+	policy = &ppolicyPolicy{
+		maxAgeVisible: hasValue(entry, "pwdMaxAge"),
+		mustChange:    strings.ToUpper(entry.GetAttributeValue("pwdMustChange")),
+	}
 	policy.lockout, policy.lockoutDuration, policy.lockoutWhy = lockoutSettings(entry)
 
 	if raw := entry.GetAttributeValue("pwdMaxIdle"); raw != "" {
@@ -572,7 +681,7 @@ func ppolicySecurity(
 
 	locked := ppolicyLockedRow(entry, policy, policyWhy, now)
 	vm := &templates.AccountSecurityVM{Rows: []templates.AccountSecurityRow{
-		locked, ppolicyFailedRow(entry), ppolicyChangedRow(entry), ppolicyMustChangeRow(entry),
+		locked, ppolicyFailedRow(entry), ppolicyChangedRow(entry), ppolicyMustChangeRow(entry, policy, policyWhy),
 		ppolicyExpiryRow(ctx, client, entry, policy, policyWhy, now),
 	}}
 	vm.Locked = locked.Level == templates.SecurityAlert
@@ -802,10 +911,13 @@ func ppolicyChangedRow(entry *goldap.Entry) templates.AccountSecurityRow {
 	return templates.AccountSecurityRow{Label: labelChanged, Value: formatSecurityTime(at)}
 }
 
-func ppolicyMustChangeRow(entry *goldap.Entry) templates.AccountSecurityRow {
+// ppolicyMustChangeRow follows slapd 2.6.15: a change is required when the
+// policy has pwdMustChange TRUE and the entry has pwdReset TRUE (ppolicy.c,
+// bind: ppb->pp.pwdMustChange && pwdReset matches TRUE). An absent
+// pwdMustChange cannot be told from a hidden one, so it reads Unknown.
+func ppolicyMustChangeRow(entry *goldap.Entry, policy *ppolicyPolicy, policyWhy string) templates.AccountSecurityRow {
 	switch strings.ToUpper(entry.GetAttributeValue("pwdReset")) {
 	case "TRUE":
-		return templates.AccountSecurityRow{Label: labelMustChange, Value: "Yes", Level: templates.SecurityWarn}
 	case "FALSE":
 		return templates.AccountSecurityRow{Label: labelMustChange, Value: "No"}
 	default:
@@ -813,6 +925,21 @@ func ppolicyMustChangeRow(entry *goldap.Entry) templates.AccountSecurityRow {
 			Label: labelMustChange, Value: "No flag recorded",
 			Detail: "pwdReset is absent or not readable with your account.",
 		}
+	}
+
+	switch {
+	case policy == nil:
+		return unknownRow(labelMustChange, "pwdReset is TRUE. Whether it applies depends on the password policy. "+policyWhy)
+	case policy.mustChange == "TRUE":
+		return templates.AccountSecurityRow{Label: labelMustChange, Value: "Yes", Level: templates.SecurityWarn}
+	case policy.mustChange == "FALSE":
+		return templates.AccountSecurityRow{
+			Label: labelMustChange, Value: "No",
+			Detail: "pwdReset is TRUE, but the password policy does not require a change (pwdMustChange).",
+		}
+	default:
+		return unknownRow(labelMustChange, "pwdReset is TRUE. pwdMustChange of the password policy is not readable "+
+			"with your account.")
 	}
 }
 

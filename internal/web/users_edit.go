@@ -76,7 +76,7 @@ func (a *App) handleUserV2Edit(c fiber.Ctx, userDN, field, value string) error {
 	}
 
 	vm.CSRFToken = a.GetCSRFToken(c)
-	vm.Security = a.accountSecurityFor(c, userDN)
+	a.attachSecurity(c, &vm, userDN, false)
 
 	c.Set(fiber.HeaderContentType, fiber.MIMETextHTMLCharsetUTF8)
 

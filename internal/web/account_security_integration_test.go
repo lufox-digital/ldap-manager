@@ -46,6 +46,7 @@ const (
 	secSecretDN   = "cn=secret,ou=policies," + secBaseDN
 	secNoDurDN    = "cn=nodur,ou=policies," + secBaseDN
 	secZeroDurDN  = "cn=zerodur,ou=policies," + secBaseDN
+	secMustDN     = "cn=mustchange,ou=policies," + secBaseDN
 	secHiddenDN   = "cn=hiddenlockout,ou=policies," + secBaseDN
 	permanentLock = "000001010000Z"
 )
@@ -158,6 +159,7 @@ func seedPpolicyDirectory(t *testing.T, env *ldapIntegrationEnv) {
 		{secNoDurDN, "nodur", "TRUE", ""},
 		{secZeroDurDN, "zerodur", "TRUE", "0"},
 		{secHiddenDN, "hiddenlockout", "TRUE", "3600"},
+		{secMustDN, "mustchange", "TRUE", "3600"},
 	} {
 		add := goldap.NewAddRequest(p.dn, nil)
 		add.Attribute("objectClass", []string{"top", "device", "pwdPolicy"})
@@ -169,13 +171,21 @@ func seedPpolicyDirectory(t *testing.T, env *ldapIntegrationEnv) {
 			add.Attribute("pwdLockoutDuration", []string{p.duration})
 		}
 
+		// The policies state pwdMustChange except "nodur", which leaves it out.
+		switch p.dn {
+		case secMustDN:
+			add.Attribute("pwdMustChange", []string{"TRUE"})
+		case secPolicyDNIT:
+			add.Attribute("pwdMustChange", []string{"FALSE"})
+		}
+
 		add.Attribute("pwdMaxFailure", []string{"5"})
 		add.Attribute("pwdMaxAge", []string{"7776000"})
 		require.NoError(t, l.Add(add))
 	}
 
 	for _, cn := range []string{"viewer", "locked", "expired", "permanent", "unlocked", "shy", "secretpolicy", "implicit",
-		"future", "futurezero", "nodur", "zerodur", "hiddenflag", "notyet", "ended"} {
+		"future", "futurezero", "nodur", "zerodur", "hiddenflag", "notyet", "ended", "resetyes", "resetoff", "resetabsent"} {
 		add := goldap.NewAddRequest(secUser(cn), nil)
 		add.Attribute("objectClass", []string{"inetOrgPerson", "organizationalPerson", "person", "top"})
 		add.Attribute("cn", []string{cn})
@@ -198,6 +208,13 @@ func seedPpolicyDirectory(t *testing.T, env *ldapIntegrationEnv) {
 	setOp(t, l, secUser("hiddenflag"), "pwdPolicySubentry", secHiddenDN)
 	setOp(t, l, secUser("notyet"), "pwdPolicySubentry", secPolicyDNIT)
 	setOp(t, l, secUser("ended"), "pwdPolicySubentry", secPolicyDNIT)
+	setOp(t, l, secUser("resetyes"), "pwdPolicySubentry", secMustDN)
+	setOp(t, l, secUser("resetoff"), "pwdPolicySubentry", secPolicyDNIT)
+	setOp(t, l, secUser("resetabsent"), "pwdPolicySubentry", secNoDurDN)
+	// pwdReset TRUE: an administrator set the password.
+	for _, cn := range []string{"resetyes", "resetoff", "resetabsent"} {
+		setOp(t, l, secUser(cn), "pwdReset", "TRUE")
+	}
 
 	// A password change by the user records pwdChangedTime.
 	for _, cn := range []string{"unlocked", "locked"} {
@@ -280,7 +297,7 @@ func TestAccountSecurity_PpolicyIntegration(t *testing.T) {
 	section := func(cn string) string {
 		t.Helper()
 
-		status, body := scopeBody(t, app, "/users/"+url.PathEscape(secUser(cn)), cookies)
+		status, body := scopeBody(t, app, "/account-security/"+url.PathEscape(secUser(cn)), cookies)
 		require.Equal(t, http.StatusOK, status)
 
 		return securityText(t, body)
@@ -374,9 +391,20 @@ func TestAccountSecurity_PpolicyIntegration(t *testing.T) {
 		assert.Contains(t, section("ended"), "Locked Yes The account was valid until")
 	})
 
+	// slapd 2.6.15 (ppolicy.c, bind and usability control): a change is required
+	// when the policy has pwdMustChange TRUE and the entry has pwdReset TRUE.
+	t.Run("password change required needs the policy and the flag", func(t *testing.T) {
+		assert.Contains(t, section("resetyes"), "Password change required Yes")
+		assert.Contains(t, section("resetoff"), "Password change required No")
+		assert.Contains(t, section("resetoff"), "does not require a change")
+		text := section("resetabsent")
+		assert.Contains(t, text, "Password change required Unknown")
+		assert.Contains(t, text, "pwdMustChange of the password policy is not readable")
+	})
+
 	t.Run("header badge follows the live lock state", func(t *testing.T) {
 		for cn, want := range map[string]bool{"locked": true, "permanent": true, "expired": false, "unlocked": false, "ended": true} {
-			_, body := scopeBody(t, app, "/users/"+url.PathEscape(secUser(cn)), cookies)
+			_, body := scopeBody(t, app, "/account-security/"+url.PathEscape(secUser(cn)), cookies)
 			assert.Equal(t, want, strings.Contains(body, ">locked</span>"), cn)
 		}
 	})

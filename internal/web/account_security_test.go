@@ -228,14 +228,20 @@ func TestAccountSecurityAD_PasswordRows(t *testing.T) {
 	changedAt := securityNow.Add(-48 * time.Hour)
 
 	t.Run("changed and not required", func(t *testing.T) {
-		vm := buildAD(t, adUser(map[string][]string{"pwdLastSet": {fileTime(changedAt)}}))
+		vm := buildAD(t, adUser(map[string][]string{
+			"pwdLastSet": {fileTime(changedAt)}, "msDS-User-Account-Control-Computed": {"0"},
+		}))
 
 		assert.Equal(t, "2026-12-16 12:00 UTC", rowOf(t, vm, labelChanged).Value)
 		assert.Equal(t, "No", rowOf(t, vm, labelMustChange).Value)
 	})
 
-	t.Run("pwdLastSet zero means a change is required", func(t *testing.T) {
-		vm := buildAD(t, adUser(map[string][]string{"pwdLastSet": {"0"}}))
+	// [MS-ADTS] 3.1.1.4.5.17: UF_PASSWORD_EXPIRED (0x800000) is set for
+	// pwdLastSet 0 only when the account's password can expire.
+	t.Run("password expired bit means a change is required", func(t *testing.T) {
+		vm := buildAD(t, adUser(map[string][]string{
+			"pwdLastSet": {"0"}, "msDS-User-Account-Control-Computed": {"8388608"},
+		}))
 
 		assert.Equal(t, "Not recorded", rowOf(t, vm, labelChanged).Value)
 		must := rowOf(t, vm, labelMustChange)
@@ -243,11 +249,27 @@ func TestAccountSecurityAD_PasswordRows(t *testing.T) {
 		assert.Equal(t, templates.SecurityWarn, must.Level)
 	})
 
-	t.Run("hidden pwdLastSet reads unknown in both rows", func(t *testing.T) {
-		vm := buildAD(t, adUser(map[string][]string{}))
+	t.Run("pwdLastSet zero without the bit forces no change", func(t *testing.T) {
+		// DONT_EXPIRE_PASSWORD: the computed bit stays clear.
+		vm := buildAD(t, adUser(map[string][]string{
+			"pwdLastSet": {"0"}, "msDS-User-Account-Control-Computed": {"0"},
+		}))
+
+		assert.Equal(t, "No", rowOf(t, vm, labelMustChange).Value)
+	})
+
+	t.Run("hidden computed attribute reads unknown for the change", func(t *testing.T) {
+		vm := buildAD(t, adUser(map[string][]string{"pwdLastSet": {"0"}}))
+
+		assert.Equal(t, "Not recorded", rowOf(t, vm, labelChanged).Value)
+		assert.Equal(t, "Unknown", rowOf(t, vm, labelMustChange).Value)
+	})
+
+	t.Run("hidden pwdLastSet reads unknown for the time", func(t *testing.T) {
+		vm := buildAD(t, adUser(map[string][]string{"msDS-User-Account-Control-Computed": {"0"}}))
 
 		assert.Equal(t, "Unknown", rowOf(t, vm, labelChanged).Value)
-		assert.Equal(t, "Unknown", rowOf(t, vm, labelMustChange).Value)
+		assert.Equal(t, "No", rowOf(t, vm, labelMustChange).Value)
 	})
 }
 
@@ -290,7 +312,7 @@ func TestAccountSecurityAD_Expiry(t *testing.T) {
 	})
 
 	t.Run("must change reaches the library", func(t *testing.T) {
-		f := adUser(map[string][]string{"pwdLastSet": {"0"}})
+		f := adUser(map[string][]string{"pwdLastSet": {"0"}, "msDS-User-Account-Control-Computed": {"8388608"}})
 		f.expiry = ldap.PasswordExpiry{Status: ldap.PasswordMustChange}
 
 		row := rowOf(t, buildAD(t, f), labelExpires)
@@ -548,12 +570,27 @@ func TestAccountSecurityPpolicy_FailedAttempts(t *testing.T) {
 func TestAccountSecurityPpolicy_PasswordRows(t *testing.T) {
 	changed := securityNow.Add(-24 * time.Hour)
 
-	vm := buildPpolicy(t, policyClient(map[string][]string{
-		"pwdChangedTime": {ldapTime(changed)}, "pwdReset": {"TRUE"},
-	}, lockingPolicy("3600")))
+	mustChangePolicy := func(value string) map[string][]string {
+		p := lockingPolicy("3600")
+		if value != "" {
+			p["pwdMustChange"] = []string{value}
+		}
+
+		return p
+	}
+	reset := map[string][]string{"pwdChangedTime": {ldapTime(changed)}, "pwdReset": {"TRUE"}}
+
+	vm := buildPpolicy(t, policyClient(reset, mustChangePolicy("TRUE")))
 
 	assert.Equal(t, "2026-12-17 12:00 UTC", rowOf(t, vm, labelChanged).Value)
 	assert.Equal(t, "Yes", rowOf(t, vm, labelMustChange).Value)
+
+	// slapd 2.6.15 requires pwdMustChange TRUE in the policy as well as
+	// pwdReset TRUE in the entry.
+	assert.Equal(t, "No", rowOf(t, buildPpolicy(t, policyClient(reset, mustChangePolicy("FALSE"))), labelMustChange).Value)
+	assert.Equal(t, "Unknown", rowOf(t, buildPpolicy(t, policyClient(reset, mustChangePolicy(""))), labelMustChange).Value,
+		"an absent pwdMustChange cannot be told from a hidden one")
+	assert.Equal(t, "Unknown", rowOf(t, buildPpolicy(t, policyClient(reset, nil)), labelMustChange).Value)
 
 	vm = buildPpolicy(t, policyClient(map[string][]string{"pwdChangedTime": {ldapTime(changed)}, "pwdReset": {"FALSE"}}, lockingPolicy("3600")))
 	assert.Equal(t, "No", rowOf(t, vm, labelMustChange).Value)

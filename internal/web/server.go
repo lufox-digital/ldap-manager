@@ -73,16 +73,21 @@ type App struct {
 	// a session ends it. A note ends with its session (logout) or after
 	// sessionLifetime, whichever comes first.
 	rejectedSessions sync.Map
-	sessionLifetime  time.Duration
-	securityTimeout  time.Duration
-	sessionStore     *session.Store
-	templateCache    *TemplateCache
-	csrfHandler      fiber.Handler
-	fiber            *fiber.App
-	rateLimiter      *RateLimiter  // Rate limiter for authentication endpoints
-	stopCacheLog     chan struct{} // Stops periodicCacheLogging goroutine
-	pinnedStore      *PinnedStore  // Per-user pinned-items store (spec §6.5)
-	pinnedDB         *bolt.DB      // Underlying bbolt handle for pinnedStore (nil when in-memory)
+
+	// securityFlights holds, per session ID, the read of the account security
+	// section that is in flight; a second read of the session waits for it.
+	securityMu      sync.Mutex
+	securityFlights map[string]chan struct{}
+	sessionLifetime time.Duration
+	securityTimeout time.Duration
+	sessionStore    *session.Store
+	templateCache   *TemplateCache
+	csrfHandler     fiber.Handler
+	fiber           *fiber.App
+	rateLimiter     *RateLimiter  // Rate limiter for authentication endpoints
+	stopCacheLog    chan struct{} // Stops periodicCacheLogging goroutine
+	pinnedStore     *PinnedStore  // Per-user pinned-items store (spec §6.5)
+	pinnedDB        *bolt.DB      // Underlying bbolt handle for pinnedStore (nil when in-memory)
 }
 
 // pinnedStorePath returns the bbolt file path for the per-user pinned
@@ -515,6 +520,7 @@ func (a *App) setupRoutes() {
 	// Detail pages contain CSRF tokens in forms — must NOT be cached
 	// to avoid serving stale tokens that cause 403 on form submission
 	protected.Get("/users/*", a.handleUserV2)
+	protected.Get("/account-security/*", a.handleAccountSecurityFragment)
 	protected.Get("/groups/*", a.handleGroupV2)
 	protected.Get("/computers/*", a.handleComputerV2)
 

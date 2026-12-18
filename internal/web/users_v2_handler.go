@@ -236,7 +236,7 @@ func (a *App) handleUserV2(c fiber.Ctx) error {
 	}
 
 	vm.CSRFToken = a.GetCSRFToken(c)
-	vm.Security = a.accountSecurityFor(c, userDN)
+	a.attachSecurity(c, &vm, userDN, c.Query("security") == "inline" && c.Get("HX-Request") != "true")
 
 	c.Set(fiber.HeaderContentType, fiber.MIMETextHTMLCharsetUTF8)
 

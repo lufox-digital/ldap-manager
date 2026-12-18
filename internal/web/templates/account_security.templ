@@ -37,3 +37,55 @@ templ accountSecuritySection(sec *AccountSecurityVM) {
 		</section>
 	}
 }
+
+// accountSecurityPlaceholder stands in for the section while it loads: the
+// page renders at once from the snapshot, and htmx fetches the section from
+// fragmentURL when the placeholder appears. It has a text of its own and no
+// live region, so the swap announces nothing and focus stays where it is.
+// Without JavaScript the link shows the page with the section read inline.
+templ accountSecurityPlaceholder(fragmentURL, inlineURL string) {
+	<section
+		class="drawer__section"
+		aria-labelledby="account-security-title"
+		data-account-security
+		data-account-security-loading
+		hx-get={ fragmentURL }
+		hx-trigger="load"
+		hx-swap="outerHTML"
+	>
+		<h3 class="drawer__section-title" id="account-security-title">Account security</h3>
+		<p class="drawer__empty-inline">Reading the account security with your own sign-in…</p>
+		<noscript>
+			<p class="drawer__empty-inline"><a href={ templ.SafeURL(inlineURL) }>Show the account security</a></p>
+		</noscript>
+	</section>
+}
+
+// accountSecurityBlock is the section when it was read with the page, else the
+// placeholder that loads it.
+templ accountSecurityBlock(sec *AccountSecurityVM, fragmentURL, inlineURL string) {
+	if sec != nil {
+		@accountSecuritySection(sec)
+	} else if fragmentURL != "" {
+		@accountSecurityPlaceholder(fragmentURL, inlineURL)
+	}
+}
+
+// lockedBadge is the "locked" badge of the user header. The span is always
+// there, so the loaded section can swap the live state into it.
+templ lockedBadge(locked, swap bool) {
+	<span id="account-locked-badge" if swap {
+	hx-swap-oob="true"
+}>
+		if locked {
+			<span class="drawer__badge drawer__badge--danger">locked</span>
+		}
+	</span>
+}
+
+// AccountSecurityFragment is the answer of the section route: the section and
+// the live "locked" badge of the header.
+templ AccountSecurityFragment(sec *AccountSecurityVM) {
+	@accountSecuritySection(sec)
+	@lockedBadge(sec != nil && sec.Locked, true)
+}
