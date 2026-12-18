@@ -1,14 +1,42 @@
 package templates
 
-// exportLink is the "Export CSV" control of a list page header. It
-// downloads the rows the page shows: the server applies the filters in
-// filterQS, and static/js/v2-bulk.js adds the typed text filter as "q"
-// when the link is activated.
-templ exportLink(path, filterQS, noun string) {
-	<a
-		class="list-page__export"
-		href={ exportHref(path, filterQS) }
-		data-export-link
-		title={ "Download the " + noun + " this page shows as a CSV file" }
-	>Export CSV</a>
+// exportLink is the export control of a list page header: the "Export CSV"
+// link and, beside it, a disclosure with the file format and the columns.
+// The link downloads the rows the page shows: the server applies the
+// filters in filterQS, and static/js/v2-bulk.js keeps the href current
+// with the typed text filter as "q", the chosen format and the chosen
+// columns. The selection export uses the same choice.
+templ exportLink(path, filterQS, noun string, columns []ExportColumnOption) {
+	<div class="list-page__export-group">
+		<a
+			class="list-page__export"
+			href={ exportHref(path, filterQS) }
+			data-export-link
+			title={ "Download the " + noun + " this page shows" }
+		>Export CSV</a>
+		<details class="list-page__export-options" data-export-options>
+			<summary class="list-page__export" aria-label="Export format and columns">Options</summary>
+			<div class="list-page__export-panel">
+				<fieldset class="list-page__export-fieldset">
+					<legend>Format</legend>
+					for i, f := range exportFormats {
+						<label>
+							<input type="radio" name="export-format" data-export-format value={ f.Value } checked?={ i == 0 }/>
+							{ f.Label }
+						</label>
+					}
+				</fieldset>
+				<fieldset class="list-page__export-fieldset">
+					<legend>Columns</legend>
+					for _, col := range columns {
+						<label>
+							<input type="checkbox" data-export-column value={ col.Key } checked/>
+							{ col.Label }
+						</label>
+					}
+					<p class="list-page__export-note">LDIF always has the DN and leaves out Enabled, Last logon and Members.</p>
+				</fieldset>
+			</div>
+		</details>
+	</div>
 }

@@ -54,7 +54,7 @@ templ GroupsListV2(groups []ldap.Group, ouFilter, memberDN, memberCN string, ous
 				</div>
 				<div class="list-page__head-controls">
 					if exportAllowed(ctx) {
-						@exportLink("/export/groups.csv", GroupsFilterQS(ouFilter, memberDN), "groups")
+						@exportLink("/export/groups.csv", GroupsFilterQS(ouFilter, memberDN), "groups", GroupExportColumns)
 					}
 					@listGraphToggle("/groups", currentView, GroupsFilterQS(ouFilter, memberDN))
 				</div>

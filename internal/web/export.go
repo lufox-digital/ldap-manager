@@ -209,21 +209,31 @@ func runExport[T any](a *App, c fiber.Ctx, format exportFormat, spec listExport[
 		}
 	}
 
+	columns, chosen, ok := chooseExportColumns(spec.columns(dir), exportColumnsParam(c), format)
+	if !ok {
+		return sendError(c, fiber.StatusBadRequest, "Unknown column",
+			"The columns parameter names a column this export does not have.")
+	}
+
 	spec.sort(rows)
 
 	var buf bytes.Buffer
 
 	switch format {
 	case formatJSON:
-		writeExportJSON(&buf, spec.columns(dir), rows)
+		writeExportJSON(&buf, columns, rows)
 	case formatLDIF:
-		writeExportLDIF(&buf, spec.columns(dir), rows)
+		writeExportLDIF(&buf, columns, rows)
 	default:
-		writeExportCSV(&buf, spec.columns(dir), rows)
+		writeExportCSV(&buf, columns, rows)
 	}
 
-	log.Info().
-		Str("format", string(format)).
+	event := log.Info().Str("format", string(format))
+	if chosen != nil {
+		event = event.Strs("columns", chosen)
+	}
+
+	event.
 		Str("user", viewerDN).
 		Str("type", spec.kind).
 		Int("rows", len(rows)).
@@ -235,6 +245,51 @@ func runExport[T any](a *App, c fiber.Ctx, format exportFormat, spec listExport[
 	c.Set(fiber.HeaderContentType, format.contentType())
 
 	return c.Send(buf.Bytes())
+}
+
+// exportColumnsParam is the columns parameter: from the form body of a
+// selection export, from the query string of a filter export.
+func exportColumnsParam(c fiber.Ctx) string {
+	if c.Method() == fiber.MethodPost {
+		return c.FormValue("columns")
+	}
+
+	return c.Query("columns")
+}
+
+// chooseExportColumns keeps the columns whose keys the comma-separated
+// param names, in the list's column order. An empty param keeps every
+// column and returns no chosen keys. An LDIF export keeps the DN column
+// in any case, since every record needs its "dn" line. ok is false when
+// param names a key the list has no column for.
+func chooseExportColumns[T any](
+	all []exportColumn[T], param string, format exportFormat,
+) (columns []exportColumn[T], chosen []string, ok bool) {
+	if strings.TrimSpace(param) == "" {
+		return all, nil, true
+	}
+
+	want := make(map[string]struct{})
+
+	for key := range strings.SplitSeq(param, ",") {
+		key = strings.TrimSpace(key)
+		if !slices.ContainsFunc(all, func(col exportColumn[T]) bool { return col.Key == key }) {
+			return nil, nil, false
+		}
+
+		want[key] = struct{}{}
+	}
+
+	for _, col := range all {
+		if _, ok := want[col.Key]; ok {
+			columns = append(columns, col)
+			chosen = append(chosen, col.Key)
+		} else if format == formatLDIF && col.Key == keyDN {
+			columns = append(columns, col)
+		}
+	}
+
+	return columns, chosen, true
 }
 
 // exportUserByDN looks a selected DN up in the viewer's user index. Like
@@ -406,7 +461,8 @@ func writeJSONValue(buf *bytes.Buffer, v any) {
 // writeExportLDIF writes the rows as LDIF content records (RFC 2849): a
 // version line, then per row a blank line, the "dn" line and one line per
 // value of each Attr column, under the column key as attribute name.
-// Empty values and derived columns are left out. The file is a report of
+// Empty values and derived columns are left out, and so is an entry with
+// no value in any exported attribute. The file is a report of
 // the exported attributes, not a dump of the entries: it holds no
 // objectClass and no group member list.
 func writeExportLDIF[T any](buf *bytes.Buffer, columns []exportColumn[T], rows []T) {
@@ -420,12 +476,10 @@ func writeExportLDIF[T any](buf *bytes.Buffer, columns []exportColumn[T], rows [
 		}
 	}
 
-	for _, row := range rows {
-		buf.WriteByte('\n')
+	var record bytes.Buffer
 
-		if dnColumn != nil {
-			writeLDIFAttrVal(buf, keyDN, strings.Join(dnColumn(row), ""))
-		}
+	for _, row := range rows {
+		record.Reset()
 
 		for _, col := range columns {
 			if !col.Attr {
@@ -434,10 +488,24 @@ func writeExportLDIF[T any](buf *bytes.Buffer, columns []exportColumn[T], rows [
 
 			for _, v := range col.Values(row) {
 				if v != "" {
-					writeLDIFAttrVal(buf, col.Key, v)
+					writeLDIFAttrVal(&record, col.Key, v)
 				}
 			}
 		}
+
+		// RFC 2849 requires at least one attribute per record. An entry
+		// without a value in any exported attribute gets no record.
+		if record.Len() == 0 {
+			continue
+		}
+
+		buf.WriteByte('\n')
+
+		if dnColumn != nil {
+			writeLDIFAttrVal(buf, keyDN, strings.Join(dnColumn(row), ""))
+		}
+
+		buf.Write(record.Bytes())
 	}
 }
 

@@ -105,6 +105,11 @@ func TestWriteExportLDIF_RoundTrip(t *testing.T) {
 	}
 
 	buf.Reset()
+	writeExportLDIF(&buf, ldifTestColumns()[1:], [][]string{{"cn=a,dc=x", "a", ""}, {"cn=b,dc=x", "b", "set"}})
+	assert.Equal(t, "version: 1\n\ndn: cn=b,dc=x\ndescription: set\n", buf.String(),
+		"an entry without any exported value gets no record: RFC 2849 needs one attribute")
+
+	buf.Reset()
 	writeExportLDIF(&buf, ldifTestColumns(), nil)
 	assert.Equal(t, "version: 1\n", buf.String(), "an empty result is the version line alone")
 }

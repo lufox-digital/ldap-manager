@@ -383,7 +383,8 @@
 }
 
 :root[data-brand="lufox"] .palette,
-:root[data-brand="lufox"] .bulk-bar {
+:root[data-brand="lufox"] .bulk-bar,
+:root[data-brand="lufox"] .list-page__export-panel {
   border-radius: 4px;
   box-shadow: none;
 }

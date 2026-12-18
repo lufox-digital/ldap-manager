@@ -65,17 +65,21 @@ membership that user cannot read. Two controls produce a file:
 
 - **Export CSV** in the header of the list view downloads the rows the list shows: its filters and the text typed into
   the filter field. Its address is `/export/users.csv`, `/export/groups.csv` or `/export/computers.csv` with the
-  list's query parameters, plus `q` for the typed text. The same address with `.json` or `.ldif` in place of `.csv`
-  gives the other formats, for the filter export and for the selection.
-- **Export selected** in the selection bar downloads the selected rows. Selected entries that no longer exist or that
-  the user may not read are left out, and the bar says how many. A selection must fit the server's 4 KiB request
-  limit, which holds a few dozen entries depending on the length of their DNs; for more, the bar points to the filter
-  export.
+  list's query parameters, plus `q` for the typed text. **Options** beside it chooses the format (CSV, JSON or LDIF;
+  the link's label and address follow, as `.json` or `.ldif` in place of `.csv`) and the columns, all checked by
+  default. A column choice is sent as `columns` with the column keys listed below, separated by commas; a key the list
+  has no column for is refused with HTTP 400.
+- **Export selected** in the selection bar downloads the selected rows, in the format and with the columns chosen under
+  **Options**. Selected entries that no longer exist or that the user may not read are left out, and the bar says how
+  many. A selection must fit the server's 4 KiB request limit, which holds a few dozen entries depending on the length
+  of their DNs; for more, the bar points to the filter export.
 
-The columns are fixed. Users: name, username, display name, email, title, department, description, enabled, last logon
-(UTC, RFC 3339), member of, DN. Groups: name, description, member count, member of, DN. Computers: name, account name,
-DNS host name, operating system, OS version, description, enabled, last logon, member of, DN. The member DNs of a group
-are not exported, because the list can name entries the user may not read.
+The columns, with their keys: Users: name (`cn`), username (`sAMAccountName`), display name (`displayName`), email
+(`mail`), title (`title`), department (`department`), description (`description`), enabled (`enabled`), last logon
+(`lastLogon`, UTC, RFC 3339), member of (`memberOf`), DN (`dn`). Groups: name, description, member count
+(`memberCount`), member of, DN. Computers: name, account name (`sAMAccountName`), DNS host name (`dNSHostName`),
+operating system (`operatingSystem`), OS version (`operatingSystemVersion`), description, enabled, last logon, member
+of, DN. The member DNs of a group are not exported, because the list can name entries the user may not read.
 
 **CSV.** Group DNs in "member of" are separated by `;`. The file is UTF-8 with a byte order mark, and every field is
 quoted. Text that starts with `=`, `+`, `-`, `@`, a tab or a line break, after any spaces and double quotes, gets an
@@ -86,20 +90,21 @@ own. A comma is left alone, because a spreadsheet that splits at commas keeps a 
 an escaped comma stay exact. The cost: a value or DN that holds a `;` or a line break followed by such a character
 (`cn=a\;=b,...`) is exported with the apostrophe and no longer matches the directory character for character.
 
-**JSON.** An array with one object per entry, in list order. The keys are the LDAP attribute names where a column holds
-one (`cn`, `sAMAccountName`, `displayName`, `mail`, `title`, `department`, `description`, `dNSHostName`,
-`operatingSystem`, `operatingSystemVersion`, `memberOf`) and `dn`, `enabled` (true or false), `lastLogon` (RFC 3339 or
-null) and `memberCount` (a number) for the others. `memberOf` is an array. Values are the directory's own, without the
-CSV apostrophe.
+**JSON.** An array with one object per entry, in list order, with the chosen column keys. `memberOf` is an array,
+`enabled` is true or false, `lastLogon` is RFC 3339 or null, `memberCount` is a number; the other values are strings.
+Values are the directory's own, without the CSV apostrophe.
 
-**LDIF.** One content record per entry (RFC 2849) with the `dn` and the columns that are directory attributes, under
-their LDAP names; empty values are left out. A value that is not plain printable ASCII, or that starts with a space, `:`
-or `<`, or ends with a space, is written base64-encoded (`attribute:: ...`), the DN included. The derived columns
-(enabled, last logon, member count) are not in the file. It is a report for tools that read LDIF, not a copy of the
-entries: it holds no `objectClass` and no group members, so `ldapadd` cannot recreate the entries from it.
+**LDIF.** One content record per entry (RFC 2849) with the `dn` and the chosen columns that are directory attributes,
+under their LDAP names; empty values are left out. The DN is always there, chosen or not. An entry with no value in any
+of those attributes gets no record, because a record needs one. A value that is not plain printable ASCII, or that
+starts with a space, `:` or `<`, or ends with a space, is written base64-encoded (`attribute:: ...`), the DN included.
+The derived columns (enabled, last logon, member count) are not in the file. It is a report for tools that read LDIF,
+not a copy of the entries: it holds no `objectClass` and no group members, so `ldapadd` cannot recreate the entries from
+it.
 
-Each export writes one log line at info level with the format, the user's DN, the list type, the row count, the number
-of left-out entries and the names of the filters used. It records no filter values and no exported data.
+Each export writes one log line at info level with the format, the chosen column keys, the user's DN, the list type, the
+row count, the number of left-out entries and the names of the filters used. It records no filter values and no exported
+data.
 
 ### LDAP Server URI Format
 

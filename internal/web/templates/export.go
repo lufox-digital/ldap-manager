@@ -40,6 +40,39 @@ func selectionAllowed(ctx context.Context) bool {
 	return directoryWritesAllowed(ctx) || exportAllowed(ctx)
 }
 
+// ExportColumnOption is one column the export picker offers: the key the
+// columns parameter takes and the label the CSV header shows.
+type ExportColumnOption struct {
+	Key   string
+	Label string
+}
+
+// The columns of each list export, in file order. internal/web writes
+// them; a test there keeps both lists equal.
+var (
+	UserExportColumns = []ExportColumnOption{
+		{"cn", "Name"}, {"sAMAccountName", "Username"}, {"displayName", "Display name"}, {"mail", "Email"},
+		{"title", "Title"}, {"department", "Department"}, {"description", "Description"}, {"enabled", "Enabled"},
+		{"lastLogon", "Last logon"}, {"memberOf", "Member of"}, {"dn", "DN"},
+	}
+	GroupExportColumns = []ExportColumnOption{
+		{"cn", "Name"}, {"description", "Description"}, {"memberCount", "Members"}, {"memberOf", "Member of"},
+		{"dn", "DN"},
+	}
+	ComputerExportColumns = []ExportColumnOption{
+		{"cn", "Name"}, {"sAMAccountName", "Account name"}, {"dNSHostName", "DNS host name"},
+		{"operatingSystem", "Operating system"}, {"operatingSystemVersion", "OS version"},
+		{"description", "Description"}, {"enabled", "Enabled"}, {"lastLogon", "Last logon"},
+		{"memberOf", "Member of"}, {"dn", "DN"},
+	}
+)
+
+// exportFormats are the formats the export picker offers, CSV first as
+// the default.
+var exportFormats = []struct{ Value, Label string }{
+	{"csv", "CSV"}, {"json", "JSON"}, {"ldif", "LDIF"},
+}
+
 // exportHref is the filter export URL of a list page: path plus the
 // page's active filters.
 func exportHref(path, filterQS string) templ.SafeURL {

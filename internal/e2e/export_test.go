@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"encoding/csv"
+	"encoding/json"
 	"net/url"
 	"os"
 	"strings"
@@ -340,4 +341,86 @@ func TestExport_SelectionNeedsCSRFTokenInProduction(t *testing.T) {
 
 	assert.Equal(t, 403, post(false), "a selection export without the CSRF token must be refused")
 	assert.Equal(t, 200, post(true), "the same request with the page's token must pass")
+}
+
+// TestExport_PickerChoosesFormatAndColumns works the format and column
+// picker with the keyboard: it chooses JSON with the arrow keys, unchecks
+// the email column with Space, and checks that the header link's href and
+// label follow without a click, that the link downloads that file, and
+// that the selection export uses the same choice.
+func TestExport_PickerChoosesFormatAndColumns(t *testing.T) {
+	cfg := DefaultTestConfig()
+	tb := NewTestBrowser(t, cfg)
+	defer tb.Close()
+
+	page := tb.NewPage(t)
+	tp := NewTestPage(t, page, cfg)
+	require.NoError(t, tp.LoginAsAdmin())
+	tp.Navigate("/users")
+
+	summary := page.Locator("[data-export-options] > summary")
+	require.NoError(t, summary.Focus())
+	require.NoError(t, page.Keyboard().Press("Enter"))
+	open, err := page.Locator("[data-export-options]").GetAttribute("open")
+	require.NoError(t, err)
+	require.NotNil(t, open, "Enter on the summary opens the picker")
+	name, err := summary.GetAttribute("aria-label")
+	require.NoError(t, err)
+	assert.Equal(t, "Export format and columns", name)
+
+	require.NoError(t, page.Locator("input[data-export-format][value=csv]").Focus())
+	require.NoError(t, page.Keyboard().Press("ArrowRight"))
+	require.NoError(t, page.Locator("input[data-export-column][value=mail]").Focus())
+	require.NoError(t, page.Keyboard().Press("Space"))
+
+	link := page.Locator("a[data-export-link]")
+	href, err := link.GetAttribute("href")
+	require.NoError(t, err)
+	u, err := url.Parse(href)
+	require.NoError(t, err)
+	assert.Equal(t, "/export/users.json", u.Path)
+	assert.Equal(t, "cn,sAMAccountName,displayName,title,department,description,enabled,lastLogon,memberOf,dn",
+		u.Query().Get("columns"))
+	label, err := link.TextContent()
+	require.NoError(t, err)
+	assert.Equal(t, "Export JSON", label)
+
+	require.NoError(t, link.Focus())
+	dl, err := page.ExpectDownload(func() error { return page.Keyboard().Press("Enter") })
+	require.NoError(t, err)
+	assert.Equal(t, "users.json", dl.SuggestedFilename())
+	objects := readJSONDownload(t, dl)
+	require.NotEmpty(t, objects)
+	assert.NotContains(t, objects[0], "mail")
+	assert.Contains(t, objects[0], "dn")
+
+	box := page.Locator("input[data-bulk]").First()
+	require.NoError(t, box.Focus())
+	require.NoError(t, page.Keyboard().Press("Space"))
+	dn, err := box.GetAttribute("value")
+	require.NoError(t, err)
+
+	exportBtn := page.Locator(".bulk-bar button[data-bulk-export-action]")
+	require.NoError(t, exportBtn.Focus())
+	dl, err = page.ExpectDownload(func() error { return page.Keyboard().Press("Enter") })
+	require.NoError(t, err)
+	assert.Equal(t, "users.json", dl.SuggestedFilename())
+	objects = readJSONDownload(t, dl)
+	require.Len(t, objects, 1)
+	assert.Equal(t, dn, objects[0]["dn"])
+	assert.NotContains(t, objects[0], "mail")
+}
+
+func readJSONDownload(t *testing.T, dl playwright.Download) []map[string]any {
+	t.Helper()
+
+	path, err := dl.Path()
+	require.NoError(t, err)
+	raw, err := os.ReadFile(path)
+	require.NoError(t, err)
+
+	var objects []map[string]any
+	require.NoError(t, json.Unmarshal(raw, &objects), string(raw))
+
+	return objects
 }
