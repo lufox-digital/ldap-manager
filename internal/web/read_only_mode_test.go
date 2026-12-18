@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 
@@ -44,7 +45,25 @@ func TestReadOnlyModeBlocksDirectoryWrites(t *testing.T) {
 	}
 }
 
-func TestReadOnlyModeKeepsBrowsingAndHidesWriteControls(t *testing.T) {
+// readOnlyWriteControls are the markers of every directory write control:
+// the bulk toolbar builds its write actions only from data-bulk-writes and
+// data-bulk-disable (v2-bulk.js), the drawers carry the edit forms.
+var readOnlyWriteControls = []string{
+	`data-bulk-writes`, `data-bulk-disable`, `class="kv-edit"`,
+	`class="drawer__add-form"`, `class="drawer__tag-remove-form"`, `drawer__section--actions`,
+}
+
+// readOnlySelectionControls are the row selection markers. Before the CSV
+// export (#755) only the write actions used the selection, so read-only
+// mode hid it; now the list pages keep it for the selection export.
+var readOnlySelectionControls = []string{`data-bulk-scope=`, `data-bulk`, `data-select-all-visible`}
+
+// readOnlyFixtureApp seeds the read-only browsing fixture and returns the
+// session cookies and the pages to check. list marks the three list pages,
+// the only pages with row selection.
+func readOnlyFixtureApp(t *testing.T) (*App, []*http.Cookie, []readOnlyPage) {
+	t.Helper()
+
 	app, store := setupFullTestApp(t)
 	app.readOnlyMode = true
 	app.ldapConfig.IsActiveDirectory = true
@@ -62,19 +81,32 @@ func TestReadOnlyModeKeepsBrowsingAndHidesWriteControls(t *testing.T) {
 	cachetest.Seed(app.ldapCache, users, groups, []ldap.Computer{computer})
 	cookies := createAuthSession(t, app, store)
 
-	for _, tc := range []struct {
-		path string
-		text string
-	}{
-		{path: "/users", text: "usr-alice"},
-		{path: "/groups", text: "grp-mid"},
-		{path: "/computers", text: "ws01"},
+	return app, cookies, []readOnlyPage{
+		{path: "/users", text: "usr-alice", list: true},
+		{path: "/groups", text: "grp-mid", list: true},
+		{path: "/computers", text: "ws01", list: true},
 		{path: "/users/" + url.PathEscape(fxAliceDN), text: mail},
 		{path: "/groups/" + url.PathEscape(fxMidDN), text: "grp-leaf"},
 		{path: "/computers/" + url.PathEscape(computerDN), text: "ws01"},
 		{path: "/users/" + url.PathEscape(fxAliceDN) + "?fragment=drawer", text: mail},
 		{path: "/groups/" + url.PathEscape(fxMidDN) + "?fragment=drawer", text: "usr-alice"},
-	} {
+	}
+}
+
+type readOnlyPage struct {
+	path string
+	text string
+	list bool
+}
+
+// TestReadOnlyModeKeepsBrowsingAndHidesWriteControls proves that no page
+// offers a directory write in read-only mode. The list pages keep their
+// row selection, whose only action there is the CSV export: they carry
+// data-bulk-export and the checkboxes, and none of the write markers.
+func TestReadOnlyModeKeepsBrowsingAndHidesWriteControls(t *testing.T) {
+	app, cookies, pages := readOnlyFixtureApp(t)
+
+	for _, tc := range pages {
 		t.Run(tc.path, func(t *testing.T) {
 			status, body := getBody(t, app, tc.path, cookies, map[string]string{"HX-Request": "true"})
 			require.Equal(t, http.StatusOK, status)
@@ -84,12 +116,47 @@ func TestReadOnlyModeKeepsBrowsingAndHidesWriteControls(t *testing.T) {
 				assert.Contains(t, body, `data-group-preview="20"`)
 				assert.Contains(t, body, "read-only group 20")
 			}
-			for _, control := range []string{
-				`data-bulk-scope=`, `data-bulk`, `data-select-all-visible`, `class="kv-edit"`,
-				`class="drawer__add-form"`, `class="drawer__tag-remove-form"`, `drawer__section--actions`,
-			} {
+			for _, control := range readOnlyWriteControls {
 				assert.NotContains(t, body, control)
 			}
+			assertReadOnlySelection(t, body, tc.list)
+		})
+	}
+}
+
+// assertReadOnlySelection checks the selection markup of a read-only page:
+// a list page keeps it for the export, every other page has none.
+func assertReadOnlySelection(t *testing.T, body string, list bool) {
+	t.Helper()
+
+	if list {
+		for _, control := range []string{`data-bulk-export="`, `data-select-all-visible`, `class="list-row__check"`} {
+			assert.Contains(t, body, control, "read-only list keeps the selection for the export")
+		}
+
+		return
+	}
+	for _, control := range readOnlySelectionControls {
+		assert.NotContains(t, body, control)
+	}
+}
+
+// TestReadOnlyModeWithExportDisabledHidesSelection keeps the assertion the
+// read-only test made before the export existed: with DISABLE_EXPORT set,
+// no page in read-only mode carries a selection or write control.
+func TestReadOnlyModeWithExportDisabledHidesSelection(t *testing.T) {
+	app, cookies, pages := readOnlyFixtureApp(t)
+	app.exportDisabled = true
+
+	for _, tc := range pages {
+		t.Run(tc.path, func(t *testing.T) {
+			status, body := getBody(t, app, tc.path, cookies, map[string]string{"HX-Request": "true"})
+			require.Equal(t, http.StatusOK, status)
+			assert.Contains(t, body, tc.text)
+			for _, control := range append(slices.Clone(readOnlySelectionControls), readOnlyWriteControls...) {
+				assert.NotContains(t, body, control)
+			}
+			assert.NotContains(t, body, `data-export-link`)
 		})
 	}
 }

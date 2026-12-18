@@ -5,16 +5,20 @@
  *   - data-bulk checkboxes → maintain a Set of selected DNs.
  *   - Floating .bulk-bar → shows count + scope-appropriate action buttons.
  *   - Actions per scope:
- *       users:     Add to group…, Remove from group…, Disable, Delete, Cancel
- *       groups:    Add members…, Delete, Cancel
- *       computers: Disable, Delete, Cancel
- *     Disable only on Active Directory, where the list template sets
- *     `data-bulk-disable` on <main> (issue #796).
+ *       users:     Export, Add to group…, Remove from group…, Disable, Delete, Cancel
+ *       groups:    Export, Add members…, Delete, Cancel
+ *       computers: Export, Disable, Delete, Cancel
+ *     The write actions only when the list template sets
+ *     `data-bulk-writes` on <main> (not in read-only mode), Disable only
+ *     on Active Directory, where it also sets `data-bulk-disable` (issue
+ *     #796). Export only when it sets `data-bulk-export` to the server's
+ *     request body limit (issue #755).
+ *   - The "Export CSV" link of the list header ([data-export-link]): adds
+ *     the typed text filter as "q" when activated, so the file holds the
+ *     rows the list shows.
  *
  * The scope comes from `[data-bulk-scope]` on <main> (emitted by the list
- * templates). If no scope is declared we fall back to the users action set —
- * that keeps the toolbar working on any legacy page that hasn't been
- * migrated.
+ * templates). If no scope is declared we fall back to "users".
  *
  * CSP-clean: no inline scripts, no innerHTML with dynamic strings. All DOM
  * construction uses createElement + textContent so arbitrary DNs can never
@@ -47,7 +51,33 @@
     return document.querySelector("main[data-bulk-disable]") !== null;
   }
 
+  // Write actions exist only while the server allows directory writes;
+  // in read-only mode the template leaves data-bulk-writes out.
+  function writesAvailable() {
+    return document.querySelector("main[data-bulk-writes]") !== null;
+  }
+
+  // exportLimit is the server's request body limit from data-bulk-export,
+  // or 0 when the export is turned off.
+  function exportLimit() {
+    var m = document.querySelector("main[data-bulk-export]");
+    if (!m) return 0;
+    var n = parseInt(m.getAttribute("data-bulk-export"), 10);
+    return n > 0 ? n : 0;
+  }
+
   function buildActions(currentScope) {
+    var actions = [];
+    if (exportLimit() > 0) {
+      actions.push({ label: "Export selected", onClick: exportSelection, danger: false, exportAction: true });
+    }
+    if (writesAvailable()) {
+      actions = actions.concat(buildWriteActions(currentScope));
+    }
+    return actions;
+  }
+
+  function buildWriteActions(currentScope) {
     if (currentScope === "groups") {
       return [
         { label: "Add members\u2026", onClick: openAddMembers, danger: false },
@@ -99,6 +129,10 @@
         : "bulk-bar__action";
       btn.textContent = def.label;
       btn.addEventListener("click", def.onClick);
+      if (def.exportAction) {
+        btn.setAttribute("data-bulk-export-action", "");
+        btn.setAttribute("aria-describedby", "bulk-bar-status");
+      }
       bar.appendChild(btn);
     }
 
@@ -108,6 +142,13 @@
     cancelBtn.textContent = "Cancel";
     cancelBtn.addEventListener("click", clearSelection);
     bar.appendChild(cancelBtn);
+
+    // Live region for the export's outcome and for the too-large notice.
+    var status = document.createElement("span");
+    status.id = "bulk-bar-status";
+    status.className = "bulk-bar__status";
+    status.setAttribute("role", "status");
+    bar.appendChild(status);
 
     document.body.appendChild(bar);
     if (typeof ResizeObserver !== "undefined") {
@@ -142,8 +183,132 @@
       countEl.textContent =
         n + " " + (n === 1 ? noun : noun + "s") + " selected";
     }
+    syncExportAction();
     reserveBarSpace();
   }
+
+  // ─── export ─────────────────────────────────────────────────────────
+
+  function setStatus(text) {
+    var el = bar ? bar.querySelector(".bulk-bar__status") : null;
+    if (el) el.textContent = text;
+  }
+
+  // exportBody is the form body of the selection export: the CSRF token
+  // and one target_dn per selected DN.
+  function exportBody() {
+    var body = new URLSearchParams();
+    var main = document.querySelector("main[data-bulk-scope]");
+    var csrf = main ? main.getAttribute("data-csrf") : null;
+    if (csrf) body.append("csrf_token", csrf);
+    selected.forEach(function (dn) {
+      body.append("target_dn", dn);
+    });
+    return body;
+  }
+
+  // syncExportAction disables Export while the selection does not fit the
+  // server's request body limit and says why. URLSearchParams encodes to
+  // ASCII, so the string length is the byte count the server sees.
+  function syncExportAction() {
+    var btn = bar ? bar.querySelector("[data-bulk-export-action]") : null;
+    if (!btn) return;
+    var limit = exportLimit();
+    var tooLarge = selected.size > 0 && exportBody().toString().length > limit;
+    btn.disabled = tooLarge;
+    if (tooLarge) {
+      setStatus(
+        "Too many entries selected to export. Use \u201cExport CSV\u201d at the top of the page to export the filtered list instead."
+      );
+    } else {
+      setStatus("");
+    }
+  }
+
+  // exportSelection posts the selection and saves the answer as a file.
+  // It reports how many selected entries the server left out: entries
+  // that are gone or that the signed-in account may not read.
+  function exportSelection() {
+    if (selected.size === 0) return;
+    var noun = entityNoun(scope);
+    // The selection can change while the request is pending; the status
+    // counts the entries that were sent.
+    var sent = selected.size;
+    setStatus("Exporting\u2026");
+    fetch("/export/" + scope + ".csv", {
+      method: "POST",
+      body: exportBody(),
+      credentials: "same-origin",
+      headers: { Accept: "text/csv" },
+    })
+      .then(function (res) {
+        var type = res.headers.get("Content-Type") || "";
+        if (!res.ok || type.indexOf("text/csv") !== 0) {
+          throw new Error("HTTP " + res.status);
+        }
+        var omitted = parseInt(res.headers.get("X-Export-Omitted") || "0", 10) || 0;
+        return res.blob().then(function (blob) {
+          return { blob: blob, omitted: omitted };
+        });
+      })
+      .then(function (r) {
+        var url = URL.createObjectURL(r.blob);
+        var a = document.createElement("a");
+        a.href = url;
+        a.download = scope + ".csv";
+        a.hidden = true;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(function () {
+          URL.revokeObjectURL(url);
+        }, 1000);
+        var exported = sent - r.omitted;
+        var msg =
+          "Exported " + exported + " " + (exported === 1 ? noun : noun + "s") + ".";
+        if (r.omitted > 0) {
+          msg +=
+            " " + r.omitted + " selected " + (r.omitted === 1 ? "entry was" : "entries were") +
+            " left out: " + (r.omitted === 1 ? "it no longer exists" : "they no longer exist") +
+            " or your account may not read " + (r.omitted === 1 ? "it" : "them") + ".";
+        }
+        setStatus(msg);
+      })
+      .catch(function (err) {
+        setStatus("Export failed (" + err.message + "). Reload the page and try again.");
+      });
+  }
+
+  // The filter export link carries the list's filters in its href, and
+  // the typed text filter as "q". The href follows the filter input on
+  // every change, so a middle click, "Open in new tab", "Copy link" and
+  // dragging get the same file as a click. Escape clears the input
+  // without an input event (v2-search-filter.js), so keydown is watched
+  // too; this listener runs after the input's own one.
+  function syncExportLinks() {
+    var input = document.querySelector("[data-search-input]");
+    var q = input ? input.value.trim() : "";
+    var links = document.querySelectorAll("a[data-export-link]");
+    for (var i = 0; i < links.length; i++) {
+      var url = new URL(links[i].href, window.location.href);
+      if (q) {
+        url.searchParams.set("q", q);
+      } else {
+        url.searchParams.delete("q");
+      }
+      links[i].href = url.pathname + url.search;
+    }
+  }
+
+  function onSearchInput(ev) {
+    if (!ev.target || !ev.target.matches || !ev.target.matches("[data-search-input]")) return;
+    if (ev.type === "keydown" && ev.key !== "Escape") return;
+    syncExportLinks();
+  }
+
+  document.addEventListener("input", onSearchInput);
+  document.addEventListener("keydown", onSearchInput);
+  document.addEventListener("DOMContentLoaded", syncExportLinks);
 
   function clearSelection() {
     selected.clear();

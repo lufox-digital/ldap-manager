@@ -28,12 +28,18 @@ templ ComputersListV2(computers []ldap.Computer, ouFilter string, ous []string, 
 		<main
 			id="main-content"
 			class="list-page"
-			if directoryWritesAllowed(ctx) {
+			if selectionAllowed(ctx) {
 				data-bulk-scope="computers"
 				data-csrf={ csrfToken }
 			}
+			if directoryWritesAllowed(ctx) {
+				data-bulk-writes
+			}
 			if directoryWritesAllowed(ctx) && directoryIsActiveDirectory(ctx) {
 				data-bulk-disable
+			}
+			if exportAllowed(ctx) {
+				data-bulk-export={ exportLimitAttr(ctx) }
 			}
 		>
 			<header class="list-page__head">
@@ -43,12 +49,15 @@ templ ComputersListV2(computers []ldap.Computer, ouFilter string, ous []string, 
 					@recencyLegend()
 				</div>
 				<div class="list-page__head-controls">
+					if exportAllowed(ctx) {
+						@exportLink("/export/computers.csv", ComputersFilterQS(ouFilter), "computers")
+					}
 					@listGraphToggle("/computers", currentView, ComputersFilterQS(ouFilter))
 				</div>
 			</header>
 			@listFlashes(flashes)
 			<div class="list-page__filters" data-search-filter>
-				if directoryWritesAllowed(ctx) {
+				if selectionAllowed(ctx) {
 					<label class="list-page__select-all" title="Select all computers currently visible in the list (after filtering)">
 						<input type="checkbox" data-select-all-visible aria-label="Select all visible computers"/>
 						<span>all</span>
@@ -98,8 +107,8 @@ templ ComputersListV2(computers []ldap.Computer, ouFilter string, ous []string, 
 }
 
 templ computerRowV2(cp ldap.Computer) {
-	<li class={ "list-row", templ.KV("list-row--selectable", directoryWritesAllowed(ctx)), templ.KV("list-row--disabled", !cp.Enabled) } data-search-item data-search-text={ computerSearchText(cp) }>
-		if directoryWritesAllowed(ctx) {
+	<li class={ "list-row", templ.KV("list-row--selectable", selectionAllowed(ctx)), templ.KV("list-row--disabled", !cp.Enabled) } data-search-item data-search-text={ computerSearchText(cp) }>
+		if selectionAllowed(ctx) {
 			<label class="list-row__check-wrap" aria-label={ "Select " + cp.CN() }>
 				<input
 					type="checkbox"

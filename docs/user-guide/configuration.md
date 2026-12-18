@@ -51,7 +51,40 @@ Set `LDAP_READ_ONLY_MODE=true` or pass `--read-only-mode` to disable LDAP writes
 users with write access in the directory. The default is `false`.
 
 The app hides LDAP write controls and rejects requests to its LDAP write routes with HTTP 403. Sign-in, browsing,
-searching, and personal pins stay available. This setting works with either service-account configuration.
+searching, personal pins and the CSV export stay available; the list pages keep their row selection, with export as
+its only action. This setting works with either service-account configuration.
+
+### CSV Export
+
+Every signed-in user can download the users, groups, and computers lists as CSV. Set `DISABLE_EXPORT=true` or pass
+`--disable-export` to turn the export off; the default is `false`. When it is off, the list pages show no export
+controls and the export routes answer HTTP 403.
+
+The export reads the signed-in user's own directory view, like every page, so the file never holds an entry or a group
+membership that user cannot read. Two controls produce a file:
+
+- **Export CSV** in the header of the list view downloads the rows the list shows: its filters and the text typed into
+  the filter field. Its address is `/export/users.csv`, `/export/groups.csv` or `/export/computers.csv` with the
+  list's query parameters, plus `q` for the typed text.
+- **Export selected** in the selection bar downloads the selected rows. Selected entries that no longer exist or that
+  the user may not read are left out, and the bar says how many. A selection must fit the server's 4 KiB request
+  limit, which holds a few dozen entries depending on the length of their DNs; for more, the bar points to the filter
+  export.
+
+The columns are fixed. Users: name, username, display name, email, title, department, description, enabled, last
+logon (UTC, RFC 3339), member of, DN. Groups: name, description, member count, member of, DN. Computers: name, account
+name, DNS host name, operating system, OS version, description, enabled, last logon, member of, DN. Group DNs in
+"member of" are separated by `;`. The file is UTF-8 with a byte order mark, and every field is quoted. Text that starts
+with `=`, `+`, `-`, `@`, a tab or a line break, after any spaces and double quotes, gets an apostrophe right before that
+character so that spreadsheets show it as text. This applies in every column, at the start of a cell and after a `;` or
+a line break inside it: a spreadsheet whose list separator is `;` (Excel in a German locale) may split the file at every
+`;` and line break, inside quotes too, so text after either can become a cell of its own. A comma is left alone, because
+a spreadsheet that splits at commas keeps a quoted field whole; `50,-` and a DN with an escaped comma stay exact. The
+cost: a value or DN that holds a `;` or a line break followed by such a character (`cn=a\;=b,...`) is exported with the
+apostrophe and no longer matches the directory character for character.
+
+Each export writes one log line at info level with the user's DN, the list type, the row count, the number of left-out
+entries and the names of the filters used. It records no filter values and no exported data.
 
 ### LDAP Server URI Format
 

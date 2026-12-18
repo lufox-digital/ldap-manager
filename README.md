@@ -24,6 +24,7 @@ Supports both Active Directory and OpenLDAP with per-user credential binding.
 ## Features
 
 - Browse, search, and filter users, groups, and computers
+- Export a filtered list or a selection of users, groups, or computers as CSV
 - View and edit user details, group memberships, and attributes
 - Per-user LDAP credential binding (no shared admin account required)
 - Active Directory and OpenLDAP support with automatic detection
@@ -141,6 +142,7 @@ the full list.
 | `LDAP_IS_AD`             | `--active-directory`  | `false`                             | Enable Active Directory mode                               |
 | `LDAP_READONLY_USER`     | `--readonly-user`     |                                     | Service account DN for background cache                    |
 | `LDAP_READ_ONLY_MODE`    | `--read-only-mode`    | `false`                             | Disable all LDAP writes through the web app                |
+| `DISABLE_EXPORT`         | `--disable-export`    | `false`                             | Turn off the CSV export of the list pages                  |
 | `LDAP_READONLY_PASSWORD` | `--readonly-password` |                                     | Service account password                                   |
 | `LDAP_ADMIN_GROUP`       | `--admin-group`       |                                     | Group DN whose members may view the password-expiry roster |
 | `LDAP_TLS_SKIP_VERIFY`   | `--tls-skip-verify`   | `false`                             | Skip TLS certificate verification                          |

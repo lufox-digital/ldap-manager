@@ -77,19 +77,15 @@ func (a *App) handleUsersV2(c fiber.Ctx) error {
 		return res
 	}
 
-	showDisabled := c.Query("show-disabled") == "1"
-	ouFilter := c.Query("ou")
-	lastLogon := c.Query("last-logon")
-	memberOf := c.Query("memberOf")
+	filters := userFiltersFrom(c)
+	showDisabled, ouFilter, lastLogon, memberOf := filters.showDisabled, filters.ou, filters.lastLogon, filters.memberOf
 
 	dir := viewerDirectoryFor(c)
 	all := dir.FindUsers(showDisabled)
 
 	ous := distinctImmediateOUsFromUsers(all)
 
-	users := filterUsersByOU(all, ouFilter)
-	users = filterUsersByLastLogon(users, lastLogon)
-	users = filterUsersByMemberOf(users, memberOf, dir)
+	users := filters.apply(dir, all)
 
 	currentView := pickView(c)
 

@@ -36,9 +36,15 @@ templ GroupsListV2(groups []ldap.Group, ouFilter, memberDN, memberCN string, ous
 		<main
 			id="main-content"
 			class="list-page"
-			if directoryWritesAllowed(ctx) {
+			if selectionAllowed(ctx) {
 				data-bulk-scope="groups"
 				data-csrf={ csrfToken }
+			}
+			if directoryWritesAllowed(ctx) {
+				data-bulk-writes
+			}
+			if exportAllowed(ctx) {
+				data-bulk-export={ exportLimitAttr(ctx) }
 			}
 		>
 			<header class="list-page__head">
@@ -47,12 +53,15 @@ templ GroupsListV2(groups []ldap.Group, ouFilter, memberDN, memberCN string, ous
 					<p class="list-page__count">{ fmt.Sprintf("%d", len(groups)) } groups</p>
 				</div>
 				<div class="list-page__head-controls">
+					if exportAllowed(ctx) {
+						@exportLink("/export/groups.csv", GroupsFilterQS(ouFilter, memberDN), "groups")
+					}
 					@listGraphToggle("/groups", currentView, GroupsFilterQS(ouFilter, memberDN))
 				</div>
 			</header>
 			@listFlashes(flashes)
 			<div class="list-page__filters" data-search-filter>
-				if directoryWritesAllowed(ctx) {
+				if selectionAllowed(ctx) {
 					<label class="list-page__select-all" title="Select all groups currently visible in the list (after filtering)">
 						<input type="checkbox" data-select-all-visible aria-label="Select all visible groups"/>
 						<span>all</span>
@@ -111,8 +120,8 @@ templ GroupsListV2(groups []ldap.Group, ouFilter, memberDN, memberCN string, ous
 }
 
 templ groupRowV2(g ldap.Group) {
-	<li class={ "list-row", templ.KV("list-row--selectable", directoryWritesAllowed(ctx)) } data-search-item data-search-text={ groupSearchText(g) }>
-		if directoryWritesAllowed(ctx) {
+	<li class={ "list-row", templ.KV("list-row--selectable", selectionAllowed(ctx)) } data-search-item data-search-text={ groupSearchText(g) }>
+		if selectionAllowed(ctx) {
 			<label class="list-row__check-wrap" aria-label={ "Select " + g.CN() }>
 				<input
 					type="checkbox"

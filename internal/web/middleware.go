@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"errors"
 
 	"github.com/gofiber/fiber/v3"
@@ -61,15 +62,26 @@ func (a *App) RequireAuth() fiber.Handler {
 		// Each page holds what this user's bind reads, so no shared cache may
 		// store it. A handler can set its own private caching.
 		c.Set(fiber.HeaderCacheControl, "private, no-store")
-		if a.readOnlyMode {
-			c.SetContext(templates.WithReadOnlyMode(c.Context()))
-		}
-		if a.ldapConfig.IsActiveDirectory {
-			c.SetContext(templates.WithActiveDirectory(c.Context()))
-		}
+		c.SetContext(a.featureContext(c.Context()))
 
 		return c.Next()
 	}
+}
+
+// featureContext marks the switches the templates read: read-only mode,
+// the CSV export and Active Directory.
+func (a *App) featureContext(ctx context.Context) context.Context {
+	if a.readOnlyMode {
+		ctx = templates.WithReadOnlyMode(ctx)
+	}
+	if !a.exportDisabled {
+		ctx = templates.WithExport(ctx, bodyLimit)
+	}
+	if a.ldapConfig.IsActiveDirectory {
+		ctx = templates.WithActiveDirectory(ctx)
+	}
+
+	return ctx
 }
 
 // failViewerDirectory handles a failed directory read with the user's own

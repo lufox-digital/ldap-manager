@@ -1,6 +1,7 @@
 package ldap_cache
 
 import (
+	"slices"
 	"testing"
 
 	ldap "github.com/netresearch/simple-ldap-go"
@@ -246,5 +247,33 @@ func TestMemberGroupDNs(t *testing.T) {
 
 	if got := MemberGroupDNs(mlWs01DN, nil, groups); len(got) != 0 {
 		t.Errorf("entry named nowhere: got %v, want none", got)
+	}
+}
+
+// TestMemberGroupLookup pins that the indexed lookup answers exactly what
+// MemberGroupDNs answers, in the same order, for every kind of entry.
+func TestMemberGroupLookup(t *testing.T) {
+	groups := []ldap.Group{
+		newGroupWithDN(mlDevelopersDN, "developers", []string{mlJdoeDN}),
+		newGroupWithDN(mlAdminsDN, "admins", []string{mlAdminDN, mlJdoeDN}),
+		newGroupWithDN("cn=ops,ou=Groups,dc=example,dc=local", "ops", []string{mlJdoeDN}),
+	}
+	lookup := NewMemberGroupLookup(groups)
+
+	for _, tc := range []struct {
+		dn       string
+		memberOf []string
+	}{
+		{dn: mlJdoeDN, memberOf: []string{"cn=everyone,ou=Groups,dc=example,dc=local", mlDevelopersDN}},
+		{dn: mlAdminDN},
+		{dn: mlWs01DN},
+		{dn: mlWs01DN, memberOf: []string{mlAdminsDN}},
+	} {
+		want := MemberGroupDNs(tc.dn, tc.memberOf, groups)
+		got := lookup.GroupDNs(tc.dn, tc.memberOf)
+
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: lookup gave %v, MemberGroupDNs gave %v", tc.dn, got, want)
+		}
 	}
 }

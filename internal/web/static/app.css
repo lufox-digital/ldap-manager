@@ -1199,6 +1199,33 @@ a.home__quick-card:focus-visible .home__quick-card-arrow {
     flex-wrap: wrap;
 }
 
+/* "Export CSV" link in the list header (issue #755): a control-sized
+   chip beside the List | Table | Graph toggle. */
+.list-page__export {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--density-touch-size);
+    padding: 0 0.875rem;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    color: var(--fg-muted);
+    background: var(--bg);
+    font-size: 0.875rem;
+    text-decoration: none;
+    white-space: nowrap;
+}
+
+.list-page__export:hover,
+.list-page__export:focus-visible {
+    color: var(--fg);
+    border-color: var(--border-strong);
+}
+
+.list-page__export:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+}
+
 .list-page__title {
     font-size: 1.5rem;
     font-weight: 600;
@@ -2508,6 +2535,34 @@ input[type="search"].drawer__group-search-input {
 .bulk-bar__cancel:hover,
 .bulk-bar__cancel:focus-visible {
     border-color: var(--border-strong);
+}
+
+/* Export is disabled while the selection does not fit the request body
+   limit; the status line next to it says why (issue #755). */
+.bulk-bar__action:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+}
+
+.bulk-bar__status {
+    flex-basis: 100%;
+    font-size: 0.8125rem;
+    text-align: center;
+}
+
+/* An empty status line takes no room, but stays in the accessibility
+   tree: a live region created or shown together with its text is often
+   not announced. Same rules as .sr-only. */
+.bulk-bar__status:empty {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
 }
 
 /* ───────────────────── drawer inline edit (Phase 2) ───────────────────── */
