@@ -136,19 +136,23 @@ func TestCSVSafeCell(t *testing.T) {
 		assert.Equal(t, "'"+in, csvSafeCell(in), "%q starts like a formula", in)
 	}
 
-	for _, in := range []string{"", "plain", "Jürgen Müller", "a=b", "x; y", "a,b", "'quoted"} {
+	for _, in := range []string{
+		"", "plain", "Jürgen Müller", "a=b", "x; y", "a,b", "'quoted",
+		// A comma never splits a quoted field, so text after it is left.
+		"Pauschale 50,-", "x,=1", "x,  -1", `cn=a\, -b,dc=test`,
+	} {
 		assert.Equal(t, in, csvSafeCell(in), "%q is left as it is", in)
 	}
 
-	// Text after a separator, and spaces before the formula character: a
+	// Text after a ";", and spaces before the formula character: a
 	// spreadsheet that trims spaces would otherwise see the formula. The
 	// apostrophe goes right before it, so a trimmed cell starts with it.
 	for in, want := range map[string]string{
-		" =y":            " '=y",
-		"x; =y":          "x; '=y",
-		"x,  -1":         "x,  '-1",
-		"x;=y":           "x;'=y",
-		"Pauschale 50,-": "Pauschale 50,'-",
+		" =y":      " '=y",
+		"x; =y":    "x; '=y",
+		"x;  -1":   "x;  '-1",
+		"x;=y":     "x;'=y",
+		"=1;=2,+3": "'=1;'=2,+3",
 	} {
 		assert.Equal(t, want, csvSafeCell(in), "%q", in)
 	}
@@ -443,31 +447,41 @@ func TestExport_SelectionNeedsCSRFToken(t *testing.T) {
 	assert.True(t, strings.HasPrefix(body, "\uFEFF"))
 }
 
-// TestWriteExportCSV_NoFormulaAfterSeparator reads the export the way a
-// spreadsheet in a ";" or "," locale may: split at every separator,
-// quotes or not. No piece may start with a formula character, so a value
-// such as "x;=1+1;" cannot become a cell of its own that holds a formula.
+// TestWriteExportCSV_NoFormulaAfterSeparator reads the export the two
+// ways a spreadsheet may: as a comma-separated file that honours the
+// quotes, and the way a ";" locale reads it, split at every ";" regardless
+// of the quotes. In neither may a cell start (after spaces and the quote)
+// with a formula character, so a value such as "x;=1+1;" cannot become a
+// cell of its own that holds a formula.
 func TestWriteExportCSV_NoFormulaAfterSeparator(t *testing.T) {
 	t.Parallel()
 
 	columns := []exportColumn[string]{{"Value", func(r string) []string { return []string{r} }}}
 	values := []string{
-		"x;=1+1;", "x,=1+1", "a;+1", "a;-1", "a;@SUM(A1)", "a;\tx", "a;\rx", "a;\nx",
-		"a,\uFF1D1", "=1;=2,+3", "x;;=y", "x; =1+1", "a,  -1", " =y",
+		"x;=1+1;", "a;+1", "a;-1", "a;@SUM(A1)", "a;\tx", "a;\rx", "a;\nx",
+		"a;\uFF1D1", "=1;=2,+3", "x;;=y", "x; =1+1", "a;  -1", " =y",
+		`cn=a\;=b,dc=test`,
 	}
 
 	var buf bytes.Buffer
 	writeExportCSV(&buf, columns, values)
 
+	startsLikeFormula := func(cell string) bool {
+		r, _ := utf8.DecodeRuneInString(strings.TrimLeft(cell, "\" "))
+
+		return strings.ContainsRune("=+-@\t\r\n\uFF1D\uFF0B\uFF0D\uFF20", r)
+	}
+
+	_, records := readExport(t, buf.String())
+	for _, rec := range records {
+		for _, cell := range rec {
+			assert.False(t, startsLikeFormula(cell), "comma reader: cell %q starts like a formula", cell)
+		}
+	}
+
 	for _, line := range strings.Split(strings.TrimPrefix(buf.String(), "\uFEFF"), "\r\n") {
-		for _, cell := range strings.FieldsFunc(line, func(r rune) bool { return r == ';' || r == ',' }) {
-			cell = strings.TrimLeft(cell, "\" ")
-			if cell == "" {
-				continue
-			}
-			r, _ := utf8.DecodeRuneInString(cell)
-			assert.NotContains(t, "=+-@\t\r\n\uFF1D\uFF0B\uFF0D\uFF20", string(r),
-				"cell %q of line %q starts like a formula", cell, line)
+		for _, cell := range strings.Split(line, ";") {
+			assert.False(t, startsLikeFormula(cell), "\";\" reader: cell %q of line %q starts like a formula", cell, line)
 		}
 	}
 }
@@ -531,28 +545,30 @@ func TestExportUserByDN_LeavesOutComputerAccounts(t *testing.T) {
 	assert.False(t, ok)
 }
 
-// TestWriteExportCSV_DNColumnsStayExact pins that the DN and "Member of"
-// columns are neutralised only at the start of the cell: a DN may hold an
-// escaped comma followed by "-" or "=", and an apostrophe there would make
-// the exported DN differ from the directory's.
-func TestWriteExportCSV_DNColumnsStayExact(t *testing.T) {
+// TestWriteExportCSV_DNColumns pins that the DN and "Member of" columns
+// get the same guard as every other column: a DN with an escaped comma
+// stays exact, and one with an escaped ";" followed by a formula character
+// is neutralised, because a ";" locale splits there.
+func TestWriteExportCSV_DNColumns(t *testing.T) {
 	t.Parallel()
 
-	const dn = `cn=Pauschale 50\,-,ou=people,dc=test,dc=local`
-	const group = `cn=a\,=b,ou=groups,dc=test,dc=local`
+	const commaDN = `cn=Pauschale 50\,-,ou=people,dc=test,dc=local`
+	const spaceDN = `cn=a\, -b,ou=people,dc=test,dc=local`
+	const semiDN = `cn=a\;=b,ou=groups,dc=test,dc=local`
 	columns := []exportColumn[[]string]{
 		{colMemberOf, func(r []string) []string { return r[1:] }},
 		{colDN, func(r []string) []string { return r[:1] }},
-		{"Description", func(r []string) []string { return r[:1] }},
 	}
 
 	var buf bytes.Buffer
-	writeExportCSV(&buf, columns, [][]string{{dn, group, dn}, {"=x", "-y"}})
+	writeExportCSV(&buf, columns, [][]string{{commaDN, spaceDN}, {semiDN, semiDN}, {"=x", "-y"}})
 
 	_, records := readExport(t, buf.String())
-	require.Len(t, records, 2)
-	assert.Equal(t, []string{group + "; " + dn, dn, `cn=Pauschale 50\,'-,ou=people,dc=test,dc=local`}, records[0])
-	assert.Equal(t, []string{"'-y", "'=x", "'=x"}, records[1], "the start of a DN cell is still neutralised")
+	require.Len(t, records, 3)
+	assert.Equal(t, []string{spaceDN, commaDN}, records[0], "an escaped comma stays exact")
+	assert.Equal(t, []string{`cn=a\;'=b,ou=groups,dc=test,dc=local`, `cn=a\;'=b,ou=groups,dc=test,dc=local`}, records[1],
+		"an escaped \";\" followed by a formula character is neutralised")
+	assert.Equal(t, []string{"'-y", "'=x"}, records[2])
 }
 
 // TestExport_SelectedDNStaysExact exports a user whose DN holds an escaped
@@ -566,5 +582,5 @@ func TestExport_SelectedDNStaysExact(t *testing.T) {
 	resp, body := postExport(t, app, "/export/users.csv", cookies, url.Values{"target_dn": {dn}})
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	assert.Equal(t, []string{dn}, exportColumnValues(t, body, "DN"))
-	assert.Equal(t, []string{"Pauschale 50,'-"}, exportColumnValues(t, body, "Name"), "other columns keep the guard")
+	assert.Equal(t, []string{"Pauschale 50,-"}, exportColumnValues(t, body, "Name"), "a comma is never neutralised")
 }

@@ -6,7 +6,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/gofiber/fiber/v3"
 	ldap "github.com/netresearch/simple-ldap-go"
@@ -19,8 +18,7 @@ import (
 // colMemberOf heads the group-membership column of every export.
 const colMemberOf = "Member of"
 
-// colDN is the column of the entry's DN. It and colMemberOf hold DNs, which
-// the export keeps exact (see csvSafeStart).
+// colDN is the column of the entry's DN.
 const colDN = "DN"
 
 // exportOmittedHeader carries, on a selection export, how many of the
@@ -240,9 +238,8 @@ func selectByDN[T any](dir *ldap_cache.Manager, dns []string, byDN func(*ldap_ca
 // comma, quote or line break. Excel in a locale whose list separator is ";"
 // splits an unquoted field at a semicolon, so a value like "x;=cmd()" would
 // start a new cell with a formula. Here every field is quoted, and text
-// that starts like a formula, at the start of a field or after a ";" or ","
-// within it, is neutralised (see csvSafeCell). The DN and "Member of"
-// columns are neutralised at their start only (see csvSafeStart).
+// that starts like a formula, at the start of a field or after a ";"
+// within it, is neutralised (see csvSafeCell).
 func writeExportCSV[T any](buf *bytes.Buffer, columns []exportColumn[T], rows []T) {
 	buf.WriteString("\uFEFF")
 
@@ -255,12 +252,7 @@ func writeExportCSV[T any](buf *bytes.Buffer, columns []exportColumn[T], rows []
 
 	for _, row := range rows {
 		for i, col := range columns {
-			cell := strings.Join(col.Values(row), "; ")
-			if col.Label == colDN || col.Label == colMemberOf {
-				record[i] = csvSafeStart(cell)
-			} else {
-				record[i] = csvSafeCell(cell)
-			}
+			record[i] = csvSafeCell(strings.Join(col.Values(row), "; "))
 		}
 
 		writeCSVRecord(buf, record)
@@ -285,11 +277,17 @@ func writeCSVRecord(buf *bytes.Buffer, fields []string) {
 // (OWASP, CSV injection): text starting with =, +, - or @ (also their
 // full-width forms, which some spreadsheets fold), a tab or a line break.
 // It puts an apostrophe, which makes the spreadsheet show the value as
-// text, before such text at the start of the cell and after every ";" or
-// ",": a spreadsheet that splits at that separator regardless of the
-// quotes would otherwise start a new cell with a formula there. Spaces
-// before the formula character are skipped, and the apostrophe goes right
-// before it, so a spreadsheet that trims the cell still sees it first.
+// text, right before such a character at the start of the cell and after
+// every ";", skipping spaces in both places.
+//
+// Every field of the file is quoted. A spreadsheet that splits at ","
+// keeps a quoted field whole, so a comma inside it never starts a cell.
+// A spreadsheet whose list separator is ";" (Excel in a German locale)
+// reads a comma-separated file as one column and splits it at every ";",
+// quoted or not, so text after a ";" can become a cell of its own. The
+// guard therefore applies after ";" only, and to every column, DNs
+// included: a value holding ";" followed by a formula character is
+// changed, a comma is never.
 func csvSafeCell(s string) string {
 	var b strings.Builder
 
@@ -305,31 +303,12 @@ func csvSafeCell(s string) string {
 
 		b.WriteRune(r)
 
-		if r == ';' || r == ',' {
+		if r == ';' {
 			cellStart = true
 		}
 	}
 
 	return b.String()
-}
-
-// csvSafeStart neutralises a formula at the start of the cell only. The
-// DN and "Member of" columns use it: a DN may hold an escaped comma
-// followed by "-" or "=", and must stay exactly as the directory has it.
-func csvSafeStart(s string) string {
-	if isFormulaRune(firstNonSpace(s)) {
-		return "'" + s
-	}
-
-	return s
-}
-
-// firstNonSpace returns the first rune of s that is not a space, or
-// utf8.RuneError for an empty or all-space s.
-func firstNonSpace(s string) rune {
-	r, _ := utf8.DecodeRuneInString(strings.TrimLeft(s, " "))
-
-	return r
 }
 
 // isFormulaRune reports whether a cell starting with r is read as a
