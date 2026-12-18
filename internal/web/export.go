@@ -277,23 +277,27 @@ func writeCSVRecord(buf *bytes.Buffer, fields []string) {
 // (OWASP, CSV injection): text starting with =, +, - or @ (also their
 // full-width forms, which some spreadsheets fold), a tab or a line break.
 // It puts an apostrophe, which makes the spreadsheet show the value as
-// text, right before such a character at the start of the cell and after
-// every ";", skipping spaces in both places.
+// text, right before such a character at the start of the value and at
+// every place where a reader that ignores the quotes starts a new cell,
+// skipping spaces in both places.
 //
 // Every field of the file is quoted. A spreadsheet that splits at ","
 // keeps a quoted field whole, so a comma inside it never starts a cell.
 // A spreadsheet whose list separator is ";" (Excel in a German locale)
-// reads a comma-separated file as one column and splits it at every ";",
-// quoted or not, so text after a ";" can become a cell of its own. The
-// guard therefore applies after ";" only, and to every column, DNs
-// included: a value holding ";" followed by a formula character is
-// changed, a comma is never.
+// may read a comma-separated file ignoring the quotes. Such a reader has
+// exactly two delimiters: ";" between cells and the line break (CR, LF)
+// between rows, so text after either one can become a cell of its own.
+// These are the only places the guard applies inside a value; it applies
+// to every column, DNs included. A value holding ";" or a line break
+// followed by a formula character is changed, a comma is never. A
+// delimiter after another delimiter (the LF of CRLF, ";" then a line
+// break) gets no apostrophe of its own: it only ends an empty cell.
 func csvSafeCell(s string) string {
 	var b strings.Builder
 
 	cellStart := true
-	for _, r := range s {
-		if cellStart && r != ' ' {
+	for i, r := range s {
+		if cellStart && r != ' ' && (i == 0 || !isQuoteBlindDelimiter(r)) {
 			if isFormulaRune(r) {
 				b.WriteByte('\'')
 			}
@@ -303,12 +307,18 @@ func csvSafeCell(s string) string {
 
 		b.WriteRune(r)
 
-		if r == ';' {
+		if isQuoteBlindDelimiter(r) {
 			cellStart = true
 		}
 	}
 
 	return b.String()
+}
+
+// isQuoteBlindDelimiter reports whether r ends a cell for a ";" reader
+// that ignores the quotes: ";" ends a cell, CR and LF end the row.
+func isQuoteBlindDelimiter(r rune) bool {
+	return r == ';' || r == '\r' || r == '\n'
 }
 
 // isFormulaRune reports whether a cell starting with r is read as a

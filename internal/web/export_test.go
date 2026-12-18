@@ -153,6 +153,12 @@ func TestCSVSafeCell(t *testing.T) {
 		"x;  -1":   "x;  '-1",
 		"x;=y":     "x;'=y",
 		"=1;=2,+3": "'=1;'=2,+3",
+		// A line break ends the row for a reader that ignores the quotes,
+		// so the next line starts a cell too.
+		"line1\n=cmd()":    "line1\n'=cmd()",
+		"line1\r\n =cmd()": "line1\r\n '=cmd()",
+		"x;\n-1":           "x;\n'-1",
+		"line1\nline2":     "line1\nline2",
 	} {
 		assert.Equal(t, want, csvSafeCell(in), "%q", in)
 	}
@@ -449,10 +455,10 @@ func TestExport_SelectionNeedsCSRFToken(t *testing.T) {
 
 // TestWriteExportCSV_NoFormulaAfterSeparator reads the export the two
 // ways a spreadsheet may: as a comma-separated file that honours the
-// quotes, and the way a ";" locale reads it, split at every ";" regardless
-// of the quotes. In neither may a cell start (after spaces and the quote)
-// with a formula character, so a value such as "x;=1+1;" cannot become a
-// cell of its own that holds a formula.
+// quotes, and the way a ";" locale reads it, ignoring the quotes and
+// cutting at every ";" and line break. In neither may a cell start (after
+// spaces and the quote) with a formula character, so a value such as
+// "x;=1+1;" or "x\n=cmd()" cannot become a cell that holds a formula.
 func TestWriteExportCSV_NoFormulaAfterSeparator(t *testing.T) {
 	t.Parallel()
 
@@ -460,7 +466,7 @@ func TestWriteExportCSV_NoFormulaAfterSeparator(t *testing.T) {
 	values := []string{
 		"x;=1+1;", "a;+1", "a;-1", "a;@SUM(A1)", "a;\tx", "a;\rx", "a;\nx",
 		"a;\uFF1D1", "=1;=2,+3", "x;;=y", "x; =1+1", "a;  -1", " =y",
-		`cn=a\;=b,dc=test`,
+		`cn=a\;=b,dc=test`, "line1\n=cmd()", "line1\r\n =cmd()", "x;\r+1",
 	}
 
 	var buf bytes.Buffer
@@ -479,10 +485,9 @@ func TestWriteExportCSV_NoFormulaAfterSeparator(t *testing.T) {
 		}
 	}
 
-	for _, line := range strings.Split(strings.TrimPrefix(buf.String(), "\uFEFF"), "\r\n") {
-		for _, cell := range strings.Split(line, ";") {
-			assert.False(t, startsLikeFormula(cell), "\";\" reader: cell %q of line %q starts like a formula", cell, line)
-		}
+	semicolonReader := func(r rune) bool { return r == ';' || r == '\r' || r == '\n' }
+	for _, cell := range strings.FieldsFunc(strings.TrimPrefix(buf.String(), "\uFEFF"), semicolonReader) {
+		assert.False(t, startsLikeFormula(cell), "\";\" reader: cell %q starts like a formula", cell)
 	}
 }
 
