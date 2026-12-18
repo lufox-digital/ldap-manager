@@ -11,7 +11,8 @@ package web
 //   - the viewer reads the default public attributes and, on every entry,
 //     the ppolicy operational attributes,
 //   - except on cn=shy, whose lock and failure attributes only the service
-//     reader reads, and on the policy cn=secret, which only it reads.
+//     reader reads, on the policy cn=secret, which only it reads, and on the
+//     policy cn=hiddenlockout, whose pwdLockout only it reads.
 
 import (
 	"context"
@@ -43,6 +44,9 @@ const (
 	secViewerPass = "pw-viewer"
 	secPolicyDNIT = "cn=lockout,ou=policies," + secBaseDN
 	secSecretDN   = "cn=secret,ou=policies," + secBaseDN
+	secNoDurDN    = "cn=nodur,ou=policies," + secBaseDN
+	secZeroDurDN  = "cn=zerodur,ou=policies," + secBaseDN
+	secHiddenDN   = "cn=hiddenlockout,ou=policies," + secBaseDN
 	permanentLock = "000001010000Z"
 )
 
@@ -128,8 +132,9 @@ func configurePpolicy(t *testing.T, env *ldapIntegrationEnv) {
 		"{0}to dn.exact=\"" + secUser("shy") + "\" attrs=pwdAccountLockedTime,pwdFailureTime" +
 			" by dn.exact=\"" + secReaderDN + "\" read by * none",
 		"{1}to dn.exact=\"" + secSecretDN + "\" by dn.exact=\"" + secReaderDN + "\" read by * none",
-		"{2}to dn.subtree=\"ou=policies," + secBaseDN + "\" by * read",
-		"{3}to attrs=" + opAttrs + " by dn.exact=\"" + secReaderDN + "\" read by users read by * none",
+		"{2}to dn.exact=\"" + secHiddenDN + "\" attrs=pwdLockout by dn.exact=\"" + secReaderDN + "\" read by * none",
+		"{3}to dn.subtree=\"ou=policies," + secBaseDN + "\" by * read",
+		"{4}to attrs=" + opAttrs + " by dn.exact=\"" + secReaderDN + "\" read by users read by * none",
 	})
 	require.NoError(t, cfg.Modify(acl), "install the access rules")
 }
@@ -150,19 +155,27 @@ func seedPpolicyDirectory(t *testing.T, env *ldapIntegrationEnv) {
 	for _, p := range []struct{ dn, cn, lockout, duration string }{
 		{secPolicyDNIT, "lockout", "TRUE", "3600"},
 		{secSecretDN, "secret", "TRUE", "3600"},
+		{secNoDurDN, "nodur", "TRUE", ""},
+		{secZeroDurDN, "zerodur", "TRUE", "0"},
+		{secHiddenDN, "hiddenlockout", "TRUE", "3600"},
 	} {
 		add := goldap.NewAddRequest(p.dn, nil)
 		add.Attribute("objectClass", []string{"top", "device", "pwdPolicy"})
 		add.Attribute("cn", []string{p.cn})
 		add.Attribute("pwdAttribute", []string{"2.5.4.35"})
 		add.Attribute("pwdLockout", []string{p.lockout})
-		add.Attribute("pwdLockoutDuration", []string{p.duration})
+
+		if p.duration != "" {
+			add.Attribute("pwdLockoutDuration", []string{p.duration})
+		}
+
 		add.Attribute("pwdMaxFailure", []string{"5"})
 		add.Attribute("pwdMaxAge", []string{"7776000"})
 		require.NoError(t, l.Add(add))
 	}
 
-	for _, cn := range []string{"viewer", "locked", "expired", "permanent", "unlocked", "shy", "secretpolicy", "implicit"} {
+	for _, cn := range []string{"viewer", "locked", "expired", "permanent", "unlocked", "shy", "secretpolicy", "implicit",
+		"future", "futurezero", "nodur", "zerodur", "hiddenflag"} {
 		add := goldap.NewAddRequest(secUser(cn), nil)
 		add.Attribute("objectClass", []string{"inetOrgPerson", "organizationalPerson", "person", "top"})
 		add.Attribute("cn", []string{cn})
@@ -178,6 +191,11 @@ func seedPpolicyDirectory(t *testing.T, env *ldapIntegrationEnv) {
 	}
 
 	setOp(t, l, secUser("secretpolicy"), "pwdPolicySubentry", secSecretDN)
+	setOp(t, l, secUser("future"), "pwdPolicySubentry", secPolicyDNIT)
+	setOp(t, l, secUser("futurezero"), "pwdPolicySubentry", secZeroDurDN)
+	setOp(t, l, secUser("nodur"), "pwdPolicySubentry", secNoDurDN)
+	setOp(t, l, secUser("zerodur"), "pwdPolicySubentry", secZeroDurDN)
+	setOp(t, l, secUser("hiddenflag"), "pwdPolicySubentry", secHiddenDN)
 
 	// A password change by the user records pwdChangedTime.
 	for _, cn := range []string{"unlocked", "locked"} {
@@ -196,6 +214,11 @@ func seedPpolicyDirectory(t *testing.T, env *ldapIntegrationEnv) {
 	setOp(t, l, secUser("shy"), "pwdAccountLockedTime", stamp(now.Add(-time.Minute)))
 	setOp(t, l, secUser("secretpolicy"), "pwdAccountLockedTime", stamp(now.Add(-time.Minute)))
 	setOp(t, l, secUser("implicit"), "pwdAccountLockedTime", stamp(now.Add(-time.Minute)))
+	setOp(t, l, secUser("future"), "pwdAccountLockedTime", stamp(now.Add(2*time.Hour)))
+	setOp(t, l, secUser("futurezero"), "pwdAccountLockedTime", stamp(now.Add(2*time.Hour)))
+	setOp(t, l, secUser("nodur"), "pwdAccountLockedTime", stamp(now.Add(-24*time.Hour)))
+	setOp(t, l, secUser("zerodur"), "pwdAccountLockedTime", stamp(now.Add(-24*time.Hour)))
+	setOp(t, l, secUser("hiddenflag"), "pwdAccountLockedTime", stamp(now.Add(-time.Minute)))
 }
 
 // setOp writes an operational attribute as the root DN.
@@ -310,6 +333,34 @@ func TestAccountSecurity_PpolicyIntegration(t *testing.T) {
 		text := section("implicit")
 		assert.Contains(t, text, "Locked Unknown")
 		assert.NotContains(t, text, "Locked Yes")
+	})
+
+	// slapd 2.6.15 account_locked(): a stamp in the future is "not yet in effect"
+	// and returns before pwdLockoutDuration is looked at, with duration or without.
+	t.Run("future stamp is not a lock yet", func(t *testing.T) {
+		for _, cn := range []string{"future", "futurezero"} {
+			text := section(cn)
+			assert.Contains(t, text, "Locked No", cn)
+			assert.Contains(t, text, "A lock starts at", cn)
+			assert.NotContains(t, text, "Locked Yes", cn)
+		}
+	})
+
+	// An absent pwdLockoutDuration means the same as 0 (slapo-ppolicy(5)): the
+	// lock lasts until an administrator removes it.
+	t.Run("absent or zero duration locks until an administrator acts", func(t *testing.T) {
+		for _, cn := range []string{"nodur", "zerodur"} {
+			assert.Contains(t, section(cn), "Locked Yes", cn)
+		}
+	})
+
+	// slapd reads an absent pwdLockout as FALSE, so a hidden one must not read
+	// as "the policy does not enforce lockout".
+	t.Run("hidden pwdLockout reads unknown", func(t *testing.T) {
+		text := section("hiddenflag")
+		assert.Contains(t, text, "Locked Unknown")
+		assert.Contains(t, text, "pwdLockout of the password policy is not readable")
+		assert.NotContains(t, text, "does not enforce lockout")
 	})
 
 	t.Run("header badge follows the live lock state", func(t *testing.T) {

@@ -64,14 +64,18 @@ type App struct {
 	// securityClient overrides the user-bound client that reads the account
 	// security section. Nil in production; tests inject a fake reader.
 	securityClient securityClient
-	sessionStore   *session.Store
-	templateCache  *TemplateCache
-	csrfHandler    fiber.Handler
-	fiber          *fiber.App
-	rateLimiter    *RateLimiter  // Rate limiter for authentication endpoints
-	stopCacheLog   chan struct{} // Stops periodicCacheLogging goroutine
-	pinnedStore    *PinnedStore  // Per-user pinned-items store (spec §6.5)
-	pinnedDB       *bolt.DB      // Underlying bbolt handle for pinnedStore (nil when in-memory)
+	// securityDial and securityTimeout replace the user-bound dial and the 6 s
+	// section deadline in tests.
+	securityDial    securityDialer
+	securityTimeout time.Duration
+	sessionStore    *session.Store
+	templateCache   *TemplateCache
+	csrfHandler     fiber.Handler
+	fiber           *fiber.App
+	rateLimiter     *RateLimiter  // Rate limiter for authentication endpoints
+	stopCacheLog    chan struct{} // Stops periodicCacheLogging goroutine
+	pinnedStore     *PinnedStore  // Per-user pinned-items store (spec §6.5)
+	pinnedDB        *bolt.DB      // Underlying bbolt handle for pinnedStore (nil when in-memory)
 }
 
 // pinnedStorePath returns the bbolt file path for the per-user pinned

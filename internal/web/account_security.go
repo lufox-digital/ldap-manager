@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"strconv"
 	"strings"
@@ -70,36 +71,96 @@ func (a *App) accountSecurityFor(c fiber.Ctx, userDN string) *templates.AccountS
 		return unknownSecurity("This entry lies outside the directory base this application reads.")
 	}
 
-	client, release, err := a.effectiveSecurityClient(c)
+	timeout := a.securityTimeout
+	if timeout <= 0 {
+		timeout = accountSecurityTimeout
+	}
+
+	// One deadline for the dial, the bind and every read.
+	ctx, cancel := context.WithTimeout(c.Context(), timeout)
+	defer cancel()
+
+	client, release, err := a.effectiveSecurityClient(ctx, c)
 	if err != nil {
 		log.Warn().Err(err).Msg("account security: no user-bound client")
+
+		if errors.Is(err, context.DeadlineExceeded) {
+			return unknownSecurity("The directory did not answer in time.")
+		}
 
 		return unknownSecurity("Your sign-in could not be used to read the directory just now.")
 	}
 	defer release()
 
-	ctx, cancel := context.WithTimeout(c.Context(), accountSecurityTimeout)
-	defer cancel()
-
 	return buildAccountSecurity(ctx, client, a.ldapConfig.IsActiveDirectory, userDN, time.Now())
 }
 
+// securityDialer opens a client bound with the signed-in user's credentials.
+type securityDialer func(dn, password string) (securityClient, func(), error)
+
 // effectiveSecurityClient returns the reader of the section and a function that
 // releases it: the injected test reader, else a client bound with the
-// signed-in user's own credentials.
-func (a *App) effectiveSecurityClient(c fiber.Ctx) (securityClient, func(), error) {
+// signed-in user's own credentials. The dial and bind have no context of their
+// own, so they run in a goroutine and give up with ctx; a client that arrives
+// late is closed there. The session is read before, in the request goroutine.
+func (a *App) effectiveSecurityClient(ctx context.Context, c fiber.Ctx) (securityClient, func(), error) {
 	if a.securityClient != nil {
 		return a.securityClient, func() {
 			// The injected reader holds no connection to release.
 		}, nil
 	}
 
-	client, err := a.getUserLDAP(c)
+	sess, err := a.sessionStore.Get(c)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("account security: session error: %w", err)
 	}
 
-	return client, func() { _ = client.Close() }, nil
+	dn, _ := sess.Get("dn").(string)
+	password, _ := sess.Get("password").(string)
+
+	sess.Release()
+
+	if dn == "" || password == "" {
+		return nil, nil, errors.New("account security: session has no credentials")
+	}
+
+	dial := a.securityDial
+	if dial == nil {
+		dial = func(dn, password string) (securityClient, func(), error) {
+			client, err := ldap.New(a.ldapConfig, dn, password, a.ldapOpts...)
+			if err != nil {
+				return nil, nil, err
+			}
+
+			return client, func() { _ = client.Close() }, nil
+		}
+	}
+
+	type dialed struct {
+		client  securityClient
+		release func()
+		err     error
+	}
+
+	done := make(chan dialed, 1)
+
+	go func() {
+		client, release, err := dial(dn, password)
+		done <- dialed{client, release, err}
+	}()
+
+	select {
+	case got := <-done:
+		return got.client, got.release, got.err
+	case <-ctx.Done():
+		go func() {
+			if late := <-done; late.release != nil {
+				late.release()
+			}
+		}()
+
+		return nil, nil, ctx.Err()
+	}
 }
 
 // buildAccountSecurity reads userDN with client and turns what the directory
@@ -365,6 +426,9 @@ type ppolicyPolicy struct {
 	lockout         bool
 	lockoutDuration time.Duration
 	maxAgeVisible   bool
+	// lockoutWhy is set when the lock settings cannot be established, in words
+	// for the user. The rest of the policy stays usable.
+	lockoutWhy string
 }
 
 // readPpolicy reads the policy entry named by the user. why is set when the
@@ -388,16 +452,42 @@ func readPpolicy(ctx context.Context, client securityClient, policyDN string) (p
 		return nil, "The attributes of the password policy are not readable with your account."
 	}
 
-	policy = &ppolicyPolicy{
-		lockout:       strings.EqualFold(entry.GetAttributeValue("pwdLockout"), "TRUE"),
-		maxAgeVisible: hasValue(entry, "pwdMaxAge"),
-	}
-
-	if seconds, convErr := strconv.ParseInt(entry.GetAttributeValue("pwdLockoutDuration"), 10, 64); convErr == nil && seconds > 0 {
-		policy.lockoutDuration = time.Duration(seconds) * time.Second
-	}
+	policy = &ppolicyPolicy{maxAgeVisible: hasValue(entry, "pwdMaxAge")}
+	policy.lockout, policy.lockoutDuration, policy.lockoutWhy = lockoutSettings(entry)
 
 	return policy, ""
+}
+
+// lockoutSettings reads pwdLockout and pwdLockoutDuration. An attribute the
+// bind may not read looks the same as an absent one, and for slapd an absent
+// pwdLockout means FALSE, so a missing pwdLockout cannot be told from a hidden
+// one and reads as unknown. An absent pwdLockoutDuration means 0, a lock until
+// an administrator removes it (slapo-ppolicy(5)); the same ambiguity remains
+// there and is documented. A value that is not a boolean or not a
+// non-negative number of seconds is unknown.
+func lockoutSettings(entry *goldap.Entry) (lockout bool, duration time.Duration, why string) {
+	switch strings.ToUpper(entry.GetAttributeValue("pwdLockout")) {
+	case "TRUE":
+		lockout = true
+	case "FALSE":
+		lockout = false
+	case "":
+		return false, 0, "pwdLockout of the password policy is not readable with your account."
+	default:
+		return false, 0, "pwdLockout of the password policy has a value this page cannot read."
+	}
+
+	raw := entry.GetAttributeValue("pwdLockoutDuration")
+	if raw == "" {
+		return lockout, 0, ""
+	}
+
+	seconds, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || seconds < 0 {
+		return false, 0, "pwdLockoutDuration of the password policy has a value this page cannot read."
+	}
+
+	return lockout, time.Duration(seconds) * time.Second, ""
 }
 
 // ppolicySecurity builds the rows from an OpenLDAP entry with the password
@@ -453,6 +543,8 @@ func ppolicyLockedRow(
 	switch {
 	case policy == nil:
 		return unknownRow(labelLocked, "A lock is "+recorded+". Whether it applies depends on the password policy. "+policyWhy)
+	case policy.lockoutWhy != "":
+		return unknownRow(labelLocked, "A lock is "+recorded+". Whether it applies depends on the password policy. "+policy.lockoutWhy)
 	case !policy.lockout:
 		return templates.AccountSecurityRow{
 			Label: labelLocked, Value: "No",

@@ -396,6 +396,18 @@ func TestAccountSecurityPpolicy_Lock(t *testing.T) {
 			policy: lockingPolicy("3600"), wantValue: "No",
 			wantDetail: "A lock starts at 2026-12-18 13:00 UTC.",
 		},
+		// slapd 2.6.15 account_locked(): a stamp in the future returns "not locked"
+		// before pwdLockoutDuration is looked at, so duration 0 changes nothing.
+		{
+			name: "future stamp with duration zero is not yet a lock", locked: ldapTime(securityNow.Add(time.Hour)),
+			policy: lockingPolicy("0"), wantValue: "No",
+			wantDetail: "A lock starts at 2026-12-18 13:00 UTC.",
+		},
+		{
+			name: "absent duration means until an administrator unlocks", locked: ldapTime(securityNow.Add(-24 * time.Hour)),
+			policy: map[string][]string{"pwdAttribute": {"2.5.4.35"}, "pwdLockout": {"TRUE"}}, wantValue: "Yes", wantLocked: true,
+			wantDetail: "Locked since 2026-12-17 12:00 UTC, until an administrator removes the lock.",
+		},
 		{
 			name: "a stamp without enforced lockout is no lock", locked: ldapTime(securityNow.Add(-time.Minute)),
 			policy:    map[string][]string{"pwdAttribute": {"2.5.4.35"}, "pwdLockout": {"FALSE"}, "pwdLockoutDuration": {"3600"}},
@@ -403,7 +415,7 @@ func TestAccountSecurityPpolicy_Lock(t *testing.T) {
 		},
 		{
 			name: "a permanent stamp without enforced lockout is no lock", locked: "000001010000Z",
-			policy:    map[string][]string{"pwdAttribute": {"2.5.4.35"}},
+			policy:    map[string][]string{"pwdAttribute": {"2.5.4.35"}, "pwdLockout": {"FALSE"}},
 			wantValue: "No", wantDetail: "A lock is recorded as permanent (time 0), but the password policy does not enforce lockout.",
 		},
 	}
@@ -471,6 +483,43 @@ func TestAccountSecurityPpolicy_LockNeedsTheVisiblePolicy(t *testing.T) {
 
 		assert.Equal(t, "Unknown", rowOf(t, vm, labelLocked).Value)
 		assert.False(t, vm.Locked)
+	})
+}
+
+// A policy attribute the bind cannot read looks like an absent one. Absent
+// pwdLockout means FALSE for slapd, so reading it as that would print "No" for
+// a policy the user cannot see: the lock row reads Unknown instead.
+func TestAccountSecurityPpolicy_LockNeedsTheLockoutFlagAndAValidDuration(t *testing.T) {
+	stamp := func() map[string][]string {
+		return map[string][]string{"pwdAccountLockedTime": {ldapTime(securityNow.Add(-24 * time.Hour))}}
+	}
+
+	cases := map[string]map[string][]string{
+		"pwdLockout hidden":            {"pwdAttribute": {"2.5.4.35"}, "pwdLockoutDuration": {"3600"}, "pwdMaxAge": {"7776000"}},
+		"pwdLockout not a boolean":     {"pwdAttribute": {"2.5.4.35"}, "pwdLockout": {"maybe"}, "pwdLockoutDuration": {"3600"}},
+		"pwdLockoutDuration malformed": {"pwdAttribute": {"2.5.4.35"}, "pwdLockout": {"TRUE"}, "pwdLockoutDuration": {"an hour"}},
+		"pwdLockoutDuration negative":  {"pwdAttribute": {"2.5.4.35"}, "pwdLockout": {"TRUE"}, "pwdLockoutDuration": {"-5"}},
+	}
+
+	for name, policy := range cases {
+		t.Run(name, func(t *testing.T) {
+			vm := buildPpolicy(t, policyClient(stamp(), policy))
+
+			row := rowOf(t, vm, labelLocked)
+			assert.Equal(t, "Unknown", row.Value)
+			assert.Equal(t, templates.SecurityUnknown, row.Level)
+			assert.Contains(t, row.Detail, "A lock is recorded at 2026-12-17 12:00 UTC.")
+			assert.False(t, vm.Locked)
+		})
+	}
+
+	t.Run("the other rows keep what the policy does show", func(t *testing.T) {
+		user := stamp()
+		user["pwdChangedTime"] = []string{ldapTime(securityNow.Add(-time.Hour))}
+		f := policyClient(user, cases["pwdLockout hidden"])
+		f.expiry = ldap.PasswordExpiry{Status: ldap.PasswordExpires, At: securityNow.Add(24 * time.Hour)}
+
+		assert.Equal(t, "2026-12-19 12:00 UTC", rowOf(t, buildPpolicy(t, f), labelExpires).Value)
 	})
 }
 

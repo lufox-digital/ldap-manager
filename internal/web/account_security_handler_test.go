@@ -148,3 +148,43 @@ func lacks(t *testing.T, body, needle string, msg ...string) {
 		t.Errorf("page has %q %v", needle, msg)
 	}
 }
+
+// A directory that accepts the connection and then says nothing must not hold
+// the page: dial and bind share the section's deadline, and the section reads
+// Unknown while the rest of the page renders.
+func TestUserPage_SilentDirectoryDoesNotHoldThePage(t *testing.T) {
+	app, store := setupFullTestApp(t)
+	cachetest.Seed(app.ldapCache, fixtureUsers(), fixtureGroups(), []ldap.Computer{})
+	app.ldapConfig.BaseDN = "dc=test,dc=local"
+	app.securityTimeout = 150 * time.Millisecond
+
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+
+	closed := make(chan struct{})
+	app.securityDial = func(_, _ string) (securityClient, func(), error) {
+		<-release
+
+		return newFakeSecurityClient(), func() { close(closed) }, nil
+	}
+
+	cookies := createAuthSession(t, app, store)
+
+	started := time.Now()
+	status, body := getBody(t, app, "/users/"+url.PathEscape(fxAliceDN), cookies, nil)
+	elapsed := time.Since(started)
+
+	require.Equal(t, http.StatusOK, status)
+	assert.Less(t, elapsed, 2*time.Second, "the page waited for the dial")
+	has(t, body, `data-account-security`)
+	has(t, body, "The directory did not answer in time.")
+	lacks(t, body, "Locked: Yes")
+
+	// A client that arrives after the deadline is closed, not leaked.
+	release <- struct{}{}
+	select {
+	case <-closed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the late client was never closed")
+	}
+}
