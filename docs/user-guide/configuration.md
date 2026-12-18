@@ -74,12 +74,14 @@ membership that user cannot read. Two controls produce a file:
   many. A selection must fit the server's 4 KiB request limit, which holds a few dozen entries depending on the length
   of their DNs; for more, the bar points to the filter export.
 
-The columns, with their keys: Users: name (`cn`), username (`sAMAccountName`), display name (`displayName`), email
-(`mail`), title (`title`), department (`department`), description (`description`), enabled (`enabled`), last logon
-(`lastLogon`, UTC, RFC 3339), member of (`memberOf`), DN (`dn`). Groups: name, description, member count
-(`memberCount`), member of, DN. Computers: name, account name (`sAMAccountName`), DNS host name (`dNSHostName`),
-operating system (`operatingSystem`), OS version (`operatingSystemVersion`), description, enabled, last logon, member
-of, DN. The member DNs of a group are not exported, because the list can name entries the user may not read.
+The columns, with their keys: Users: name (`cn`), username (`username`: `sAMAccountName` on Active Directory, `uid` or
+else `cn` on other servers), display name (`displayName`), email (`mail`), title (`title`), department (`department`),
+description (`description`), enabled (`enabled`), last logon (`lastLogon`, UTC, RFC 3339), member of (`memberOf`), DN
+(`dn`). Groups: name, description, member count (`memberCount`), member of, DN. Computers: name, account name
+(`accountName`: `sAMAccountName` on Active Directory, else `cn`), DNS host name (`dNSHostName`), operating system
+(`operatingSystem`), OS version (`operatingSystemVersion`), description, enabled, last logon, member of, DN. "Member of"
+lists the groups whose `memberOf` value or member list names the entry, limited to groups the user can read. The member
+DNs of a group are not exported, because the list can name entries the user may not read.
 
 **CSV.** Group DNs in "member of" are separated by `;`. The file is UTF-8 with a byte order mark, and every field is
 quoted. Text that starts with `=`, `+`, `-`, `@`, a tab or a line break, after any spaces and double quotes, gets an
@@ -92,15 +94,15 @@ an escaped comma stay exact. The cost: a value or DN that holds a `;` or a line 
 
 **JSON.** An array with one object per entry, in list order, with the chosen column keys. `memberOf` is an array,
 `enabled` is true or false, `lastLogon` is RFC 3339 or null, `memberCount` is a number; the other values are strings.
-Values are the directory's own, without the CSV apostrophe.
+Values are not changed for spreadsheets: there is no CSV apostrophe.
 
 **LDIF.** One content record per entry (RFC 2849) with the `dn` and the chosen columns that are directory attributes,
-under their LDAP names; empty values are left out. The DN is always there, chosen or not. An entry with no value in any
-of those attributes gets no record, because a record needs one. A value that is not plain printable ASCII, or that
-starts with a space, `:` or `<`, or ends with a space, is written base64-encoded (`attribute:: ...`), the DN included.
-The derived columns (enabled, last logon, member count) are not in the file. It is a report for tools that read LDIF,
-not a copy of the entries: it holds no `objectClass` and no group members, so `ldapadd` cannot recreate the entries from
-it.
+under their LDAP names; empty values are left out. The DN and the name (`cn`) are always there, chosen or not, so that
+every record has an attribute. A value that is not plain printable ASCII, or that starts with a space, `:` or `<`, or
+ends with a space, is written base64-encoded (`attribute:: ...`), the DN included. The username and account name (no
+single attribute on every server) and the derived columns (enabled, last logon, member count) are not in the file. It is
+a report for tools that read LDIF, not a copy of the entries: it holds no `objectClass` and no group members, so
+`ldapadd` cannot recreate the entries from it.
 
 Each export writes one log line at info level with the format, the chosen column keys, the user's DN, the list type, the
 row count, the number of left-out entries and the names of the filters used. It records no filter values and no exported

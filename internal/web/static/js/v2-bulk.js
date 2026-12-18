@@ -356,7 +356,18 @@
     syncExportLinks();
   }
 
+  // Escape closes the open picker and puts focus back on its summary.
+  function onExportPickerKey(ev) {
+    if (ev.key !== "Escape" || !ev.target || !ev.target.closest) return;
+    var picker = ev.target.closest("[data-export-options][open]");
+    if (!picker) return;
+    picker.removeAttribute("open");
+    var summary = picker.querySelector("summary");
+    if (summary) summary.focus();
+  }
+
   document.addEventListener("change", onExportChoice);
+  document.addEventListener("keydown", onExportPickerKey);
   document.addEventListener("input", onSearchInput);
   document.addEventListener("keydown", onSearchInput);
   document.addEventListener("DOMContentLoaded", syncExportLinks);

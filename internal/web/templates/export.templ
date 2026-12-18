@@ -15,7 +15,7 @@ templ exportLink(path, filterQS, noun string, columns []ExportColumnOption) {
 			title={ "Download the " + noun + " this page shows" }
 		>Export CSV</a>
 		<details class="list-page__export-options" data-export-options>
-			<summary class="list-page__export" aria-label="Export format and columns">Options</summary>
+			<summary class="list-page__export">Format and columns</summary>
 			<div class="list-page__export-panel">
 				<fieldset class="list-page__export-fieldset">
 					<legend>Format</legend>
@@ -34,7 +34,7 @@ templ exportLink(path, filterQS, noun string, columns []ExportColumnOption) {
 							{ col.Label }
 						</label>
 					}
-					<p class="list-page__export-note">LDIF always has the DN and leaves out Enabled, Last logon and Members.</p>
+					<p class="list-page__export-note">{ "LDIF always has the DN and Name, and leaves out " + ldifLeavesOut(columns) + "." }</p>
 				</fieldset>
 			</div>
 		</details>

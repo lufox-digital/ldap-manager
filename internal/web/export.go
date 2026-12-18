@@ -24,10 +24,13 @@ const colMemberOf = "Member of"
 const colDN = "DN"
 
 // keyMemberOf and keyDN are the JSON keys of the colMemberOf and colDN
-// columns. keyDN is also the "dn" line of an LDIF record.
+// columns. keyDN is also the "dn" line of an LDIF record. keyCN is the
+// name column: LDIF keeps it, like the DN, whatever the choice, so that
+// every record has an attribute.
 const (
 	keyMemberOf = "memberOf"
 	keyDN       = "dn"
+	keyCN       = "cn"
 )
 
 // exportOmittedHeader carries, on a selection export, how many of the
@@ -219,11 +222,13 @@ func runExport[T any](a *App, c fiber.Ctx, format exportFormat, spec listExport[
 
 	var buf bytes.Buffer
 
+	written := len(rows)
+
 	switch format {
 	case formatJSON:
 		writeExportJSON(&buf, columns, rows)
 	case formatLDIF:
-		writeExportLDIF(&buf, columns, rows)
+		written = writeExportLDIF(&buf, columns, rows)
 	default:
 		writeExportCSV(&buf, columns, rows)
 	}
@@ -236,7 +241,7 @@ func runExport[T any](a *App, c fiber.Ctx, format exportFormat, spec listExport[
 	event.
 		Str("user", viewerDN).
 		Str("type", spec.kind).
-		Int("rows", len(rows)).
+		Int("rows", written).
 		Int("omitted", omitted).
 		Strs("filters", filters).
 		Msg("directory export")
@@ -284,7 +289,7 @@ func chooseExportColumns[T any](
 		if _, ok := want[col.Key]; ok {
 			columns = append(columns, col)
 			chosen = append(chosen, col.Key)
-		} else if format == formatLDIF && col.Key == keyDN {
+		} else if format == formatLDIF && (col.Key == keyDN || col.Key == keyCN) {
 			columns = append(columns, col)
 		}
 	}
@@ -462,10 +467,10 @@ func writeJSONValue(buf *bytes.Buffer, v any) {
 // version line, then per row a blank line, the "dn" line and one line per
 // value of each Attr column, under the column key as attribute name.
 // Empty values and derived columns are left out, and so is an entry with
-// no value in any exported attribute. The file is a report of
+// no value in any exported attribute. It returns the records written. The file is a report of
 // the exported attributes, not a dump of the entries: it holds no
 // objectClass and no group member list.
-func writeExportLDIF[T any](buf *bytes.Buffer, columns []exportColumn[T], rows []T) {
+func writeExportLDIF[T any](buf *bytes.Buffer, columns []exportColumn[T], rows []T) int {
 	buf.WriteString("version: 1\n")
 
 	var dnColumn func(T) []string
@@ -477,6 +482,8 @@ func writeExportLDIF[T any](buf *bytes.Buffer, columns []exportColumn[T], rows [
 	}
 
 	var record bytes.Buffer
+
+	written := 0
 
 	for _, row := range rows {
 		record.Reset()
@@ -494,7 +501,8 @@ func writeExportLDIF[T any](buf *bytes.Buffer, columns []exportColumn[T], rows [
 		}
 
 		// RFC 2849 requires at least one attribute per record. An entry
-		// without a value in any exported attribute gets no record.
+		// without a value in any exported attribute, which needs an empty
+		// cn, gets no record; the caller logs the records written.
 		if record.Len() == 0 {
 			continue
 		}
@@ -506,7 +514,11 @@ func writeExportLDIF[T any](buf *bytes.Buffer, columns []exportColumn[T], rows [
 		}
 
 		buf.Write(record.Bytes())
+
+		written++
 	}
+
+	return written
 }
 
 // writeLDIFAttrVal writes one "name: value" line, or "name:: base64" when
@@ -643,7 +655,9 @@ func userExportColumns(dir *ldap_cache.Manager) []exportColumn[ldap.User] {
 
 	return []exportColumn[ldap.User]{
 		attrColumn("Name", "cn", func(u ldap.User) string { return u.CN() }),
-		attrColumn("Username", "sAMAccountName", func(u ldap.User) string { return u.SAMAccountName }),
+		// sAMAccountName on Active Directory, uid or cn on other servers
+		// (simple-ldap-go): no single attribute, so not one in LDIF.
+		valueColumn("Username", "username", func(u ldap.User) string { return u.SAMAccountName }),
 		attrColumn("Display name", "displayName", func(u ldap.User) string { return u.DisplayName }),
 		attrColumn("Email", "mail", func(u ldap.User) string { return derefOrEmpty(u.Mail) }),
 		attrColumn("Title", "title", func(u ldap.User) string { return u.Title }),
@@ -680,7 +694,8 @@ func computerExportColumns(dir *ldap_cache.Manager) []exportColumn[ldap.Computer
 
 	return []exportColumn[ldap.Computer]{
 		attrColumn("Name", "cn", func(cp ldap.Computer) string { return cp.CN() }),
-		attrColumn("Account name", "sAMAccountName", func(cp ldap.Computer) string { return cp.SAMAccountName }),
+		// sAMAccountName on Active Directory, cn on other servers.
+		valueColumn("Account name", "accountName", func(cp ldap.Computer) string { return cp.SAMAccountName }),
 		attrColumn("DNS host name", "dNSHostName", func(cp ldap.Computer) string { return cp.DNSHostName }),
 		attrColumn("Operating system", "operatingSystem", func(cp ldap.Computer) string { return cp.OS }),
 		attrColumn("OS version", "operatingSystemVersion", func(cp ldap.Computer) string { return cp.OSVersion }),
@@ -698,6 +713,16 @@ func attrColumn[T any](label, attr string, value func(T) string) exportColumn[T]
 		Label:  label,
 		Key:    attr,
 		Attr:   true,
+		Values: func(row T) []string { return []string{value(row)} },
+	}
+}
+
+// valueColumn is a single-valued column that no one LDAP attribute
+// holds on every server, so LDIF leaves it out.
+func valueColumn[T any](label, key string, value func(T) string) exportColumn[T] {
+	return exportColumn[T]{
+		Label:  label,
+		Key:    key,
 		Values: func(row T) []string { return []string{value(row)} },
 	}
 }

@@ -105,7 +105,8 @@ func TestWriteExportLDIF_RoundTrip(t *testing.T) {
 	}
 
 	buf.Reset()
-	writeExportLDIF(&buf, ldifTestColumns()[1:], [][]string{{"cn=a,dc=x", "a", ""}, {"cn=b,dc=x", "b", "set"}})
+	written := writeExportLDIF(&buf, ldifTestColumns()[1:], [][]string{{"cn=a,dc=x", "a", ""}, {"cn=b,dc=x", "b", "set"}})
+	assert.Equal(t, 1, written, "the records written, for the log line")
 	assert.Equal(t, "version: 1\n\ndn: cn=b,dc=x\ndescription: set\n", buf.String(),
 		"an entry without any exported value gets no record: RFC 2849 needs one attribute")
 
@@ -193,7 +194,7 @@ func TestExport_FormatsMatchTheCSV(t *testing.T) {
 			gotDNs = append(gotDNs, e.Entry.DN)
 			for _, a := range e.Entry.Attributes {
 				assert.Contains(t, []string{
-					"cn", "sAMAccountName", "displayName", "mail", "title", "department", "description",
+					"cn", "displayName", "mail", "title", "department", "description",
 					"memberOf", "dNSHostName", "operatingSystem", "operatingSystemVersion",
 				}, a.Name, "%s ldif: only directory attributes", kind)
 			}

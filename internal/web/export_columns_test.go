@@ -41,24 +41,28 @@ func TestExport_ColumnChoice(t *testing.T) {
 		assert.Equal(t, []string{"memberCount"}, mapKeys(o))
 	}
 
-	// Only alice has a description: the other users get no record, since
-	// an LDIF record needs one attribute besides the DN.
+	// Only alice has a description. LDIF keeps the DN and the name of
+	// every entry, so each record has an attribute (RFC 2849).
 	status, body = getBody(t, app, "/export/users.ldif?show-disabled=1&columns=description", cookies, nil)
 	require.Equal(t, http.StatusOK, status)
 	parsed, err := ldif.Parse(body)
 	require.NoError(t, err, body)
-	require.Len(t, parsed.Entries, 1, body)
+	require.Len(t, parsed.Entries, 3, body)
 	assert.Equal(t, fxAliceDN, parsed.Entries[0].Entry.DN, "LDIF keeps the DN")
-	for _, a := range parsed.Entries[0].Entry.Attributes {
-		assert.Equal(t, "description", a.Name)
+	assert.NotEmpty(t, parsed.Entries[0].Entry.GetAttributeValue("description"))
+	for _, e := range parsed.Entries {
+		assert.NotEmpty(t, e.Entry.GetAttributeValue("cn"), "LDIF keeps the name")
+		for _, a := range e.Entry.Attributes {
+			assert.Contains(t, []string{"cn", "description"}, a.Name)
+		}
 	}
 
-	resp, body := postExport(t, app, "/export/users.json", cookies, url.Values{"target_dn": {fxAliceDN}, "columns": {"sAMAccountName,enabled"}})
+	resp, body := postExport(t, app, "/export/users.json", cookies, url.Values{"target_dn": {fxAliceDN}, "columns": {"username,enabled"}})
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	objects = nil
 	require.NoError(t, json.Unmarshal([]byte(body), &objects))
 	require.Len(t, objects, 1)
-	assert.Equal(t, map[string]any{"sAMAccountName": objects[0]["sAMAccountName"], "enabled": true}, objects[0])
+	assert.Equal(t, map[string]any{"username": objects[0]["username"], "enabled": true}, objects[0])
 
 	status, body = getBody(t, app, "/export/users.csv?columns=", cookies, nil)
 	require.Equal(t, http.StatusOK, status)
@@ -148,6 +152,12 @@ func TestExport_PickerOnListPages(t *testing.T) {
 	seedExportFixture(t, app)
 	cookies := createAuthSession(t, app, store)
 
+	notes := map[string]string{
+		"/users":     "LDIF always has the DN and Name, and leaves out Username, Enabled, Last logon.",
+		"/groups":    "LDIF always has the DN and Name, and leaves out Members.",
+		"/computers": "LDIF always has the DN and Name, and leaves out Account name, Enabled, Last logon.",
+	}
+
 	for list, columns := range map[string][]templates.ExportColumnOption{
 		"/users":     templates.UserExportColumns,
 		"/groups":    templates.GroupExportColumns,
@@ -155,6 +165,7 @@ func TestExport_PickerOnListPages(t *testing.T) {
 	} {
 		status, body := getBody(t, app, list, cookies, nil)
 		require.Equal(t, http.StatusOK, status)
+		assert.Contains(t, body, notes[list], list)
 		assert.Contains(t, body, "data-export-options", list)
 		for _, f := range exportFormats {
 			assert.Contains(t, body, `data-export-format value="`+string(f)+`"`, list)

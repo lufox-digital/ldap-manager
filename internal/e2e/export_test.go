@@ -361,12 +361,13 @@ func TestExport_PickerChoosesFormatAndColumns(t *testing.T) {
 	summary := page.Locator("[data-export-options] > summary")
 	require.NoError(t, summary.Focus())
 	require.NoError(t, page.Keyboard().Press("Enter"))
-	open, err := page.Locator("[data-export-options]").GetAttribute("open")
+	picker := page.Locator("[data-export-options]")
+	open, err := picker.Evaluate("el => el.open", nil)
 	require.NoError(t, err)
-	require.NotNil(t, open, "Enter on the summary opens the picker")
-	name, err := summary.GetAttribute("aria-label")
+	require.Equal(t, true, open, "Enter on the summary opens the picker")
+	name, err := summary.TextContent()
 	require.NoError(t, err)
-	assert.Equal(t, "Export format and columns", name)
+	assert.Equal(t, "Format and columns", name, "the visible text is the accessible name")
 
 	require.NoError(t, page.Locator("input[data-export-format][value=csv]").Focus())
 	require.NoError(t, page.Keyboard().Press("ArrowRight"))
@@ -379,11 +380,20 @@ func TestExport_PickerChoosesFormatAndColumns(t *testing.T) {
 	u, err := url.Parse(href)
 	require.NoError(t, err)
 	assert.Equal(t, "/export/users.json", u.Path)
-	assert.Equal(t, "cn,sAMAccountName,displayName,title,department,description,enabled,lastLogon,memberOf,dn",
+	assert.Equal(t, "cn,username,displayName,title,department,description,enabled,lastLogon,memberOf,dn",
 		u.Query().Get("columns"))
 	label, err := link.TextContent()
 	require.NoError(t, err)
 	assert.Equal(t, "Export JSON", label)
+
+	// Escape closes the picker and returns focus to its summary.
+	require.NoError(t, page.Keyboard().Press("Escape"))
+	open, err = picker.Evaluate("el => el.open", nil)
+	require.NoError(t, err)
+	assert.Equal(t, false, open, "Escape closes the picker")
+	focused, err := summary.Evaluate("el => el === document.activeElement", nil)
+	require.NoError(t, err)
+	assert.Equal(t, true, focused)
 
 	require.NoError(t, link.Focus())
 	dl, err := page.ExpectDownload(func() error { return page.Keyboard().Press("Enter") })

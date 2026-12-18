@@ -51,7 +51,7 @@ type ExportColumnOption struct {
 // them; a test there keeps both lists equal.
 var (
 	UserExportColumns = []ExportColumnOption{
-		{"cn", "Name"}, {"sAMAccountName", "Username"}, {"displayName", "Display name"}, {"mail", "Email"},
+		{"cn", "Name"}, {"username", "Username"}, {"displayName", "Display name"}, {"mail", "Email"},
 		{"title", "Title"}, {"department", "Department"}, {"description", "Description"}, {"enabled", "Enabled"},
 		{"lastLogon", "Last logon"}, {"memberOf", "Member of"}, {"dn", "DN"},
 	}
@@ -60,12 +60,28 @@ var (
 		{"dn", "DN"},
 	}
 	ComputerExportColumns = []ExportColumnOption{
-		{"cn", "Name"}, {"sAMAccountName", "Account name"}, {"dNSHostName", "DNS host name"},
+		{"cn", "Name"}, {"accountName", "Account name"}, {"dNSHostName", "DNS host name"},
 		{"operatingSystem", "Operating system"}, {"operatingSystemVersion", "OS version"},
 		{"description", "Description"}, {"enabled", "Enabled"}, {"lastLogon", "Last logon"},
 		{"memberOf", "Member of"}, {"dn", "DN"},
 	}
 )
+
+// ldifLeavesOut names the columns of a list that LDIF does not write,
+// for the picker's note: the derived ones and those no single attribute
+// holds on every server.
+func ldifLeavesOut(columns []ExportColumnOption) string {
+	var labels []string
+
+	for _, col := range columns {
+		switch col.Key {
+		case "username", "accountName", "enabled", "lastLogon", "memberCount":
+			labels = append(labels, col.Label)
+		}
+	}
+
+	return strings.Join(labels, ", ")
+}
 
 // exportFormats are the formats the export picker offers, CSV first as
 // the default.
