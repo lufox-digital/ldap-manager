@@ -5,10 +5,11 @@ password change, whether a change is required, and when the password expires. Th
 shown in [read-only mode](configuration.md#global-read-only-mode).
 
 Every signed-in user sees the section. The values are read when the page opens, with the signed-in user's own
-directory sign-in and never with the service account. Connecting, signing in and reading together may take
-at most 6 seconds; after that every row reads "Unknown" and the rest of the page is shown. If the directory rejects the
-session's password, the section ends the session as every other page does, so an old tab does not keep signing in with
-a stale password and lock the account; the next request goes to the login page. A user sees only what the
+directory sign-in and never with the service account. Connecting, signing in and every read together (the
+section opens several connections) may take at most 6 seconds; after that every row reads "Unknown" and the rest of the
+page is shown. If the directory rejects the session's password in any of these steps, the section ends the session as
+every other page does, so an old tab does not keep signing in with a stale password and lock the account. A rejection
+that arrives after the 6 seconds ends the session on the next request. A user sees only what the
 directory lets that user read.
 
 ## What "Unknown" means
@@ -51,9 +52,10 @@ follows it step by step:
   passed or cannot be parsed. This holds whatever the policy says.
 - Everything below counts only while the policy has `pwdLockout` set to TRUE.
 - A `pwdAccountTmpLockoutEnd` in the future is a temporary lock after failed sign-ins.
-- If the policy has `pwdMaxIdle` and the entry has `pwdLastSuccess`, an account unused for longer than that is locked.
-  Without `pwdLastSuccess`, slapd uses `pwdChangedTime` only when the database keeps last bind times, which a client
-  cannot see; when that rule would lock the account, the row reads "Unknown".
+- If the policy has `pwdMaxIdle`, slapd locks an account unused for longer than that (measured from `pwdLastSuccess`,
+  else `pwdChangedTime`), but only where the database records last binds. A client cannot see that setting, so when
+  the limit has passed the row reads "Unknown", unless the lock stamp already locks the account. A limit that has not
+  passed changes nothing.
 - A stamp of `000001010000Z` (time 0) is a permanent administrative lock.
 - A stamp in the future is not yet in effect, whatever the duration. The row reads "No" and says when the lock starts.
 - Otherwise the lock lasts for `pwdLockoutDuration` seconds after the stamp. A duration of 0, or no

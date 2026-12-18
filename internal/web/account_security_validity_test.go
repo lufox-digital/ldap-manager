@@ -79,7 +79,7 @@ func TestAccountSecurityPpolicy_LockChecksOfSlapd(t *testing.T) {
 		},
 		{
 			name: "idle longer than pwdMaxIdle", user: map[string][]string{"pwdLastSuccess": {ago(48 * time.Hour)}},
-			policy: policy(map[string]string{"pwdMaxIdle": "86400"}), wantValue: "Yes", wantDetail: "idle limit of 24h0m0s",
+			policy: policy(map[string]string{"pwdMaxIdle": "86400"}), wantValue: "Unknown", wantDetail: "records last binds",
 		},
 		{
 			name: "idle within pwdMaxIdle", user: map[string][]string{"pwdLastSuccess": {ago(time.Hour)}},
@@ -96,10 +96,15 @@ func TestAccountSecurityPpolicy_LockChecksOfSlapd(t *testing.T) {
 			wantValue: "No lock recorded",
 		},
 		{
-			// slapd uses pwdChangedTime only when the database keeps last bind
-			// times, which a client cannot see.
+			// slapd applies the idle limit only where the database records last
+			// binds, which a client cannot see; pwdLastSuccess does not show it.
 			name: "idle by password change time only", user: map[string][]string{"pwdChangedTime": {ago(48 * time.Hour)}},
-			policy: policy(map[string]string{"pwdMaxIdle": "86400"}), wantValue: "Unknown", wantDetail: "database setting",
+			policy: policy(map[string]string{"pwdMaxIdle": "86400"}), wantValue: "Unknown", wantDetail: "records last binds",
+		},
+		{
+			name:   "a lock by the stamp stands when the idle limit has passed",
+			user:   map[string][]string{"pwdLastSuccess": {ago(48 * time.Hour)}, "pwdAccountLockedTime": {ago(time.Minute)}},
+			policy: policy(map[string]string{"pwdMaxIdle": "86400"}), wantValue: "Yes", wantDetail: "Locked since",
 		},
 		{
 			name: "pwdMaxIdle that is not a number", user: map[string][]string{"pwdLastSuccess": {ago(time.Hour)}},

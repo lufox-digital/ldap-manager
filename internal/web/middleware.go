@@ -50,6 +50,11 @@ func (a *App) RequireAuth() fiber.Handler {
 		// does not bind with a stale password on every request and lock the
 		// account out.
 		password, _ := sess.Get("password").(string)
+		if a.takeRejectedLogin(userDN, password) {
+			return failViewerDirectory(c, sess, userDN,
+				fiber.NewError(fiber.StatusUnauthorized, "LDAP credentials rejected, please re-login"))
+		}
+
 		if err := a.attachViewerDirectory(c, userDN, password); err != nil {
 			return failViewerDirectory(c, sess, userDN, err)
 		}

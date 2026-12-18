@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
@@ -66,7 +67,10 @@ type App struct {
 	securityClient securityClient
 	// securityDial and securityTimeout replace the user-bound dial and the 6 s
 	// section deadline in tests.
-	securityDial    securityDialer
+	securityDial securityDialer
+	// rejectedLogins holds credentials a section read found rejected after its
+	// request had ended; the next request with them ends the session.
+	rejectedLogins  sync.Map
 	securityTimeout time.Duration
 	sessionStore    *session.Store
 	templateCache   *TemplateCache

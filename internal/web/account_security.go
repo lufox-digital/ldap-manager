@@ -3,10 +3,11 @@ package web
 import (
 	"context"
 	"errors"
-	"fmt"
+	"iter"
 	"math"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	goldap "github.com/go-ldap/ldap/v3"
@@ -67,58 +68,22 @@ type securityClient interface {
 // accountSecurityFor reads the account security of userDN with the signed-in
 // user's own bind, never with the service account. It does not fail: when the
 // bind or the read fails, every row reads Unknown and says why.
+//
+// The whole read (dial, bind, entry, policy, expiry) runs in one goroutine and
+// the request waits for it once, until the deadline: the steps open connections
+// of their own that ignore a context. A directory that does not answer gives
+// Unknown rows and the rest of the page renders; the goroutine closes its
+// client when it ends.
 func (a *App) accountSecurityFor(c fiber.Ctx, userDN string) *templates.AccountSecurityVM {
 	if !dnUnderBase(userDN, a.ldapConfig.BaseDN) {
 		return unknownSecurity("This entry lies outside the directory base this application reads.")
 	}
 
-	timeout := a.securityTimeout
-	if timeout <= 0 {
-		timeout = accountSecurityTimeout
-	}
-
-	// One deadline for the dial, the bind and every read.
-	ctx, cancel := context.WithTimeout(c.Context(), timeout)
-	defer cancel()
-
-	client, release, err := a.effectiveSecurityClient(ctx, c)
-	if err != nil {
-		log.Warn().Err(err).Msg("account security: no user-bound client")
-
-		if errors.Is(err, context.DeadlineExceeded) {
-			return unknownSecurity("The directory did not answer in time.")
-		}
-
-		var fiberErr *fiber.Error
-		if errors.As(err, &fiberErr) && fiberErr.Code == fiber.StatusUnauthorized {
-			return unknownSecurity("The directory rejected your sign-in. Sign in again to see this section.")
-		}
-
-		return unknownSecurity("Your sign-in could not be used to read the directory just now.")
-	}
-	defer release()
-
-	return buildAccountSecurity(ctx, client, a.ldapConfig.IsActiveDirectory, userDN, time.Now())
-}
-
-// securityDialer opens a client bound with the signed-in user's credentials.
-type securityDialer func(dn, password string) (securityClient, func(), error)
-
-// effectiveSecurityClient returns the reader of the section and a function that
-// releases it: the injected test reader, else a client bound with the
-// signed-in user's own credentials. The dial and bind have no context of their
-// own, so they run in a goroutine and give up with ctx; a client that arrives
-// late is closed there. The session is read before, in the request goroutine.
-func (a *App) effectiveSecurityClient(ctx context.Context, c fiber.Ctx) (securityClient, func(), error) {
-	if a.securityClient != nil {
-		return a.securityClient, func() {
-			// The injected reader holds no connection to release.
-		}, nil
-	}
-
 	sess, err := a.sessionStore.Get(c)
 	if err != nil {
-		return nil, nil, fmt.Errorf("account security: session error: %w", err)
+		log.Warn().Err(err).Msg("account security: session error")
+
+		return unknownSecurity("Your sign-in could not be used to read the directory just now.")
 	}
 
 	defer sess.Release()
@@ -127,50 +92,137 @@ func (a *App) effectiveSecurityClient(ctx context.Context, c fiber.Ctx) (securit
 	password, _ := sess.Get("password").(string)
 
 	if dn == "" || password == "" {
-		return nil, nil, errors.New("account security: session has no credentials")
+		return unknownSecurity("Your sign-in could not be used to read the directory just now.")
 	}
 
-	dial := a.securityDial
-	if dial == nil {
-		dial = func(dn, password string) (securityClient, func(), error) {
-			client, err := ldap.New(a.ldapConfig, dn, password, a.ldapOpts...)
-			if err != nil {
-				return nil, nil, err
-			}
-
-			return client, func() { _ = client.Close() }, nil
-		}
+	timeout := a.securityTimeout
+	if timeout <= 0 {
+		timeout = accountSecurityTimeout
 	}
 
-	type dialed struct {
-		client  securityClient
-		release func()
-		err     error
-	}
+	ctx, cancel := context.WithTimeout(c.Context(), timeout)
+	defer cancel()
 
-	done := make(chan dialed, 1)
+	done := make(chan securityRead, 1)
 
-	go func() {
-		client, release, err := dial(dn, password)
-		done <- dialed{client, release, err}
-	}()
+	go func() { done <- a.readAccountSecurity(ctx, dn, password, userDN) }()
 
 	select {
 	case got := <-done:
-		if got.err != nil && isRejectedCredentials(got.err) {
-			return nil, nil, endSessionOnRejectedCredentials(sess)
+		if got.rejected {
+			_ = endSessionOnRejectedCredentials(sess)
+
+			return unknownSecurity("The directory rejected your sign-in. Sign in again to see this section.")
 		}
 
-		return got.client, got.release, got.err
+		return got.vm
 	case <-ctx.Done():
+		// A rejection that arrives after the request ended cannot touch the
+		// session safely; it is noted and the next request ends the session.
 		go func() {
-			if late := <-done; late.release != nil {
-				late.release()
+			if got := <-done; got.rejected {
+				a.rejectedLogins.Store(loginKey{dn, password}, struct{}{})
 			}
 		}()
 
-		return nil, nil, ctx.Err()
+		return unknownSecurity("The directory did not answer in time.")
 	}
+}
+
+// securityRead is the outcome of one read of the section. rejected is set when
+// any step failed because the directory rejected the credentials.
+type securityRead struct {
+	vm       *templates.AccountSecurityVM
+	rejected bool
+}
+
+// securityDialer opens a client bound with the signed-in user's credentials.
+type securityDialer func(dn, password string) (securityClient, func(), error)
+
+// readAccountSecurity opens the user-bound client, reads, and closes it.
+func (a *App) readAccountSecurity(ctx context.Context, dn, password, userDN string) securityRead {
+	client, release := a.securityClient, func() {
+		// The injected reader holds no connection to release.
+	}
+
+	if client == nil {
+		dial := a.securityDial
+		if dial == nil {
+			dial = func(dn, password string) (securityClient, func(), error) {
+				c, err := ldap.New(a.ldapConfig, dn, password, a.ldapOpts...)
+				if err != nil {
+					return nil, nil, err
+				}
+
+				return c, func() { _ = c.Close() }, nil
+			}
+		}
+
+		var err error
+
+		client, release, err = dial(dn, password)
+		if err != nil {
+			log.Warn().Err(err).Msg("account security: no user-bound client")
+
+			return securityRead{
+				vm:       unknownSecurity("Your sign-in could not be used to read the directory just now."),
+				rejected: isRejectedCredentials(err),
+			}
+		}
+	}
+
+	defer release()
+
+	watch := &rejectionWatch{securityClient: client}
+	vm := buildAccountSecurity(ctx, watch, a.ldapConfig.IsActiveDirectory, userDN, time.Now())
+
+	return securityRead{vm: vm, rejected: watch.rejected.Load()}
+}
+
+// rejectionWatch notes when any call of the client failed because the
+// directory rejected the credentials: the library opens a connection and binds
+// again for each read, so a rejection can come from any step.
+type rejectionWatch struct {
+	securityClient
+	rejected atomic.Bool
+}
+
+func (w *rejectionWatch) note(err error) {
+	if err != nil && isRejectedCredentials(err) {
+		w.rejected.Store(true)
+	}
+}
+
+func (w *rejectionWatch) SearchIter(ctx context.Context, req *goldap.SearchRequest) iter.Seq2[*goldap.Entry, error] {
+	return func(yield func(*goldap.Entry, error) bool) {
+		for entry, err := range w.securityClient.SearchIter(ctx, req) {
+			w.note(err)
+
+			if !yield(entry, err) {
+				return
+			}
+		}
+	}
+}
+
+func (w *rejectionWatch) PasswordExpiryFor(ctx context.Context, user *ldap.User) (ldap.PasswordExpiry, error) {
+	expiry, err := w.securityClient.PasswordExpiryFor(ctx, user)
+	w.note(err)
+
+	return expiry, err
+}
+
+// loginKey identifies a session's credentials. The map lives in memory only,
+// as the session itself does.
+type loginKey struct{ dn, password string }
+
+// takeRejectedLogin reports whether a read of the section noted, after its
+// request had ended, that the directory rejected these credentials. It reports
+// each note once.
+func (a *App) takeRejectedLogin(dn, password string) bool {
+	_, found := a.rejectedLogins.LoadAndDelete(loginKey{dn, password})
+
+	return found
 }
 
 // buildAccountSecurity reads userDN with client and turns what the directory
@@ -356,7 +408,7 @@ func adExpiryRow(
 		PasswordExpiresAt:  adExpiresAt(entry.GetAttributeValue("msDS-UserPasswordExpiryTimeComputed")),
 	}
 
-	expiry, err := expiryWithin(ctx, client, user)
+	expiry, err := client.PasswordExpiryFor(ctx, user)
 	if err != nil {
 		return unknownRow(labelExpires, "The expiry could not be worked out.")
 	}
@@ -381,30 +433,6 @@ func adExpiresAt(value string) int64 {
 	}
 
 	return 0
-}
-
-// expiryWithin runs PasswordExpiryFor so that it ends with ctx. The library's
-// read of the password policy is not bound to ctx, so the call runs in its own
-// goroutine and a late answer is dropped.
-func expiryWithin(ctx context.Context, client securityClient, user *ldap.User) (ldap.PasswordExpiry, error) {
-	type answer struct {
-		expiry ldap.PasswordExpiry
-		err    error
-	}
-
-	done := make(chan answer, 1)
-
-	go func() {
-		expiry, err := client.PasswordExpiryFor(ctx, user)
-		done <- answer{expiry, err}
-	}()
-
-	select {
-	case got := <-done:
-		return got.expiry, got.err
-	case <-ctx.Done():
-		return ldap.PasswordExpiry{}, ctx.Err()
-	}
 }
 
 // expiryRow words a resolved password expiry.
@@ -593,44 +621,44 @@ func accountValidityRow(entry *goldap.Entry, now time.Time) (templates.AccountSe
 	return templates.AccountSecurityRow{}, false
 }
 
-// policyLockRow follows the checks of account_locked() that need pwdLockout:
-// the temporary lock after a failure (pwdAccountTmpLockoutEnd) and the idle
-// limit (pwdMaxIdle, evaluated by slapd only when the database keeps last
-// bind times, which pwdLastSuccess shows).
-func policyLockRow(entry *goldap.Entry, policy *ppolicyPolicy, now time.Time) (templates.AccountSecurityRow, bool) {
-	if raw := entry.GetAttributeValue("pwdAccountTmpLockoutEnd"); raw != "" {
-		end, ok := slapdTime(raw)
-
-		switch {
-		case !ok:
-			return lockedYes("pwdAccountTmpLockoutEnd cannot be read as a time; slapd treats the account as locked."), true
-		case now.Before(end):
-			return lockedYes("Locked after failed sign-ins until " + formatSecurityTime(end) + "."), true
-		}
-	}
-
-	if policy.maxIdle <= 0 {
+// tmpLockRow follows the check of account_locked() for the temporary lock
+// after failed sign-ins (pwdAccountTmpLockoutEnd).
+func tmpLockRow(entry *goldap.Entry, now time.Time) (templates.AccountSecurityRow, bool) {
+	raw := entry.GetAttributeValue("pwdAccountTmpLockoutEnd")
+	if raw == "" {
 		return templates.AccountSecurityRow{}, false
 	}
 
-	if raw := entry.GetAttributeValue("pwdLastSuccess"); raw != "" {
-		if last, ok := slapdTime(raw); ok && now.After(last.Add(policy.maxIdle)) {
-			return lockedYes("Not signed in since " + formatSecurityTime(last) +
-				", longer than the idle limit of " + policy.maxIdle.String() + " (pwdMaxIdle)."), true
-		}
+	end, ok := slapdTime(raw)
 
-		return templates.AccountSecurityRow{}, false
-	}
-
-	// Without pwdLastSuccess slapd falls back to pwdChangedTime, but only when
-	// the database keeps last bind times, which this page cannot see.
-	if last, ok := slapdTime(entry.GetAttributeValue("pwdChangedTime")); ok && now.After(last.Add(policy.maxIdle)) {
-		return unknownRow(labelLocked, "The policy has an idle limit (pwdMaxIdle) of "+policy.maxIdle.String()+
-			" and the last password change was at "+formatSecurityTime(last)+
-			". Whether the account is locked depends on a database setting this page cannot read."), true
+	switch {
+	case !ok:
+		return lockedYes("pwdAccountTmpLockoutEnd cannot be read as a time; slapd treats the account as locked."), true
+	case now.Before(end):
+		return lockedYes("Locked after failed sign-ins until " + formatSecurityTime(end) + "."), true
 	}
 
 	return templates.AccountSecurityRow{}, false
+}
+
+// idleLimitPassed reports whether the idle limit of the policy (pwdMaxIdle)
+// has passed since pwdLastSuccess, or else pwdChangedTime, as in
+// account_locked(). slapd applies the limit only where the database records
+// last binds (SLAP_LASTBIND), which a client cannot see, so a passed limit
+// never decides the row alone.
+func idleLimitPassed(entry *goldap.Entry, policy *ppolicyPolicy, now time.Time) (time.Time, bool) {
+	if policy.maxIdle <= 0 {
+		return time.Time{}, false
+	}
+
+	raw := entry.GetAttributeValue("pwdLastSuccess")
+	if raw == "" {
+		raw = entry.GetAttributeValue("pwdChangedTime")
+	}
+
+	last, ok := slapdTime(raw)
+
+	return last, ok && now.After(last.Add(policy.maxIdle))
 }
 
 // ppolicyLockedRow evaluates account_locked() of slapd 2.6.15 in its order:
@@ -681,15 +709,24 @@ func ppolicyLockedRow(
 		return lockedNo("No", "A lock is "+recorded+", but the password policy does not enforce lockout.")
 	}
 
-	if row, found := policyLockRow(entry, policy, now); found {
+	if row, found := tmpLockRow(entry, now); found {
 		return row
 	}
 
-	if raw == "" {
-		return lockedNo("No lock recorded", "pwdAccountLockedTime is absent or not readable with your account.")
+	row := lockedNo("No lock recorded", "pwdAccountLockedTime is absent or not readable with your account.")
+	if raw != "" {
+		row = lockStampRow(raw, policy, now)
 	}
 
-	return lockStampRow(raw, policy, now)
+	// A passed idle limit locks the account only where the database records
+	// last binds. A lock by the stamp stands either way.
+	if last, passed := idleLimitPassed(entry, policy, now); passed && row.Value != "Yes" {
+		return unknownRow(labelLocked, "The idle limit of the policy (pwdMaxIdle, "+policy.maxIdle.String()+
+			") has passed since "+formatSecurityTime(last)+". slapd applies it only where the database records "+
+			"last binds, which this page cannot see.")
+	}
+
+	return row
 }
 
 // lockStampRow evaluates the pwdAccountLockedTime check of account_locked().
@@ -786,7 +823,7 @@ func ppolicyExpiryRow(
 
 	user := &ldap.User{PwdChangedAt: changed.Unix(), PasswordPolicyDN: entry.GetAttributeValue("pwdPolicySubentry")}
 
-	expiry, err := expiryWithin(ctx, client, user)
+	expiry, err := client.PasswordExpiryFor(ctx, user)
 	if err != nil {
 		return unknownRow(labelExpires, "The expiry could not be worked out.")
 	}

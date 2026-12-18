@@ -1,10 +1,13 @@
 package web
 
 import (
+	"context"
 	"errors"
+	"iter"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -217,4 +220,112 @@ func TestUserPage_RejectedBindInTheSectionEndsTheSession(t *testing.T) {
 	status, _ = getBody(t, app, path, cookies, nil)
 	assert.NotEqual(t, http.StatusOK, status, "the session ended, so the page is not served again")
 	assert.Equal(t, 1, binds, "no further bind after the rejection")
+}
+
+// gatedSecurityClient answers the first search at once, as the entry read of
+// the section does, and holds every later one (the policy read, a second
+// connection of the library) until gate is closed, then fails with fail.
+type gatedSecurityClient struct {
+	*fakeSecurityClient
+	gate  chan struct{}
+	fail  error
+	calls atomic.Int32
+}
+
+func (g *gatedSecurityClient) SearchIter(ctx context.Context, req *goldap.SearchRequest) iter.Seq2[*goldap.Entry, error] {
+	if g.calls.Add(1) == 1 {
+		return g.fakeSecurityClient.SearchIter(ctx, req)
+	}
+
+	return func(yield func(*goldap.Entry, error) bool) {
+		<-g.gate
+
+		if g.fail != nil {
+			yield(nil, g.fail)
+
+			return
+		}
+
+		for entry, err := range g.fakeSecurityClient.SearchIter(ctx, req) {
+			if !yield(entry, err) {
+				return
+			}
+		}
+	}
+}
+
+// gatedSectionApp is an app whose section reads through a gatedSecurityClient;
+// the user entry names a policy, so the section opens a second read.
+func gatedSectionApp(t *testing.T, timeout time.Duration, fail error) (*App, []*http.Cookie, *gatedSecurityClient) {
+	t.Helper()
+
+	app, store := setupFullTestApp(t)
+	cachetest.Seed(app.ldapCache, fixtureUsers(), fixtureGroups(), []ldap.Computer{})
+	app.ldapConfig.BaseDN = "dc=test,dc=local"
+	app.securityTimeout = timeout
+
+	f := newFakeSecurityClient()
+	f.put(fxAliceDN, map[string][]string{
+		"pwdPolicySubentry": {secPolicyDN}, "pwdChangedTime": {ldapTime(time.Now().Add(-time.Hour))},
+	})
+	f.put(secPolicyDN, lockingPolicy("3600"))
+
+	g := &gatedSecurityClient{fakeSecurityClient: f, gate: make(chan struct{}), fail: fail}
+	app.securityClient = g
+
+	return app, createAuthSession(t, app, store), g
+}
+
+// The section reads over several connections of the library; the deadline
+// covers the whole read, so a directory that stalls on the second one does not
+// hold the page.
+func TestUserPage_StallOnTheSecondConnectionDoesNotHoldThePage(t *testing.T) {
+	app, cookies, g := gatedSectionApp(t, 150*time.Millisecond, nil)
+	t.Cleanup(func() { close(g.gate) })
+
+	started := time.Now()
+	status, body := getBody(t, app, "/users/"+url.PathEscape(fxAliceDN), cookies, nil)
+
+	require.Equal(t, http.StatusOK, status)
+	assert.Less(t, time.Since(started), 2*time.Second, "the page waited for the second connection")
+	has(t, body, "The directory did not answer in time.")
+}
+
+// A rejected bind on any connection of the read ends the session, not only the
+// first.
+func TestUserPage_RejectedBindOnTheSecondConnectionEndsTheSession(t *testing.T) {
+	app, cookies, g := gatedSectionApp(t, 5*time.Second, goldap.NewError(goldap.LDAPResultInvalidCredentials, errors.New("rejected")))
+	close(g.gate)
+
+	path := "/users/" + url.PathEscape(fxAliceDN)
+
+	status, body := getBody(t, app, path, cookies, nil)
+	require.Equal(t, http.StatusOK, status)
+	has(t, body, "The directory rejected your sign-in.")
+
+	status, _ = getBody(t, app, path, cookies, nil)
+	assert.NotEqual(t, http.StatusOK, status, "the session ended")
+}
+
+// A rejection that arrives after the deadline cannot touch the finished
+// request; the next request ends the session.
+func TestUserPage_LateRejectedBindEndsTheSessionOnTheNextRequest(t *testing.T) {
+	app, cookies, g := gatedSectionApp(t, 100*time.Millisecond, goldap.NewError(goldap.LDAPResultInvalidCredentials, errors.New("rejected")))
+	path := "/users/" + url.PathEscape(fxAliceDN)
+
+	status, body := getBody(t, app, path, cookies, nil)
+	require.Equal(t, http.StatusOK, status)
+	has(t, body, "The directory did not answer in time.")
+
+	close(g.gate)
+	require.Eventually(t, func() bool {
+		found := false
+
+		app.rejectedLogins.Range(func(_, _ any) bool { found = true; return false })
+
+		return found
+	}, 2*time.Second, 10*time.Millisecond, "the late rejection was noted")
+
+	status, _ = getBody(t, app, path, cookies, nil)
+	assert.NotEqual(t, http.StatusOK, status, "the next request ends the session")
 }
