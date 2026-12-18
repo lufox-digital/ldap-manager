@@ -1,0 +1,881 @@
+package web
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"iter"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"regexp"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	goldap "github.com/go-ldap/ldap/v3"
+	ldap "github.com/netresearch/simple-ldap-go"
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/netresearch/ldap-manager/internal/ldap_cache/cachetest"
+	"github.com/netresearch/ldap-manager/internal/options"
+	"github.com/netresearch/ldap-manager/internal/web/templates"
+)
+
+const (
+	unlockActorDN    = "cn=john.doe,ou=users,dc=test,dc=com" // the session of createAuthSession
+	unlockGroupDN    = "cn=helpdesk,ou=groups,dc=test,dc=local"
+	unlockAdminGroup = "cn=admins,ou=groups,dc=test,dc=local"
+)
+
+// fakeUnlockClient is the signed-in user's own client: it reads the fake
+// directory and records every unlock it is asked for.
+type fakeUnlockClient struct {
+	*fakeSecurityClient
+	unlocks   []string
+	unlockErr error
+	// onUnlock changes the fake directory when the unlock succeeds.
+	onUnlock func()
+	// requestsAtUnlock is how many search requests the client had seen when
+	// the unlock arrived.
+	requestsAtUnlock int
+}
+
+func (f *fakeUnlockClient) UnlockUserContext(_ context.Context, dn string) error {
+	f.mu.Lock()
+	f.unlocks = append(f.unlocks, dn)
+	f.requestsAtUnlock = len(f.requests)
+	f.mu.Unlock()
+
+	if f.unlockErr != nil {
+		return f.unlockErr
+	}
+
+	if f.onUnlock != nil {
+		f.onUnlock()
+	}
+
+	return nil
+}
+
+var memberFilterRe = regexp.MustCompile(`^\(\|\(member=(.*)\)\(uniqueMember=(.*)\)\)$`)
+
+// SearchIter answers the membership filter of the admin group check from the
+// stored member and uniqueMember values, and every other request as the
+// security fake does.
+func (f *fakeUnlockClient) SearchIter(ctx context.Context, req *goldap.SearchRequest) iter.Seq2[*goldap.Entry, error] {
+	m := memberFilterRe.FindStringSubmatch(req.Filter)
+	if m == nil {
+		return f.fakeSecurityClient.SearchIter(ctx, req)
+	}
+
+	return func(yield func(*goldap.Entry, error) bool) {
+		f.mu.Lock()
+		f.requests = append(f.requests, req)
+		f.mu.Unlock()
+
+		if err := f.failures[strings.ToLower(req.BaseDN)]; err != nil {
+			yield(nil, err)
+
+			return
+		}
+
+		stored, ok := f.entries[strings.ToLower(req.BaseDN)]
+		if !ok {
+			yield(nil, goldap.NewError(goldap.LDAPResultNoSuchObject, errors.New("no such object")))
+
+			return
+		}
+
+		for _, attr := range []string{"member", "uniqueMember"} {
+			for _, v := range stored[attr] {
+				if strings.EqualFold(v, m[1]) {
+					yield(goldap.NewEntry(req.BaseDN, nil), nil)
+
+					return
+				}
+			}
+		}
+	}
+}
+
+func (f *fakeUnlockClient) unlockCalls() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	return append([]string(nil), f.unlocks...)
+}
+
+// lockedAlice is a locked Active Directory account that the fake unlocks.
+func lockedAlice() *fakeUnlockClient {
+	base := lockedAliceFixture()
+	u := &fakeUnlockClient{fakeSecurityClient: base}
+	u.onUnlock = func() {
+		base.put(fxAliceDN, map[string][]string{
+			"msDS-User-Account-Control-Computed": {"0"},
+			"lockoutTime":                        {"0"},
+			"badPwdCount":                        {"0"},
+			"pwdLastSet":                         {fileTime(time.Now().Add(-72 * time.Hour))},
+		})
+	}
+
+	return u
+}
+
+// unlockApp is an app whose own-bind client is u. adminCheck says nobody is an
+// administrator unless a test changes it.
+func unlockApp(t *testing.T, readOnly bool, u *fakeUnlockClient) (*App, []*http.Cookie) {
+	t.Helper()
+
+	app, cookies := securityApp(t, readOnly, u)
+	app.unlockClient = u
+	app.adminCheck = func(string) bool { return false }
+
+	return app, cookies
+}
+
+func postForm(t *testing.T, app *App, path string, cookies []*http.Cookie, form url.Values, headers map[string]string) (int, string) {
+	t.Helper()
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+
+	for _, c := range cookies {
+		req.AddCookie(c)
+	}
+
+	resp, err := app.fiber.Test(req)
+	require.NoError(t, err)
+
+	defer func() { _ = resp.Body.Close() }()
+
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+
+	return resp.StatusCode, string(body)
+}
+
+var htmxHeader = map[string]string{"HX-Request": "true"}
+
+func unlockForm(dn string) url.Values { return url.Values{"target_dn": {dn}} }
+
+// lockedBuffer is a log sink that is safe for the goroutines of a request.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	return b.buf.String()
+}
+
+// captureLog routes the global logger into a buffer for the test.
+func captureLog(t *testing.T) *lockedBuffer {
+	t.Helper()
+
+	buf := &lockedBuffer{}
+	previous := log.Logger
+	log.Logger = zerolog.New(buf)
+
+	t.Cleanup(func() { log.Logger = previous })
+
+	return buf
+}
+
+// auditLines returns the unlock audit lines of the log.
+func auditLines(logged string) []string {
+	var out []string
+
+	for _, line := range strings.Split(logged, "\n") {
+		if strings.Contains(line, `"event":"account_unlock"`) {
+			out = append(out, line)
+		}
+	}
+
+	return out
+}
+
+func TestUnlock_UnlocksAndShowsTheStateReadAfterwards(t *testing.T) {
+	u := lockedAlice()
+	app, cookies := unlockApp(t, false, u)
+	logged := captureLog(t)
+
+	status, body := postForm(t, app, "/users/unlock", cookies, unlockForm(fxAliceDN), htmxHeader)
+
+	require.Equal(t, http.StatusOK, status)
+	assert.Equal(t, []string{fxAliceDN}, u.unlockCalls(), "one unlock, for the account that was asked")
+	has(t, body, "Unlock sent.")
+	has(t, body, "id=\"account-unlock-result\"")
+	has(t, body, `role="status"`)
+	has(t, body, "None recorded", "the failed attempts are the ones read afterwards")
+	lacks(t, body, "data-unlock-form", "an unlocked account offers no unlock")
+	lacks(t, body, ">locked</span>", "the header badge follows the state read afterwards")
+	has(t, body, `hx-swap-oob="true"`)
+
+	lines := auditLines(logged.String())
+	require.Len(t, lines, 1)
+	assert.JSONEq(t, fmt.Sprintf(
+		`{"level":"info","event":"account_unlock","actor":%q,"target":%q,"action":"unlock","result":"unlocked","message":"account unlock"}`,
+		unlockActorDN, fxAliceDN), lines[0])
+}
+
+// The page shows what the directory says afterwards, not what the request
+// hoped for: an accepted unlock after which the account still reads locked is
+// reported as such, and the form is offered again.
+func TestUnlock_AcceptedButStillLockedIsReportedAsRead(t *testing.T) {
+	u := lockedAlice()
+	u.onUnlock = nil
+	app, cookies := unlockApp(t, false, u)
+
+	_, body := postForm(t, app, "/users/unlock", cookies, unlockForm(fxAliceDN), htmxHeader)
+
+	has(t, body, "Not unlocked.")
+	has(t, body, "still reads as locked")
+	has(t, body, "data-unlock-form")
+	has(t, body, ">locked</span>")
+}
+
+// Only a lock the section reads as removable is sent to the directory. A hand
+// made request for an account that does not read as locked changes nothing and
+// is logged as refused, not as an unlock.
+func TestUnlock_AccountThatDoesNotReadAsLockedIsNotUnlocked(t *testing.T) {
+	u := lockedAlice()
+	u.put(fxAliceDN, map[string][]string{
+		"msDS-User-Account-Control-Computed": {"0"},
+		"lockoutTime":                        {"0"},
+		"badPwdCount":                        {"0"},
+	})
+	app, cookies := unlockApp(t, false, u)
+	logged := captureLog(t)
+
+	status, body := postForm(t, app, "/users/unlock", cookies, unlockForm(fxAliceDN), htmxHeader)
+
+	require.Equal(t, http.StatusOK, status)
+	assert.Empty(t, u.unlockCalls(), "nothing was sent to the directory")
+	has(t, body, "Not unlocked.")
+	has(t, body, "does not read this account as locked")
+	lacks(t, body, "data-unlock-form")
+
+	lines := auditLines(logged.String())
+	require.Len(t, lines, 1)
+	assert.Contains(t, lines[0], `"level":"warn"`)
+	assert.Contains(t, lines[0], `"result":"refused_not_locked"`)
+
+	status, _ = postForm(t, app, "/users/unlock", cookies, unlockForm(fxAliceDN), nil)
+	assert.Equal(t, http.StatusForbidden, status)
+	assert.Empty(t, u.unlockCalls())
+}
+
+// An accepted unlock whose state cannot be read afterwards is not reported as
+// a success the section then contradicts with "Unknown" rows.
+func TestUnlock_AcceptedButStateNotReadableAfterwards(t *testing.T) {
+	u := lockedAlice()
+	u.onUnlock = func() { u.failures[strings.ToLower(fxAliceDN)] = errors.New("connection reset by SECRET-HOST") }
+	app, cookies := unlockApp(t, false, u)
+
+	status, body := postForm(t, app, "/users/unlock", cookies, unlockForm(fxAliceDN), htmxHeader)
+
+	require.Equal(t, http.StatusOK, status)
+	assert.Len(t, u.unlockCalls(), 1)
+	has(t, body, "The directory accepted the request, but the state could not be read afterwards")
+	lacks(t, body, "The state read afterwards is shown below")
+	lacks(t, body, "Not unlocked.", "the unlock was accepted")
+	lacks(t, body, "SECRET")
+}
+
+func TestUnlock_RereadsWithTheUsersOwnBindAfterTheWrite(t *testing.T) {
+	u := lockedAlice()
+	app, cookies := unlockApp(t, false, u)
+
+	before := len(u.requests)
+	postForm(t, app, "/users/unlock", cookies, unlockForm(fxAliceDN), htmxHeader)
+
+	u.mu.Lock()
+	defer u.mu.Unlock()
+
+	lockReads := func(reqs []*goldap.SearchRequest) int {
+		var reads int
+
+		for _, req := range reqs {
+			if req.Scope == goldap.ScopeBaseObject && strings.EqualFold(req.BaseDN, fxAliceDN) &&
+				len(req.Attributes) > 0 && req.Attributes[0] == adComputedAttr {
+				reads++
+			}
+		}
+
+		return reads
+	}
+
+	assert.Equal(t, 1, lockReads(u.requests[before:u.requestsAtUnlock]), "the lock was read once before the write")
+	assert.Equal(t, 1, lockReads(u.requests[u.requestsAtUnlock:]), "the section was read once more after the write")
+}
+
+func TestUnlock_RefusalOfTheDirectoryIsShownAndNotRetried(t *testing.T) {
+	u := lockedAlice()
+	u.unlockErr = fmt.Errorf("unlock: %w", goldap.NewError(goldap.LDAPResultInsufficientAccessRights, errors.New("denied for attribute lockoutTime")))
+	app, cookies := unlockApp(t, false, u)
+	logged := captureLog(t)
+
+	status, body := postForm(t, app, "/users/unlock", cookies, unlockForm(fxAliceDN), htmxHeader)
+
+	require.Equal(t, http.StatusOK, status, "htmx drops the body of an error status")
+	has(t, body, "Not unlocked.")
+	has(t, body, "The directory refused the unlock for your account")
+	lacks(t, body, "lockoutTime", "no text of the directory error on the page")
+	assert.Len(t, u.unlockCalls(), 1, "a refusal is not retried, and never with another account")
+	has(t, body, "data-unlock-form", "the account is still locked, the form stays")
+
+	lines := auditLines(logged.String())
+	require.Len(t, lines, 1)
+	assert.Contains(t, lines[0], `"level":"warn"`)
+	assert.Contains(t, lines[0], `"result":"refused_by_directory"`)
+	assert.Contains(t, lines[0], `"ldap_result":50`)
+	assert.NotContains(t, lines[0], "lockoutTime")
+
+	status, _ = postForm(t, app, "/users/unlock", cookies, unlockForm(fxAliceDN), nil)
+	assert.Equal(t, http.StatusForbidden, status, "a plain form post gets the status of the refusal")
+}
+
+func TestUnlock_OtherOutcomes(t *testing.T) {
+	cases := map[string]struct {
+		err    error
+		result string
+		text   string
+		status int
+		title  string // the lead of the result; "Not unlocked." when empty
+	}{
+		"administrative lock": {
+			err:    fmt.Errorf("unlock %q: pwdAccountLockedTime %q is no time: %w", fxAliceDN, "SECRET-STAMP", ldap.ErrAccountAdministrativelyLocked),
+			result: unlockAdminLock, text: "An administrator set this lock on purpose", status: http.StatusForbidden,
+		},
+		"unsupported server": {
+			err: ldap.ErrUnlockNotSupported, result: unlockUnsupported,
+			text: "does not support unlocking", status: http.StatusForbidden,
+		},
+		"account not found": {
+			err: fmt.Errorf("%w: %s", ldap.ErrUserNotFound, fxAliceDN), result: unlockNotFound,
+			text: "not found, or your account cannot read it", status: http.StatusForbidden,
+		},
+		"no answer in time": {
+			err: fmt.Errorf("unlock: %w", context.DeadlineExceeded), result: unlockTimedOut,
+			text: "may still have been applied", status: http.StatusBadGateway, title: "Outcome unknown.",
+		},
+		"any other failure": {
+			err: errors.New("connection reset by SECRET-HOST"), result: unlockFailed,
+			text: "The unlock failed.", status: http.StatusBadGateway,
+		},
+		"other result code of the directory": {
+			err:    goldap.NewError(goldap.LDAPResultConstraintViolation, errors.New("SECRET-DETAIL")),
+			result: unlockRefusedDir, text: "The directory refused the unlock.", status: http.StatusForbidden,
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			u := lockedAlice()
+			u.unlockErr = tc.err
+			app, cookies := unlockApp(t, false, u)
+			logged := captureLog(t)
+
+			status, body := postForm(t, app, "/users/unlock", cookies, unlockForm(fxAliceDN), nil)
+
+			assert.Equal(t, tc.status, status)
+
+			if tc.title == "" {
+				has(t, body, "Not unlocked.")
+			} else {
+				has(t, body, tc.title)
+				lacks(t, body, "Not unlocked.", "an unknown outcome is not reported as a refusal")
+			}
+
+			has(t, body, tc.text)
+			assert.Len(t, u.unlockCalls(), 1)
+			lacks(t, body, "SECRET", "the error text stays off the page")
+
+			lines := auditLines(logged.String())
+			require.Len(t, lines, 1)
+			assert.Contains(t, lines[0], `"result":"`+tc.result+`"`)
+			assert.NotContains(t, lines[0], "SECRET", "the error text stays out of the log")
+		})
+	}
+}
+
+func TestUnlock_ReadOnlyModeRefusesAndOffersNothing(t *testing.T) {
+	u := lockedAlice()
+	app, cookies := unlockApp(t, true, u)
+
+	status, body := postForm(t, app, "/users/unlock", cookies, unlockForm(fxAliceDN), htmxHeader)
+	assert.Equal(t, http.StatusForbidden, status)
+	assert.Contains(t, body, "read-only mode")
+	assert.Empty(t, u.unlockCalls())
+
+	status, body = getBody(t, app, sectionPath, cookies, htmxHeader)
+	require.Equal(t, http.StatusOK, status)
+	has(t, body, "drawer__badge--danger", "the lock is still shown")
+	lacks(t, body, "data-unlock-form")
+	lacks(t, body, "/users/unlock")
+}
+
+func TestUnlock_OneAccountPerRequest(t *testing.T) {
+	cases := map[string]url.Values{
+		"none":                    {},
+		"two":                     {"target_dn": {fxAliceDN, fxBobDN}},
+		"the same twice":          {"target_dn": {fxAliceDN, fxAliceDN}},
+		"not a DN":                {"target_dn": {"alice"}},
+		"outside the directory":   {"target_dn": {"cn=alice,ou=people,dc=other,dc=org"}},
+		"a control character":     {"target_dn": {"cn=alice\n,ou=people,dc=test,dc=local"}},
+		"an empty value":          {"target_dn": {""}},
+		"a field under a new key": {"user_dn": {fxAliceDN}},
+	}
+
+	for name, form := range cases {
+		t.Run(name, func(t *testing.T) {
+			u := lockedAlice()
+			app, cookies := unlockApp(t, false, u)
+
+			status, _ := postForm(t, app, "/users/unlock", cookies, form, htmxHeader)
+
+			assert.Equal(t, http.StatusBadRequest, status)
+			assert.Empty(t, u.unlockCalls(), "nothing was written")
+		})
+	}
+}
+
+func TestUnlock_UnlockGroup(t *testing.T) {
+	seed := func(app *App, groups ...[]string) {
+		g := fixtureGroups()
+		if len(groups) > 0 {
+			g = append(g, cachetest.NewGroupWithDN(unlockGroupDN, "helpdesk", groups[0]))
+		}
+
+		cachetest.Seed(app.ldapCache, fixtureUsers(), g, []ldap.Computer{})
+	}
+
+	cases := map[string]struct {
+		configure func(app *App)
+		unlocked  bool
+		result    string
+		text      string
+	}{
+		"group unset: the directory decides": {
+			configure: func(app *App) { seed(app) },
+			unlocked:  true, result: unlockOK,
+		},
+		"member of the group": {
+			configure: func(app *App) { app.unlockGroupDN = unlockGroupDN; seed(app, []string{unlockActorDN}) },
+			unlocked:  true, result: unlockOK,
+		},
+		"member, written in another case": {
+			configure: func(app *App) {
+				app.unlockGroupDN = strings.ToUpper(unlockGroupDN)
+				seed(app, []string{unlockActorDN})
+			},
+			unlocked: true, result: unlockOK,
+		},
+		"not a member": {
+			configure: func(app *App) { app.unlockGroupDN = unlockGroupDN; seed(app, []string{fxBobDN}) },
+			result:    unlockRefusedGroup, text: "your account is not one of them",
+		},
+		"group missing from the cache": {
+			configure: func(app *App) { app.unlockGroupDN = unlockGroupDN; seed(app) },
+			result:    unlockGroupUnchecked, text: "cannot be checked right now",
+		},
+		"no cache of the service account": {
+			configure: func(app *App) { app.unlockGroupDN = unlockGroupDN; app.ldapCache = nil },
+			result:    unlockGroupUnchecked, text: "cannot be checked right now",
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			u := lockedAlice()
+			app, cookies := unlockApp(t, false, u)
+			tc.configure(app)
+			logged := captureLog(t)
+
+			_, body := postForm(t, app, "/users/unlock", cookies, unlockForm(fxAliceDN), htmxHeader)
+
+			if tc.unlocked {
+				assert.Len(t, u.unlockCalls(), 1)
+				has(t, body, "Unlock sent.")
+			} else {
+				assert.Empty(t, u.unlockCalls(), "the directory was not asked")
+				has(t, body, "Not unlocked.")
+				has(t, body, tc.text)
+			}
+
+			lines := auditLines(logged.String())
+			require.Len(t, lines, 1)
+			assert.Contains(t, lines[0], `"result":"`+tc.result+`"`)
+		})
+	}
+}
+
+func TestUnlock_PrivilegedTarget(t *testing.T) {
+	adminGroupEntry := func(members ...string) map[string][]string {
+		return map[string][]string{"member": members}
+	}
+
+	cases := map[string]struct {
+		target   map[string][]string // attributes of the target the user's own bind reads
+		group    map[string][]string // the admin group as the user's own bind reads it; nil: not visible
+		cache    []string            // members of the admin group in the service account's cache
+		admin    bool                // the acting user is an administrator
+		failList error               // the group read fails
+		want     string
+	}{
+		"adminCount 1": {target: map[string][]string{"adminCount": {"1"}}, want: unlockRefusedPriv},
+		"adminCount 1, acting user is an admin": {
+			target: map[string][]string{"adminCount": {"1"}}, admin: true, want: unlockOK,
+		},
+		"adminCount 0":                 {target: map[string][]string{"adminCount": {"0"}}, want: unlockOK},
+		"adminCount unreadable":        {target: map[string][]string{}, want: unlockOK},
+		"memberOf the admin group":     {target: map[string][]string{"memberOf": {strings.ToUpper(unlockAdminGroup)}}, want: unlockRefusedPriv},
+		"memberOf another group":       {target: map[string][]string{"memberOf": {fxMidDN}}, want: unlockOK},
+		"listed by member":             {target: map[string][]string{}, group: adminGroupEntry(fxAliceDN), want: unlockRefusedPriv},
+		"listed by uniqueMember":       {target: map[string][]string{}, group: map[string][]string{"uniqueMember": {fxAliceDN}}, want: unlockRefusedPriv},
+		"listed, acting user is admin": {target: map[string][]string{}, group: adminGroupEntry(fxAliceDN), admin: true, want: unlockOK},
+		"group lists others":           {target: map[string][]string{}, group: adminGroupEntry(fxBobDN), want: unlockOK},
+		"admin group not visible":      {target: map[string][]string{}, want: unlockOK},
+		// The service account's cache lists the target, the acting user's bind
+		// does not see it: a refusal on the cache's word would tell a user
+		// that a hidden account is privileged.
+		"only the cache lists the target": {target: map[string][]string{}, cache: []string{fxAliceDN}, want: unlockOK},
+		"group read fails": {
+			target: map[string][]string{}, failList: errors.New("connection reset"), want: unlockTargetUnreadable,
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			u := lockedAlice()
+			u.entries[strings.ToLower(fxAliceDN)] = mergeAttrs(u.entries[strings.ToLower(fxAliceDN)], tc.target)
+
+			if tc.group != nil {
+				u.put(unlockAdminGroup, tc.group)
+			}
+
+			if tc.failList != nil {
+				u.failures[strings.ToLower(unlockAdminGroup)] = tc.failList
+			}
+
+			app, cookies := unlockApp(t, false, u)
+			app.adminGroupDN = unlockAdminGroup
+			app.adminCheck = func(dn string) bool { return tc.admin && dn == unlockActorDN }
+			cachetest.Seed(app.ldapCache, fixtureUsers(),
+				append(fixtureGroups(), cachetest.NewGroupWithDN(unlockAdminGroup, "admins", tc.cache)), []ldap.Computer{})
+			logged := captureLog(t)
+
+			status, body := postForm(t, app, "/users/unlock", cookies, unlockForm(fxAliceDN), nil)
+
+			lines := auditLines(logged.String())
+			require.Len(t, lines, 1)
+			assert.Contains(t, lines[0], `"result":"`+tc.want+`"`)
+
+			if tc.want == unlockOK {
+				assert.Equal(t, http.StatusOK, status)
+				assert.Len(t, u.unlockCalls(), 1)
+
+				return
+			}
+
+			assert.Equal(t, http.StatusForbidden, status)
+			assert.Empty(t, u.unlockCalls(), "the directory was not asked to unlock")
+			has(t, body, "Not unlocked.")
+		})
+	}
+}
+
+func mergeAttrs(base, extra map[string][]string) map[string][]string {
+	out := map[string][]string{}
+	for k, v := range base {
+		out[k] = v
+	}
+
+	for k, v := range extra {
+		out[k] = v
+	}
+
+	return out
+}
+
+// Without an admin group the check rests on adminCount alone, and the filter
+// of the group read carries the DN escaped.
+func TestUnlock_WithoutAdminGroupOnlyAdminCountCounts(t *testing.T) {
+	u := lockedAlice()
+	app, cookies := unlockApp(t, false, u)
+	app.adminGroupDN = ""
+	u.put(unlockAdminGroup, map[string][]string{"member": {fxAliceDN}})
+
+	postForm(t, app, "/users/unlock", cookies, unlockForm(fxAliceDN), nil)
+
+	assert.Len(t, u.unlockCalls(), 1)
+
+	for _, req := range u.requests {
+		assert.NotEqual(t, strings.ToLower(unlockAdminGroup), strings.ToLower(req.BaseDN), "no group read")
+	}
+}
+
+func TestListedInGroup_EscapesTheDNInTheFilter(t *testing.T) {
+	f := newFakeSecurityClient()
+	f.put(unlockAdminGroup, map[string][]string{})
+
+	_, err := listedInGroup(t.Context(), f, unlockAdminGroup, "cn=Smith\\, J (a)*,ou=people,dc=test,dc=local")
+	require.NoError(t, err)
+	require.Len(t, f.requests, 1)
+
+	filter := f.requests[0].Filter
+	assert.Contains(t, filter, `\5c`)
+	assert.Contains(t, filter, `\28a\29`)
+	assert.Contains(t, filter, `\2a`)
+	assert.Equal(t, goldap.ScopeBaseObject, f.requests[0].Scope)
+	assert.Equal(t, []string{"1.1"}, f.requests[0].Attributes)
+}
+
+func TestUnlock_TargetThatCannotBeReadIsNotUnlocked(t *testing.T) {
+	u := lockedAlice()
+	app, cookies := unlockApp(t, false, u)
+	delete(u.entries, strings.ToLower(fxAliceDN))
+	logged := captureLog(t)
+
+	status, body := postForm(t, app, "/users/unlock", cookies, unlockForm(fxAliceDN), nil)
+
+	assert.Equal(t, http.StatusForbidden, status)
+	assert.Empty(t, u.unlockCalls())
+	has(t, body, "cannot read this account")
+	assert.Contains(t, logged.String(), `"result":"refused_target_not_readable"`)
+}
+
+// The audit line never carries a password, and names neither attribute values
+// nor the error text; it is written for a refusal as it is for a success.
+func TestUnlock_LogLineHasTheFourFieldsAndNothingElse(t *testing.T) {
+	for name, err := range map[string]error{"success": nil, "refusal": ldap.ErrUnlockNotSupported} {
+		t.Run(name, func(t *testing.T) {
+			u := lockedAlice()
+			u.unlockErr = err
+			app, cookies := unlockApp(t, false, u)
+			logged := captureLog(t)
+
+			postForm(t, app, "/users/unlock", cookies, unlockForm(fxAliceDN), nil)
+
+			lines := auditLines(logged.String())
+			require.Len(t, lines, 1)
+
+			for _, field := range []string{"actor", "target", "action", "result"} {
+				assert.Contains(t, lines[0], `"`+field+`":`)
+			}
+
+			if err == nil {
+				assert.Contains(t, lines[0], `"level":"info"`)
+			} else {
+				assert.Contains(t, lines[0], `"level":"warn"`, "a refusal is a warning")
+			}
+
+			assert.NotContains(t, logged.String(), "testpass", "no password")
+			assert.NotContains(t, lines[0], "badPwdCount")
+		})
+	}
+}
+
+// The unlock reaches the directory through the unlock client alone, which is
+// the signed-in user's own client; the service account's client is not part
+// of the handler.
+func TestUnlock_NeverUsesTheServiceAccount(t *testing.T) {
+	u := lockedAlice()
+	u.unlockErr = ldap.ErrUnlockNotSupported
+	app, cookies := unlockApp(t, false, u)
+	require.Nil(t, app.ldapReadonly)
+
+	postForm(t, app, "/users/unlock", cookies, unlockForm(fxAliceDN), htmxHeader)
+
+	assert.Len(t, u.unlockCalls(), 1, "one attempt, no second one")
+}
+
+func TestUnlock_PlainFormPostRendersTheUserPage(t *testing.T) {
+	u := lockedAlice()
+	app, cookies := unlockApp(t, false, u)
+
+	status, body := postForm(t, app, "/users/unlock", cookies, unlockForm(fxAliceDN), nil)
+
+	require.Equal(t, http.StatusOK, status)
+	has(t, body, "<!doctype html>")
+	has(t, body, "drawer--full")
+	has(t, body, "Unlock sent.")
+	lacks(t, body, "data-account-security-loading")
+}
+
+func TestAccountSecurityFragment_OffersTheUnlockOnlyForALiftableLock(t *testing.T) {
+	t.Run("locked Active Directory account", func(t *testing.T) {
+		app, cookies := unlockApp(t, false, lockedAlice())
+
+		_, body := getBody(t, app, sectionPath, cookies, htmxHeader)
+
+		has(t, body, "data-unlock-form")
+		has(t, body, `action="/users/unlock"`)
+		has(t, body, `hx-post="/users/unlock"`)
+		has(t, body, `name="target_dn" value="`+fxAliceDN+`"`)
+		has(t, body, `name="csrf_token"`)
+		has(t, body, "Failed sign-in attempts: 4 recorded.", "the count stands next to the button as text")
+		has(t, body, "<details", "the confirmation is a disclosure")
+		has(t, body, ">Confirm unlock</button>")
+		has(t, body, "does not enable a disabled account and does not change the password")
+		lacks(t, body, "aria-live")
+		lacks(t, body, "autofocus")
+	})
+
+	t.Run("account that is not locked", func(t *testing.T) {
+		u := lockedAlice()
+		u.onUnlock()
+		app, cookies := unlockApp(t, false, u)
+
+		_, body := getBody(t, app, sectionPath, cookies, htmxHeader)
+
+		lacks(t, body, "data-unlock-form")
+	})
+
+	t.Run("directory that shows no lock state", func(t *testing.T) {
+		u := lockedAlice()
+		u.put(fxAliceDN, map[string][]string{})
+		app, cookies := unlockApp(t, false, u)
+
+		_, body := getBody(t, app, sectionPath, cookies, htmxHeader)
+
+		has(t, body, "Unknown")
+		lacks(t, body, "data-unlock-form")
+	})
+}
+
+func TestAccountSecurityFragment_OpenLDAPLocks(t *testing.T) {
+	stamp := func(at time.Time) map[string][]string {
+		return map[string][]string{"pwdAccountLockedTime": {ldapTime(at)}, "pwdPolicySubentry": {secPolicyDN}}
+	}
+
+	cases := map[string]struct {
+		user   map[string][]string
+		policy string
+		form   bool
+		admin  bool
+	}{
+		"lock stamp within the duration": {user: stamp(time.Now().Add(-time.Minute)), policy: "3600", form: true},
+		"lock stamp without a duration":  {user: stamp(time.Now().Add(-time.Minute)), policy: "0", form: true},
+		"administrative lock":            {user: map[string][]string{"pwdAccountLockedTime": {"000001010000Z"}, "pwdPolicySubentry": {secPolicyDN}}, policy: "3600", admin: true},
+		"temporary lock after failures": {
+			user: map[string][]string{
+				"pwdAccountTmpLockoutEnd": {ldapTime(time.Now().Add(time.Hour))}, "pwdPolicySubentry": {secPolicyDN},
+			},
+			policy: "3600",
+		},
+		"validity window passed": {
+			user: map[string][]string{
+				"pwdEndTime": {ldapTime(time.Now().Add(-time.Hour))}, "pwdPolicySubentry": {secPolicyDN},
+			},
+			policy: "3600",
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			u := &fakeUnlockClient{fakeSecurityClient: newFakeSecurityClient()}
+			u.put(fxAliceDN, tc.user)
+			u.put(secPolicyDN, lockingPolicy(tc.policy))
+			app, cookies := unlockApp(t, false, u)
+			app.ldapConfig.IsActiveDirectory = false
+
+			_, body := getBody(t, app, sectionPath, cookies, htmxHeader)
+
+			has(t, body, "drawer__badge--danger", "all of them read Locked: Yes")
+			assert.Equal(t, tc.form, strings.Contains(body, "data-unlock-form"))
+			assert.Equal(t, tc.admin, strings.Contains(body, "data-unlock-administrative"))
+		})
+	}
+}
+
+func TestLockKinds(t *testing.T) {
+	now := securityNow
+
+	ad := buildAccountSecurity(t.Context(), adUser(map[string][]string{
+		"msDS-User-Account-Control-Computed": {"16"},
+	}), true, secUserDN, now)
+	assert.Equal(t, templates.LockLiftable, ad.LockKind)
+
+	notLocked := buildAccountSecurity(t.Context(), adUser(map[string][]string{
+		"msDS-User-Account-Control-Computed": {"0"},
+	}), true, secUserDN, now)
+	assert.Equal(t, templates.LockNone, notLocked.LockKind)
+
+	permanent := buildPpolicy(t, policyClient(map[string][]string{"pwdAccountLockedTime": {"000001010000Z"}}, lockingPolicy("3600")))
+	assert.True(t, permanent.Locked)
+	assert.Equal(t, templates.LockAdministrative, permanent.LockKind)
+}
+
+// The form carries a token, and the token of the section is the one the CSRF
+// middleware accepts: a post without it is refused, a post with it unlocks.
+func TestUnlock_NeedsTheCSRFTokenTheSectionCarries(t *testing.T) {
+	app, store := setupCSRFBulkTestApp(t)
+	u := lockedAlice()
+	app.securityClient = u
+	app.unlockClient = u
+	app.adminCheck = func(string) bool { return false }
+	app.ldapConfig.BaseDN = "dc=test,dc=local"
+	app.ldapConfig.IsActiveDirectory = true
+
+	csrf := createCSRFConfig(&options.Opts{CookieSecure: false}, store)
+	app.registerAccountSecurityRoute(app.fiber, app.requireSession(), csrf)
+	protected := app.fiber.Group("/", app.RequireAuth(), csrf)
+	app.registerDirectoryWriteRoutes(protected)
+
+	cookies := createAuthSession(t, app, store)
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, sectionPath, http.NoBody)
+	req.Header.Set("HX-Request", "true")
+
+	for _, c := range cookies {
+		req.AddCookie(c)
+	}
+
+	resp, err := app.fiber.Test(req)
+	require.NoError(t, err)
+
+	raw, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+
+	m := regexp.MustCompile(`name="csrf_token" value="([^"]+)"`).FindStringSubmatch(string(raw))
+	require.NotNil(t, m, "the form carries the token")
+
+	all := append(append([]*http.Cookie{}, cookies...), resp.Cookies()...)
+
+	status, _ := postForm(t, app, "/users/unlock", all, unlockForm(fxAliceDN), htmxHeader)
+	assert.Equal(t, http.StatusForbidden, status, "no token")
+	assert.Empty(t, u.unlockCalls())
+
+	status, _ = postForm(t, app, "/users/unlock", all, url.Values{"target_dn": {fxAliceDN}, "csrf_token": {"wrong"}}, htmxHeader)
+	assert.Equal(t, http.StatusForbidden, status, "a wrong token")
+	assert.Empty(t, u.unlockCalls())
+
+	status, body := postForm(t, app, "/users/unlock", all, url.Values{"target_dn": {fxAliceDN}, "csrf_token": {m[1]}}, htmxHeader)
+	require.Equal(t, http.StatusOK, status)
+	has(t, body, "Unlock sent.")
+	assert.Equal(t, []string{fxAliceDN}, u.unlockCalls())
+}

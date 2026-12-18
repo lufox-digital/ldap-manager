@@ -53,6 +53,13 @@ type App struct {
 	exportDisabled  bool // DISABLE_EXPORT: the list pages offer no export
 	exportMax       int  // EXPORT_MAX_ENTRIES: largest export; 0 means no cap
 
+	// unlockGroupDN is the group whose members may unlock accounts; empty
+	// means the directory alone decides.
+	unlockGroupDN string
+	// unlockClient overrides the signed-in user's own client for an unlock.
+	// Nil in production; tests inject a fake.
+	unlockClient unlockClient
+
 	// adminCheck resolves whether a viewer DN is an admin. Nil in production,
 	// where isAdmin is used. Tests inject it to exercise the admit path and
 	// the handler behind RequireAdmin, which is otherwise unreachable because
@@ -332,6 +339,7 @@ func NewApp(opts *options.Opts) (*App, error) {
 		ldapCache:       ldapCache,
 		viewerDirs:      newViewerDirectories(viewerDirectoryTTL),
 		adminGroupDN:    opts.AdminGroupDN,
+		unlockGroupDN:   opts.UnlockGroupDN,
 		readOnlyMode:    opts.ReadOnlyMode,
 		exportDisabled:  opts.DisableExport,
 		exportMax:       opts.ExportMaxEntries,
@@ -565,6 +573,9 @@ func (a *App) registerDirectoryWriteRoutes(protected fiber.Router) {
 	protected.Post("/users/bulk", a.requireDirectoryWrites, a.handleBulkUsers)
 	protected.Post("/groups/bulk", a.requireDirectoryWrites, a.handleBulkGroups)
 	protected.Post("/computers/bulk", a.requireDirectoryWrites, a.handleBulkComputers)
+	// One account per request; registered before the wildcard that would
+	// read "unlock" as a DN.
+	protected.Post("/users/unlock", a.requireDirectoryWrites, a.handleUnlock)
 	protected.Post("/users/*", a.requireDirectoryWrites, a.userModifyHandler)
 	protected.Post("/groups/*", a.requireDirectoryWrites, a.groupModifyHandler)
 }

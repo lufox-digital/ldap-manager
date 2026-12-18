@@ -1,0 +1,188 @@
+//go:build integration
+
+package web
+
+// The unlock against a real OpenLDAP with the ppolicy overlay, through the
+// handler and the library, with the signed-in user's own bind.
+//
+// Directory rules of this test, added on top of startPpolicyDirectory (which
+// is started afresh, so no other test sees them):
+//   - cn=helpdesk may write the lock stamp pwdAccountLockedTime,
+//   - the service reader may write it too, so that a retry with the service
+//     account would remove a lock the signed-in user was refused,
+//   - cn=viewer, the user of the other tests, may only read it.
+
+import (
+	"net/http"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	goldap "github.com/go-ldap/ldap/v3"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+const (
+	helpdeskCN   = "helpdesk"
+	helpdeskPass = "pw-helpdesk"
+	adminsDN     = "cn=admins,ou=groups," + secBaseDN
+)
+
+func lockStamp(t *testing.T, env *ldapIntegrationEnv, dn string) string {
+	t.Helper()
+
+	l := dialScope(t, env)
+	require.NoError(t, l.Bind(secAdminDN, secAdminPass))
+
+	res, err := l.Search(goldap.NewSearchRequest(dn, goldap.ScopeBaseObject, goldap.NeverDerefAliases, 1, 5, false,
+		"(objectClass=*)", []string{"pwdAccountLockedTime", "pwdFailureTime"}, nil))
+	require.NoError(t, err)
+	require.Len(t, res.Entries, 1)
+
+	return res.Entries[0].GetAttributeValue("pwdAccountLockedTime") + "|" +
+		strings.Join(res.Entries[0].GetAttributeValues("pwdFailureTime"), ",")
+}
+
+func addUnlockUser(t *testing.T, l *goldap.Conn, cn string) {
+	t.Helper()
+
+	add := goldap.NewAddRequest(secUser(cn), nil)
+	add.Attribute("objectClass", []string{"inetOrgPerson", "organizationalPerson", "person", "top"})
+	add.Attribute("cn", []string{cn})
+	add.Attribute("sn", []string{cn})
+	add.Attribute("uid", []string{cn})
+	add.Attribute("userPassword", []string{"pw-" + cn})
+	require.NoError(t, l.Add(add))
+	setOp(t, l, secUser(cn), "pwdPolicySubentry", secPolicyDNIT)
+}
+
+func TestUnlock_PpolicyIntegration(t *testing.T) {
+	env := startPpolicyDirectory(t)
+
+	cfg := dialScope(t, env)
+	require.NoError(t, cfg.Bind("cn=admin,cn=config", "config123"))
+
+	acl := goldap.NewModifyRequest("olcDatabase={1}mdb,cn=config", nil)
+	acl.Add("olcAccess", []string{
+		"{0}to attrs=pwdAccountLockedTime,pwdFailureTime by dn.exact=\"" + secUser(helpdeskCN) + "\" write" +
+			" by dn.exact=\"" + secReaderDN + "\" write by * break",
+		// The privileged-target check reads the admin group's member list with the
+		// signed-in user's own bind. A directory that hides the list from that user
+		// shows no membership, which the check cannot tell from "not a member".
+		"{1}to dn.exact=\"" + adminsDN + "\" attrs=member by dn.exact=\"" + secUser(helpdeskCN) + "\" read by * break",
+	})
+	require.NoError(t, cfg.Modify(acl), "let the helpdesk write the lock stamp")
+
+	root := dialScope(t, env)
+	require.NoError(t, root.Bind(secAdminDN, secAdminPass))
+
+	group := goldap.NewAddRequest("ou=groups,"+secBaseDN, nil)
+	group.Attribute("objectClass", []string{"organizationalUnit", "top"})
+	group.Attribute("ou", []string{"groups"})
+	require.NoError(t, root.Add(group))
+
+	for _, cn := range []string{helpdeskCN, "lockedplain", "lockedrefused", "lockedperm", "lockedadmin"} {
+		addUnlockUser(t, root, cn)
+	}
+
+	admins := goldap.NewAddRequest(adminsDN, nil)
+	admins.Attribute("objectClass", []string{"groupOfNames", "top"})
+	admins.Attribute("cn", []string{"admins"})
+	admins.Attribute("member", []string{secUser("lockedadmin")})
+	require.NoError(t, root.Add(admins))
+
+	stamp := time.Now().UTC().Add(-time.Minute).Format("20060102150405Z")
+	for _, cn := range []string{"lockedplain", "lockedrefused", "lockedadmin"} {
+		setOp(t, root, secUser(cn), "pwdAccountLockedTime", stamp)
+	}
+
+	setOp(t, root, secUser("lockedperm"), "pwdAccountLockedTime", permanentLock)
+
+	// Preconditions: what each bind may do, on direct binds.
+	own := dialScope(t, env)
+	require.NoError(t, own.Bind(secViewerDN, secViewerPass))
+	probe := goldap.NewModifyRequest(secUser("lockedrefused"), nil)
+	probe.Delete("pwdAccountLockedTime", []string{stamp})
+	require.Error(t, own.Modify(probe), "the viewer may not write the lock stamp")
+	require.True(t, strings.HasPrefix(lockStamp(t, env, secUser("lockedrefused")), stamp), "the lock is still there")
+
+	app, store := setupLDAPTestApp(t, env)
+	app.adminGroupDN = adminsDN
+
+	helpdesk := scopeSessionWith(t, store, secUser(helpdeskCN), helpdeskPass)
+	viewer := scopeSessionWith(t, store, secViewerDN, secViewerPass)
+
+	fragment := func(cookies []*http.Cookie, cn string) string {
+		t.Helper()
+
+		_, body := scopeBody(t, app, "/account-security/"+url.PathEscape(secUser(cn)), cookies)
+
+		return body
+	}
+
+	unlock := func(cookies []*http.Cookie, cn string) (int, string) {
+		t.Helper()
+
+		return postForm(t, app, "/users/unlock", cookies, unlockForm(secUser(cn)), htmxHeader)
+	}
+
+	t.Run("the section offers the unlock for a lock stamp", func(t *testing.T) {
+		body := fragment(helpdesk, "lockedplain")
+		has(t, body, "data-unlock-form")
+		has(t, body, "Failed sign-in attempts: None recorded.")
+	})
+
+	t.Run("the helpdesk unlocks, the state is read afterwards", func(t *testing.T) {
+		status, body := unlock(helpdesk, "lockedplain")
+
+		require.Equal(t, http.StatusOK, status)
+		has(t, body, "Unlock sent.")
+		assert.Contains(t, securityText(t, body), "Locked No lock recorded")
+		lacks(t, body, "data-unlock-form")
+		assert.True(t, strings.HasPrefix(lockStamp(t, env, secUser("lockedplain")), "|"), "the stamp is gone: %s",
+			lockStamp(t, env, secUser("lockedplain")))
+	})
+
+	t.Run("the directory's refusal is shown and the service account does not take over", func(t *testing.T) {
+		status, body := unlock(viewer, "lockedrefused")
+
+		require.Equal(t, http.StatusOK, status)
+		has(t, body, "Not unlocked.")
+		has(t, body, "The directory refused the unlock for your account")
+		assert.True(t, strings.HasPrefix(lockStamp(t, env, secUser("lockedrefused")), stamp),
+			"the lock is still there, although the service reader may write the stamp")
+		has(t, body, "data-unlock-form")
+	})
+
+	t.Run("an administrative lock is shown as such and not removed", func(t *testing.T) {
+		body := fragment(helpdesk, "lockedperm")
+		has(t, body, "data-unlock-administrative")
+		lacks(t, body, "data-unlock-form")
+
+		status, body := unlock(helpdesk, "lockedperm")
+		require.Equal(t, http.StatusOK, status)
+		has(t, body, "An administrator set this lock on purpose")
+		assert.True(t, strings.HasPrefix(lockStamp(t, env, secUser("lockedperm")), permanentLock))
+	})
+
+	t.Run("a member of the admin group is not unlocked by a user who is no admin", func(t *testing.T) {
+		status, body := unlock(helpdesk, "lockedadmin")
+
+		require.Equal(t, http.StatusOK, status)
+		has(t, body, "This account is privileged")
+		assert.True(t, strings.HasPrefix(lockStamp(t, env, secUser("lockedadmin")), stamp), "the lock is still there")
+	})
+
+	t.Run("an admin unlocks the privileged account", func(t *testing.T) {
+		app.adminCheck = func(dn string) bool { return strings.EqualFold(dn, secUser(helpdeskCN)) }
+		t.Cleanup(func() { app.adminCheck = nil })
+
+		status, body := unlock(helpdesk, "lockedadmin")
+
+		require.Equal(t, http.StatusOK, status)
+		has(t, body, "Unlock sent.")
+		assert.True(t, strings.HasPrefix(lockStamp(t, env, secUser("lockedadmin")), "|"))
+	})
+}

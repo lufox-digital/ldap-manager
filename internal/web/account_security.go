@@ -144,6 +144,8 @@ func (a *App) accountSecurityFor(c fiber.Ctx, userDN string) *templates.AccountS
 			return unknownSecurity("The directory rejected your sign-in. Sign in again to see this section.")
 		}
 
+		a.offerUnlock(c, got.vm, userDN)
+
 		return got.vm
 	case <-ctx.Done():
 		// A rejection that arrives after the request ended cannot touch the
@@ -449,8 +451,17 @@ func buildAccountSecurity(
 	}
 
 	for _, row := range vm.Rows {
-		if row.Label == labelMustChange && row.Value == "Yes" {
+		switch {
+		case row.Label == labelMustChange && row.Value == "Yes":
 			vm.MustChange = true
+		case row.Label == labelFailed:
+			vm.Failed = row.Value
+		case row.Label == labelLocked:
+			vm.LockKnown = row.Value == "Yes" || row.Value == "No"
+
+			if vm.Locked {
+				vm.LockKind = row.Lock
+			}
 		}
 	}
 
@@ -548,7 +559,9 @@ func adLockedRow(entry *goldap.Entry) templates.AccountSecurityRow {
 		return templates.AccountSecurityRow{Label: labelLocked, Value: "No"}
 	}
 
-	row := templates.AccountSecurityRow{Label: labelLocked, Value: "Yes", Level: templates.SecurityAlert}
+	row := templates.AccountSecurityRow{
+		Label: labelLocked, Value: "Yes", Level: templates.SecurityAlert, Lock: templates.LockLiftable,
+	}
 	if at, ok := fileTimeToTime(entry.GetEqualFoldAttributeValue("lockoutTime")); ok {
 		row.Detail = lockedSincePrefix + formatSecurityTime(at) + "."
 	}
@@ -851,8 +864,19 @@ func slapdTime(raw string) (at time.Time, ok bool) {
 	return at, true
 }
 
+// lockedYes is a lock the unlock does not remove: a validity window, a
+// temporary lock, or a stamp that cannot be read. lockStampRow marks the locks
+// an unlock does remove.
 func lockedYes(detail string) templates.AccountSecurityRow {
-	return templates.AccountSecurityRow{Label: labelLocked, Value: "Yes", Level: templates.SecurityAlert, Detail: detail}
+	return templates.AccountSecurityRow{
+		Label: labelLocked, Value: "Yes", Level: templates.SecurityAlert, Detail: detail, Lock: templates.LockOther,
+	}
+}
+
+func withLock(row templates.AccountSecurityRow, kind templates.LockKind) templates.AccountSecurityRow {
+	row.Lock = kind
+
+	return row
 }
 
 func lockedNo(value, detail string) templates.AccountSecurityRow {
@@ -1020,14 +1044,15 @@ func lockStampRow(raw string, policy *ppolicyPolicy, now time.Time) templates.Ac
 
 	switch {
 	case permanent:
-		return lockedYes("Locked until an administrator removes the lock.")
+		return withLock(lockedYes("Locked until an administrator removes the lock."), templates.LockAdministrative)
 	case now.Before(at):
 		return lockedNo("No", "A lock starts at "+formatSecurityTime(at)+".")
 	case policy.lockoutDuration == 0:
-		return lockedYes(lockedSincePrefix + formatSecurityTime(at) + ", until an administrator removes the lock.")
+		return withLock(lockedYes(lockedSincePrefix+formatSecurityTime(at)+", until an administrator removes the lock."),
+			templates.LockLiftable)
 	case now.Before(at.Add(policy.lockoutDuration)):
-		return lockedYes(lockedSincePrefix + formatSecurityTime(at) + ". It ends by itself at " +
-			formatSecurityTime(at.Add(policy.lockoutDuration)) + ".")
+		return withLock(lockedYes(lockedSincePrefix+formatSecurityTime(at)+". It ends by itself at "+
+			formatSecurityTime(at.Add(policy.lockoutDuration))+"."), templates.LockLiftable)
 	default:
 		return lockedNo("No", "The lock from "+formatSecurityTime(at)+" ended at "+
 			formatSecurityTime(at.Add(policy.lockoutDuration))+".")

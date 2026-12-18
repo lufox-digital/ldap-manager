@@ -54,6 +54,15 @@ The app hides LDAP write controls and rejects requests to its LDAP write routes 
 searching, personal pins and the export stay available; the list pages keep their row selection, with export as
 its only action. This setting works with either service-account configuration.
 
+### Unlocking accounts
+
+A locked account can be unlocked from the "Account security" section of the user page, outside read-only mode. The
+unlock runs with the signed-in user's own directory sign-in, so the directory decides who may do it. Set
+`LDAP_UNLOCK_GROUP` (`--unlock-group`) to a group DN to narrow this to the members of that group. It is separate from
+`LDAP_ADMIN_GROUP`. If it is set and the membership cannot be checked, the unlock is refused. The default is empty. See
+[Account security](account-security.md#unlocking-a-locked-account) for the rights, the privileged-account rule and the
+log line.
+
 ### Export
 
 Every signed-in user can download the users, groups, and computers lists as CSV, JSON or LDIF. Set `DISABLE_EXPORT=true`

@@ -35,6 +35,11 @@ type Opts struct {
 	// admin on OpenLDAP, where adminCount does not exist.
 	AdminGroupDN string
 
+	// UnlockGroupDN narrows who may unlock a locked account to the members of
+	// this group. Empty means the directory alone decides, as for every other
+	// write. It is separate from AdminGroupDN on purpose.
+	UnlockGroupDN string
+
 	PersistSessions bool
 	SessionPath     string
 	SessionDuration time.Duration
@@ -460,6 +465,10 @@ func Parse() (*Opts, error) {
 				"Members of this group, or accounts with AD adminCount=1, are admins. "+
 				"Required to grant access on OpenLDAP, which has no adminCount.")
 
+		fUnlockGroup = flag.String("unlock-group", envStringOrDefault("LDAP_UNLOCK_GROUP", ""),
+			"DN of the group whose members may unlock locked accounts. Empty means the directory alone "+
+				"decides. If set and the membership cannot be checked, the unlock is refused.")
+
 		fPersistSessions = flag.Bool("persist-sessions", persistSessions,
 			"Whether or not to persist sessions into a Bolt database. Useful for development.")
 		fSessionPath = flag.String("session-path", envStringOrDefault("SESSION_PATH", "db.bbolt"),
@@ -595,6 +604,7 @@ func Parse() (*Opts, error) {
 		DisableExport:    *fDisableExport,
 		ExportMaxEntries: *fExportMaxEntries,
 		AdminGroupDN:     *fAdminGroup,
+		UnlockGroupDN:    *fUnlockGroup,
 
 		PersistSessions: *fPersistSessions,
 		SessionPath:     *fSessionPath,
