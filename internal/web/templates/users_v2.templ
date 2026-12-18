@@ -26,6 +26,11 @@ type UserDrawerVM struct {
 	CSRFToken        string       // current-session CSRF token used by embedded POST forms
 	UnassignedGroups []ldap.Group // groups the user is NOT a member of (datalist for add-to-group)
 	FlashError       string       // set by modify handlers when an LDAP op fails; shown inline
+	Security         *AccountSecurityVM // live account security read with the viewer's own bind; nil renders the placeholder
+	// SecurityFragmentURL is where the placeholder loads the section from;
+	// SecurityInlineURL is the page with the section read inline (no JavaScript).
+	SecurityFragmentURL string
+	SecurityInlineURL   string
 	IsAD             bool         // true when the backend is Active Directory — gates the Disable button (which also requires User.Enabled) since OpenLDAP has no portable disable mechanism
 }
 
@@ -366,12 +371,8 @@ templ userDrawerContentsCtx(vm UserDrawerVM, inDrawer bool) {
 				} else {
 					Disabled
 				}
-				if vm.User.MustChangePassword {
-					<span class="drawer__badge drawer__badge--warn" title="The account must change password at next logon (AD pwdLastSet=0)">must change password</span>
-				}
-				if vm.User.LockoutTime > 0 {
-					<span class="drawer__badge drawer__badge--danger" title={ "Locked at " + formatLastLogonV2(vm.User.LockoutTime) }>locked</span>
-				}
+				@mustChangeBadge(vm.Security != nil && vm.Security.MustChange, false)
+				@lockedBadge(vm.Security != nil && vm.Security.Locked, false)
 			</dd>
 			if !inDrawer || vm.User.DisplayName != "" {
 				<dt>Display name</dt>
@@ -449,6 +450,7 @@ templ userDrawerContentsCtx(vm UserDrawerVM, inDrawer bool) {
 			}
 		</dl>
 	</section>
+	@accountSecurityBlock(vm.Security, vm.SecurityFragmentURL, vm.SecurityInlineURL)
 	<section class="drawer__section">
 		<h3 class="drawer__section-title">
 			{ fmt.Sprintf("Groups · %d", len(vm.User.Groups)) }

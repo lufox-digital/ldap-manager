@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
@@ -61,14 +62,32 @@ type App struct {
 	// expiryResolver overrides ldapReadonly as the roster's data source. Nil in
 	// production; tests inject a fake to drive the handler without a directory.
 	expiryResolver expiryResolver
-	sessionStore   *session.Store
-	templateCache  *TemplateCache
-	csrfHandler    fiber.Handler
-	fiber          *fiber.App
-	rateLimiter    *RateLimiter  // Rate limiter for authentication endpoints
-	stopCacheLog   chan struct{} // Stops periodicCacheLogging goroutine
-	pinnedStore    *PinnedStore  // Per-user pinned-items store (spec §6.5)
-	pinnedDB       *bolt.DB      // Underlying bbolt handle for pinnedStore (nil when in-memory)
+	// securityClient overrides the user-bound client that reads the account
+	// security section. Nil in production; tests inject a fake reader.
+	securityClient securityClient
+	// securityDial and securityTimeout replace the user-bound dial and the 6 s
+	// section deadline in tests.
+	securityDial securityDialer
+	// rejectedSessions holds the IDs of sessions whose credentials a section
+	// read found rejected after its request had ended; the next request of such
+	// a session ends it. A note ends with its session (logout) or after
+	// sessionLifetime, whichever comes first.
+	rejectedSessions sync.Map
+
+	// securityFlights holds, per session ID, the read of the account security
+	// section that is in flight; a second read of the session waits for it.
+	securityMu      sync.Mutex
+	securityFlights map[string]chan struct{}
+	sessionLifetime time.Duration
+	securityTimeout time.Duration
+	sessionStore    *session.Store
+	templateCache   *TemplateCache
+	csrfHandler     fiber.Handler
+	fiber           *fiber.App
+	rateLimiter     *RateLimiter  // Rate limiter for authentication endpoints
+	stopCacheLog    chan struct{} // Stops periodicCacheLogging goroutine
+	pinnedStore     *PinnedStore  // Per-user pinned-items store (spec §6.5)
+	pinnedDB        *bolt.DB      // Underlying bbolt handle for pinnedStore (nil when in-memory)
 }
 
 // pinnedStorePath returns the bbolt file path for the per-user pinned
@@ -307,23 +326,24 @@ func NewApp(opts *options.Opts) (*App, error) {
 	}
 
 	a := &App{
-		ldapConfig:     opts.LDAP,
-		ldapOpts:       ldapOpts,
-		ldapReadonly:   ldapReadonly,
-		ldapCache:      ldapCache,
-		viewerDirs:     newViewerDirectories(viewerDirectoryTTL),
-		adminGroupDN:   opts.AdminGroupDN,
-		readOnlyMode:   opts.ReadOnlyMode,
-		exportDisabled: opts.DisableExport,
-		exportMax:      opts.ExportMaxEntries,
-		templateCache:  templateCache,
-		sessionStore:   sessionStore,
-		csrfHandler:    csrfHandler,
-		fiber:          f,
-		rateLimiter:    NewRateLimiter(DefaultRateLimiterConfig()),
-		stopCacheLog:   make(chan struct{}),
-		pinnedStore:    pinnedStore,
-		pinnedDB:       pinnedDB,
+		ldapConfig:      opts.LDAP,
+		ldapOpts:        ldapOpts,
+		ldapReadonly:    ldapReadonly,
+		ldapCache:       ldapCache,
+		viewerDirs:      newViewerDirectories(viewerDirectoryTTL),
+		adminGroupDN:    opts.AdminGroupDN,
+		readOnlyMode:    opts.ReadOnlyMode,
+		exportDisabled:  opts.DisableExport,
+		exportMax:       opts.ExportMaxEntries,
+		templateCache:   templateCache,
+		sessionStore:    sessionStore,
+		sessionLifetime: opts.SessionDuration,
+		csrfHandler:     csrfHandler,
+		fiber:           f,
+		rateLimiter:     NewRateLimiter(DefaultRateLimiterConfig()),
+		stopCacheLog:    make(chan struct{}),
+		pinnedStore:     pinnedStore,
+		pinnedDB:        pinnedDB,
 	}
 
 	// Setup all routes
@@ -479,6 +499,10 @@ func (a *App) setupRoutes() {
 	// Without a session it only redirects to the login page.
 	f.Get("/logout", a.logoutHandler)
 
+	// The section route is registered before the protected group, which would
+	// otherwise run its middleware first; it applies the same auth itself.
+	a.registerAccountSecurityRoute(f, a.requireSession(), a.csrfHandler)
+
 	// Protected routes with template caching for GET requests
 	protected := f.Group("/", a.RequireAuth(), a.csrfHandler)
 
@@ -632,17 +656,34 @@ func (a *App) getUserLDAP(c fiber.Ctx) (*ldap.LDAP, error) {
 	client, err := ldap.New(a.ldapConfig, dn, password, a.ldapOpts...)
 	if err != nil {
 		if isRejectedCredentials(err) {
-			if destroyErr := sess.Destroy(); destroyErr != nil {
-				log.Error().Err(destroyErr).Msg("failed to end session after rejected credentials")
-			}
-
-			return nil, fiber.NewError(fiber.StatusUnauthorized, "LDAP credentials rejected, please re-login")
+			return nil, a.endSessionOnRejectedCredentials(sess)
 		}
 
 		return nil, fiber.NewError(fiber.StatusServiceUnavailable, "LDAP server unavailable")
 	}
 
 	return client, nil
+}
+
+// endSessionOnRejectedCredentials ends the session after the directory
+// rejected its credentials, so that an old tab does not keep binding with a
+// stale password and lock the account, and returns the 401 for the caller.
+//
+// The session is noted as rejected before it is destroyed and the note stays
+// until the destruction succeeded: a store that cannot delete the session
+// leaves its cookie valid, and the note keeps every later request from binding
+// with the rejected password.
+func (a *App) endSessionOnRejectedCredentials(sess *session.Session) error {
+	id := sess.ID()
+	a.noteRejectedSession(id)
+
+	if destroyErr := sess.Destroy(); destroyErr != nil {
+		log.Error().Err(destroyErr).Msg("failed to end session after rejected credentials")
+	} else {
+		a.forgetRejectedSession(id)
+	}
+
+	return fiber.NewError(fiber.StatusUnauthorized, "LDAP credentials rejected, please re-login")
 }
 
 // templateCacheMiddleware creates middleware for template caching

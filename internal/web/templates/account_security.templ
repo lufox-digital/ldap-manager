@@ -1,0 +1,105 @@
+package templates
+
+// accountSecuritySection renders the read-only account security section of
+// the user drawer and the full user page. A nil section renders nothing.
+//
+// Every value is spelled out in words, so the section reads the same without
+// the badge colours. A real heading names the section and a description list
+// pairs each label with its value.
+templ accountSecuritySection(sec *AccountSecurityVM) {
+	if sec != nil {
+		<section class="drawer__section" aria-labelledby="account-security-title" data-account-security>
+			<h3 class="drawer__section-title" id="account-security-title">Account security</h3>
+			<p class="drawer__empty-inline">
+				Read just now with your own sign-in. "Unknown" means the directory did not answer or your account may not read that value; it does not mean the value is fine.
+			</p>
+			if sec.Note != "" {
+				<p class="drawer__empty-inline" data-account-security-note>{ sec.Note }</p>
+			}
+			<dl class="account-security__list">
+				for _, row := range sec.Rows {
+					<dt>{ row.Label }</dt>
+					<dd>
+						switch row.Level {
+							case SecurityAlert:
+								<span class="drawer__badge drawer__badge--danger">{ row.Value }</span>
+							case SecurityWarn:
+								<span class="drawer__badge drawer__badge--warn">{ row.Value }</span>
+							default:
+								<span>{ row.Value }</span>
+						}
+						if row.Detail != "" {
+							<span class="drawer__kv-detail">{ row.Detail }</span>
+						}
+					</dd>
+				}
+			</dl>
+		</section>
+	}
+}
+
+// accountSecurityPlaceholder stands in for the section while it loads: the
+// page renders at once from the snapshot, and htmx fetches the section from
+// fragmentURL when the placeholder appears. It has a text of its own and no
+// live region, so the swap announces nothing and focus stays where it is.
+// Without JavaScript the link shows the page with the section read inline.
+templ accountSecurityPlaceholder(fragmentURL, inlineURL string) {
+	<section
+		class="drawer__section"
+		aria-labelledby="account-security-title"
+		data-account-security
+		data-account-security-loading
+		hx-get={ fragmentURL }
+		hx-trigger="load"
+		hx-swap="outerHTML"
+	>
+		<h3 class="drawer__section-title" id="account-security-title">Account security</h3>
+		<p class="drawer__empty-inline">Reading the account security with your own sign-in…</p>
+		<noscript>
+			<p class="drawer__empty-inline"><a href={ templ.SafeURL(inlineURL) }>Show the account security</a></p>
+		</noscript>
+	</section>
+}
+
+// accountSecurityBlock is the section when it was read with the page, else the
+// placeholder that loads it.
+templ accountSecurityBlock(sec *AccountSecurityVM, fragmentURL, inlineURL string) {
+	if sec != nil {
+		@accountSecuritySection(sec)
+	} else if fragmentURL != "" {
+		@accountSecurityPlaceholder(fragmentURL, inlineURL)
+	}
+}
+
+// lockedBadge is the "locked" badge of the user header. The span is always
+// there, so the loaded section can swap the live state into it.
+templ lockedBadge(locked, swap bool) {
+	<span id="account-locked-badge" if swap {
+	hx-swap-oob="true"
+}>
+		if locked {
+			<span class="drawer__badge drawer__badge--danger">locked</span>
+		}
+	</span>
+}
+
+// mustChangeBadge is the "must change password" badge of the user header,
+// swapped in by the loaded section like the locked badge. It stays empty while
+// the section loads and when the live read does not show a required change.
+templ mustChangeBadge(mustChange, swap bool) {
+	<span id="account-must-change-badge" if swap {
+	hx-swap-oob="true"
+}>
+		if mustChange {
+			<span class="drawer__badge drawer__badge--warn" title="The account must change its password at the next sign-in">must change password</span>
+		}
+	</span>
+}
+
+// AccountSecurityFragment is the answer of the section route: the section and
+// the live "locked" badge of the header.
+templ AccountSecurityFragment(sec *AccountSecurityVM) {
+	@accountSecuritySection(sec)
+	@lockedBadge(sec != nil && sec.Locked, true)
+	@mustChangeBadge(sec != nil && sec.MustChange, true)
+}

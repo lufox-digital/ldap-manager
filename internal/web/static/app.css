@@ -2006,6 +2006,32 @@ input[type="text"].list-page__search {
 
 .drawer__kv dd { margin: 0; overflow-wrap: anywhere; }
 
+/* Account security rows. Same grid as .drawer__kv under another class, so
+ * the e2e checks that look for a single .drawer__kv keep matching one list.
+ * Top-aligned, so a value with an explanation under it keeps its label on
+ * the first line, and a badge needs no left offset. */
+.account-security__list {
+    display: grid;
+    grid-template-columns: 6rem minmax(0, 1fr);
+    gap: 0.5rem 0.75rem;
+    margin: 0;
+    font-size: 0.875rem;
+    align-items: start;
+}
+
+.account-security__list dt { color: var(--fg-muted); }
+
+.account-security__list dd { margin: 0; overflow-wrap: anywhere; }
+
+.account-security__list .drawer__badge { margin-left: 0; }
+
+/* Explanation under a value of the account security section. */
+.drawer__kv-detail {
+  display: block;
+  color: var(--fg-muted);
+  font-size: 0.875em;
+}
+
 /* Links inside drawer attribute values: override Pico's default link color
  * so contrast on var(--bg-subtle) meets AAA enhanced thresholds (7:1). */
 .drawer__kv dd a {
