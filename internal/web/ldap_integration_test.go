@@ -257,6 +257,7 @@ func setupLDAPTestApp(t *testing.T, env *ldapIntegrationEnv) (*App, *session.Sto
 	protected.Get("/groups", app.templateCacheMiddleware(), app.handleGroupsV2)
 	protected.Get("/computers", app.templateCacheMiddleware(), app.handleComputersV2)
 	app.registerExportRoutes(protected)
+	protected.Get("/compare", app.handleCompare)
 	protected.Get("/users/*", app.handleUserV2)
 	protected.Get("/groups/*", app.handleGroupV2)
 	protected.Get("/computers/*", app.handleComputerV2)

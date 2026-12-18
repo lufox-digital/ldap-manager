@@ -117,6 +117,35 @@ Each export writes one log line at info level with the format, the chosen column
 row count, the number of left-out entries and the names of the filters used. It records no filter values and no exported
 data.
 
+### Compare Two Users
+
+Every signed-in user can compare two users side by side, also in read-only mode and with the export turned off. The page
+is `/compare?type=user&a=<DN>&b=<DN>`, with the two DNs URL-encoded. There are two ways to reach it:
+
+- On a user's page, **Compare with…** opens a choice of the second user.
+- On the users list, tick exactly two rows and choose **Compare** in the selection bar. The link shows only while two
+  rows are ticked. The selection bar needs write access or the export (see [Export](#export)); with read-only mode and
+  `DISABLE_EXPORT=true` together, the list has no row selection and **Compare with…** is the way in.
+
+The page has two parts:
+
+- **Attributes** is a table with one row per attribute: name, username, display name, email, title, department,
+  description, enabled and last logon, the columns the user export offers. Each row says "Same" or "Different" in text.
+  **Show differences only** hides the rows whose values are equal; the choice is kept in the address as `diff=1`. An
+  attribute without a value, or one the signed-in user may not read, reads "not set or not visible": the directory does
+  not tell the two apart, so two such values count as equal.
+- **Direct group memberships visible to you** is three lists: the groups only the first user is in, the groups both are
+  in, and the groups only the second user is in. A group counts when the user's `memberOf` value or the group's member
+  list names the user, the same rule as the "Member of" export column. Only groups the signed-in user may read are
+  listed. Nested groups are not followed, so the lists show neither inherited memberships nor effective permissions:
+  two users can differ in permissions without differing here, and the other way round.
+
+Like every page, the comparison reads the signed-in user's own directory view. A DN that view does not hold, because the
+entry does not exist or the user may not read it, gets the same "Page not found" answer, so the page cannot be used to
+find out whether an entry exists. Any `type` other than `user` is refused with HTTP 400 before any lookup, because
+groups and computers cannot be compared. Naming the same user twice is refused with HTTP 400 after both users were
+found. The page changes nothing in the directory.
+
 ### LDAP Server URI Format
 
 The LDAP server must be specified as a complete URI:

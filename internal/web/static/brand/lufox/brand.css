@@ -300,6 +300,7 @@
 :root[data-brand="lufox"] .login-card input[type="text"],
 :root[data-brand="lufox"] .login-card input[type="password"],
 :root[data-brand="lufox"] .login-card button[type="submit"],
+:root[data-brand="lufox"] .compare-picker button[type="submit"],
 :root[data-brand="lufox"] .flash,
 :root[data-brand="lufox"] .error-card,
 :root[data-brand="lufox"] .icon-btn,
@@ -376,6 +377,7 @@
 :root[data-brand="lufox"][data-theme="dark"] .bulk-bar,
 :root[data-brand="lufox"][data-theme="dark"] .bulk-bar__action,
 :root[data-brand="lufox"][data-theme="dark"] .bulk-bar__cancel,
+:root[data-brand="lufox"][data-theme="dark"] .compare-picker button[type="submit"],
 :root[data-brand="lufox"] .graph-canvas,
 :root[data-brand="lufox"] .graph-segmented,
 :root[data-brand="lufox"] .list-table-filter__input {
