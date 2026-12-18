@@ -171,6 +171,56 @@ func TestAccountSecurityFragment_LockedBadgeFollowsTheLiveLockState(t *testing.T
 	has(t, body, `>locked</span>`)
 }
 
+// The header badge "must change password" followed the snapshot (pwdLastSet 0),
+// which an account that never expires also has. It follows the live row now.
+func TestAccountSecurityFragment_MustChangeBadgeFollowsTheLiveRow(t *testing.T) {
+	const badge = `>must change password</span>`
+
+	stale := func() (*App, []*http.Cookie) {
+		app, cookies := securityApp(t, false, nil)
+		users := fixtureUsers()
+		users[0].MustChangePassword = true // pwdLastSet=0 in the snapshot // pragma: allowlist secret
+		cachetest.Seed(app.ldapCache, users, fixtureGroups(), []ldap.Computer{})
+
+		return app, cookies
+	}
+
+	t.Run("the page has no badge before the section is read", func(t *testing.T) {
+		app, cookies := stale()
+		_, body := getBody(t, app, "/users/"+url.PathEscape(fxAliceDN), cookies, nil)
+		lacks(t, body, badge)
+	})
+
+	t.Run("a password that never expires shows no badge", func(t *testing.T) {
+		f := newFakeSecurityClient()
+		f.put(fxAliceDN, map[string][]string{"msDS-User-Account-Control-Computed": {"0"}, "pwdLastSet": {"0"}})
+		app, cookies := stale()
+		app.securityClient = f
+
+		_, body := getBody(t, app, sectionPath, cookies, nil)
+		has(t, body, `id="account-must-change-badge"`)
+		lacks(t, body, badge)
+	})
+
+	t.Run("an expired password shows the badge", func(t *testing.T) {
+		f := newFakeSecurityClient()
+		f.put(fxAliceDN, map[string][]string{"msDS-User-Account-Control-Computed": {"8388608"}, "pwdLastSet": {"0"}})
+		app, cookies := stale()
+		app.securityClient = f
+
+		_, body := getBody(t, app, sectionPath, cookies, nil)
+		has(t, body, badge)
+	})
+
+	t.Run("an unreadable entry shows none", func(t *testing.T) {
+		app, cookies := stale()
+		app.securityClient = newFakeSecurityClient()
+
+		_, body := getBody(t, app, sectionPath, cookies, nil)
+		lacks(t, body, badge)
+	})
+}
+
 func TestAccountSecurityFragment_UnreadableEntryStillAnswers(t *testing.T) {
 	body := securityFragment(t, false, newFakeSecurityClient())
 

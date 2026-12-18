@@ -370,9 +370,7 @@ templ userDrawerContentsCtx(vm UserDrawerVM, inDrawer bool) {
 				} else {
 					Disabled
 				}
-				if vm.User.MustChangePassword {
-					<span class="drawer__badge drawer__badge--warn" title="The account must change password at next logon (AD pwdLastSet=0)">must change password</span>
-				}
+				@mustChangeBadge(vm.Security != nil && vm.Security.MustChange, false)
 				@lockedBadge(vm.Security != nil && vm.Security.Locked, false)
 			</dd>
 			if !inDrawer || vm.User.DisplayName != "" {

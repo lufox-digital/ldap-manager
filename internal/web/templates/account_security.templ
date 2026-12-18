@@ -83,9 +83,23 @@ templ lockedBadge(locked, swap bool) {
 	</span>
 }
 
+// mustChangeBadge is the "must change password" badge of the user header,
+// swapped in by the loaded section like the locked badge. It stays empty while
+// the section loads and when the live read does not show a required change.
+templ mustChangeBadge(mustChange, swap bool) {
+	<span id="account-must-change-badge" if swap {
+	hx-swap-oob="true"
+}>
+		if mustChange {
+			<span class="drawer__badge drawer__badge--warn" title="The account must change its password at the next sign-in">must change password</span>
+		}
+	</span>
+}
+
 // AccountSecurityFragment is the answer of the section route: the section and
 // the live "locked" badge of the header.
 templ AccountSecurityFragment(sec *AccountSecurityVM) {
 	@accountSecuritySection(sec)
 	@lockedBadge(sec != nil && sec.Locked, true)
+	@mustChangeBadge(sec != nil && sec.MustChange, true)
 }

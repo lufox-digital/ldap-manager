@@ -31,6 +31,9 @@ type AccountSecurityVM struct {
 	Rows []AccountSecurityRow
 	// Locked is true only when the live read shows the account locked now.
 	Locked bool
+	// MustChange is true only when the live read shows that a password change
+	// is required (the "Password change required" row reads Yes).
+	MustChange bool
 	// Note explains a reading that failed as a whole; the rows then read Unknown.
 	Note string
 }

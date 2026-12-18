@@ -424,11 +424,20 @@ func buildAccountSecurity(
 		return unknownSecurity(readFailureReason(err))
 	}
 
+	var vm *templates.AccountSecurityVM
 	if isAD {
-		return activeDirectorySecurity(ctx, client, entry, now)
+		vm = activeDirectorySecurity(ctx, client, entry, now)
+	} else {
+		vm = ppolicySecurity(ctx, client, entry, now)
 	}
 
-	return ppolicySecurity(ctx, client, entry, now)
+	for _, row := range vm.Rows {
+		if row.Label == labelMustChange && row.Value == "Yes" {
+			vm.MustChange = true
+		}
+	}
+
+	return vm
 }
 
 // readFailureReason words a failed read for the user without internals.
