@@ -292,6 +292,28 @@ func TestCompare_LeavesOutGroupsTheViewerCannotRead(t *testing.T) {
 	assert.NotContains(t, body, fxHiddenGroupDN)
 }
 
+// A memberOf value naming a group with no object in the snapshot renders no
+// row at all, not a row with an empty name.
+func TestCompare_GroupWithoutObjectRendersNoRow(t *testing.T) {
+	app, store := setupFullTestApp(t)
+	cookies := createAuthSession(t, app, store)
+
+	alice := cachetest.NewUserWithDN(fxAliceDN, "usr-alice", "alice", true, []string{fxHiddenGroupDN})
+	bob := cachetest.NewUserWithDN(fxBobDN, "usr-bob", "bob", true, nil)
+	cachetest.Seed(app.ldapCache, []ldap.User{alice, bob}, []ldap.Group{}, []ldap.Computer{})
+
+	status, body := getBody(t, app, comparePath(fxAliceDN, fxBobDN), cookies, nil)
+
+	require.Equal(t, http.StatusOK, status)
+
+	for _, heading := range []string{"Only usr-alice", "Both", "Only usr-bob"} {
+		list := compareList(t, body, heading)
+
+		assert.Contains(t, list, "None.", heading)
+		assert.NotContains(t, list, "<li", heading)
+	}
+}
+
 // "Show differences only" without a script: the server hides the rows whose
 // values are equal and renders the switch checked.
 func TestCompare_DifferencesOnlyHidesEqualRows(t *testing.T) {

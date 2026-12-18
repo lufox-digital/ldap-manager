@@ -140,13 +140,28 @@ func buildCompareVM(dir *ldap_cache.Manager, a, b ldap.User) templates.ComparePa
 // the user (ldap_cache.MemberGroupDNs), and only for groups in the viewer's
 // snapshot. Nested groups are not followed.
 func compareGroups(dir *ldap_cache.Manager, a, b ldap.User) (onlyA, both, onlyB []templates.CompareGroup) {
-	groupsOf := visibleGroupsOf(dir)
-	inA, inB := groupsOf(a.DN(), a.Groups), groupsOf(b.DN(), b.Groups)
+	// One read of the snapshot serves both the membership lookup and the
+	// DN index, so the two cannot disagree about which groups exist.
+	groups := dir.FindGroups()
+	lookup := ldap_cache.NewMemberGroupLookup(groups)
 
-	byDN := make(map[string]ldap.Group)
-	for _, g := range dir.FindGroups() {
+	byDN := make(map[string]ldap.Group, len(groups))
+	for _, g := range groups {
 		byDN[g.DN()] = g
 	}
+
+	groupsOf := func(dn string, memberOf []string) []string {
+		out := slices.DeleteFunc(lookup.GroupDNs(dn, memberOf), func(groupDN string) bool {
+			_, ok := byDN[groupDN]
+
+			return !ok
+		})
+		slices.Sort(out)
+
+		return out
+	}
+
+	inA, inB := groupsOf(a.DN(), a.Groups), groupsOf(b.DN(), b.Groups)
 
 	pick := func(dns []string, other []string, wantInOther bool) []templates.CompareGroup {
 		var out []templates.CompareGroup
@@ -156,7 +171,12 @@ func compareGroups(dir *ldap_cache.Manager, a, b ldap.User) (onlyA, both, onlyB 
 				continue
 			}
 
-			out = append(out, templates.CompareGroupOf(byDN[dn]))
+			group, ok := byDN[dn]
+			if !ok {
+				continue
+			}
+
+			out = append(out, templates.CompareGroupOf(group))
 		}
 
 		sort.SliceStable(out, func(i, j int) bool {
