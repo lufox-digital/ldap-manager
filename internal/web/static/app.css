@@ -796,6 +796,9 @@ kbd[data-shortcut-hint] {
     color: var(--fg);
     text-decoration: none;
     min-height: var(--density-touch-size);
+    /* The info card is a <section>; Pico's section margin would shorten it
+     * next to its neighbour and add to the gap below. The grid sets the gaps. */
+    margin: 0;
 }
 
 a.home__quick-card:hover,
@@ -3222,13 +3225,17 @@ button.kv-edit__save {
 .list-table-page__count { color: var(--fg-muted); font-size: 0.9rem; }
 
 .list-table { width: 100%; border-collapse: collapse; font-family: inherit; font-size: 0.95rem; color: var(--fg); }
-.list-table th, .list-table td { text-align: left; padding: 0.5rem 0.8rem; border-bottom: 1px solid var(--border); }
+/* Text columns align left, numbers right (.list-table__num on header and
+   cells). Baseline keeps the first lines of a row level when a cell wraps. */
+.list-table th, .list-table td { text-align: left; vertical-align: baseline; padding: 0.5rem 0.8rem; border-bottom: 1px solid var(--border); }
 .list-table th { background: var(--bg-subtle); color: var(--fg); text-transform: uppercase; font-size: 0.8rem; letter-spacing: 0.03em; font-weight: 600; }
 .list-table tbody tr:hover { background: var(--bg-subtle); }
 .list-table__link { color: var(--fg); text-decoration: none; font-weight: 500; }
 .list-table__link:hover { text-decoration: underline; }
-.list-table__num { font-variant-numeric: tabular-nums; text-align: right; }
-.list-table__dn { color: var(--fg-muted); font-family: var(--font-mono, monospace); font-size: 0.85rem; word-break: break-all; }
+.list-table .list-table__num { font-variant-numeric: tabular-nums; text-align: right; }
+/* break-all lets a DN shrink to one character per line; the minimum width
+   keeps the column as wide on narrow screens as its header used to. */
+.list-table__dn { min-width: 4.5rem; color: var(--fg-muted); font-family: var(--font-mono, monospace); font-size: 0.85rem; word-break: break-all; }
 
 /* Search input directly above the table — same data-search-filter
    wiring as the list view, so v2-search-filter.js handles row-hide
@@ -3249,8 +3256,9 @@ button.kv-edit__save {
 }
 
 /* Sortable column headers — anchor links so click-navigation works
-   without JS, indicator arrows show the active sort + direction. */
-.list-table__sort-th { padding: 0; }
+   without JS, indicator arrows show the active sort + direction. The link
+   carries the cell padding, so the header text sits over its values. */
+.list-table .list-table__sort-th { padding: 0; }
 .list-table__sort-link {
   display: block;
   padding: 0.5rem 0.8rem;
