@@ -82,6 +82,12 @@ type securityClient interface {
 // Unknown rows and the rest of the page renders; the goroutine closes its
 // client when it ends.
 func (a *App) accountSecurityFor(c fiber.Ctx, userDN string) *templates.AccountSecurityVM {
+	return a.accountSecurityWithin(c, userDN, 0)
+}
+
+// accountSecurityWithin is accountSecurityFor with a time limit that may only
+// shorten the usual one; 0 keeps it.
+func (a *App) accountSecurityWithin(c fiber.Ctx, userDN string, limit time.Duration) *templates.AccountSecurityVM {
 	// Fiber reuses request buffers: what the worker goroutine outlives the
 	// handler with must be a copy.
 	userDN = strings.Clone(userDN)
@@ -110,6 +116,10 @@ func (a *App) accountSecurityFor(c fiber.Ctx, userDN string) *templates.AccountS
 	timeout := a.securityTimeout
 	if timeout <= 0 {
 		timeout = accountSecurityTimeout
+	}
+
+	if limit > 0 && limit < timeout {
+		timeout = limit
 	}
 
 	ctx, cancel := context.WithTimeout(c.Context(), timeout)
@@ -232,7 +242,7 @@ func (a *App) registerAccountSecurityRoute(r fiber.Router, auth ...fiber.Handler
 // other failure (directory unavailable, bad DN) gets the Unknown section with
 // status 200, which htmx 2 swaps, where it drops 4xx and 5xx bodies.
 func (a *App) accountSecurityGuard(c fiber.Ctx) error {
-	return hxGuard(c, func(int) error {
+	return hxGuard(c, nil, func(int) error {
 		return templates.AccountSecurityFragment(unknownSecurity("The account security could not be loaded just now.")).
 			Render(c.Context(), c.Response().BodyWriter())
 	})
@@ -241,18 +251,23 @@ func (a *App) accountSecurityGuard(c fiber.Ctx) error {
 // hxGuard runs the rest of the chain and, for an htmx request, turns what it
 // answered into something htmx swaps: HX-Redirect for an ended session, and for
 // any other failure the body that refuse renders, with status 200. refuse gets
-// the status of the failed answer. A request without htmx is left as it is.
-func hxGuard(c fiber.Ctx, refuse func(status int) error) error {
+// the status of the failed answer. observe, when set, sees the status of every
+// failed answer first, htmx or not. A request without htmx is left as it is.
+func hxGuard(c fiber.Ctx, observe func(status int), refuse func(status int) error) error {
 	err := c.Next()
-	if c.Get("HX-Request") != "true" {
-		return err
-	}
-
 	status := c.Response().StatusCode()
 
 	var fiberErr *fiber.Error
 	if errors.As(err, &fiberErr) {
 		status = fiberErr.Code
+	}
+
+	if observe != nil && (err != nil || status != fiber.StatusOK) {
+		observe(status)
+	}
+
+	if c.Get("HX-Request") != "true" {
+		return err
 	}
 
 	switch {

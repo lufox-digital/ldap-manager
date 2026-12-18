@@ -49,13 +49,10 @@ func (a *App) adminGroupListsMember(userDN string) bool {
 	return member
 }
 
-// groupListsMember reports whether the cached member list of groupDN names
-// userDN. known is false when the answer cannot be given: no service account
-// cache, or no such group in it. The comparison is the one of
-// adminGroupListsMember.
-func (a *App) groupListsMember(groupDN, userDN string) (member, known bool) {
+// cachedGroup finds the group in the service account's cache.
+func (a *App) cachedGroup(groupDN string) (*ldap.Group, bool) {
 	if a.ldapCache == nil || groupDN == "" {
-		return false, false
+		return nil, false
 	}
 
 	// The DN index answers the usual case without copying the group list;
@@ -67,6 +64,15 @@ func (a *App) groupListsMember(groupDN, userDN string) (member, known bool) {
 		})
 	}
 
+	return group, found
+}
+
+// groupListsMember reports whether the cached member list of groupDN names
+// userDN. known is false when the answer cannot be given: no service account
+// cache, or no such group in it. The comparison is the one of
+// adminGroupListsMember.
+func (a *App) groupListsMember(groupDN, userDN string) (member, known bool) {
+	group, found := a.cachedGroup(groupDN)
 	if !found {
 		return false, false
 	}

@@ -32,6 +32,9 @@ type fakeSecurityClient struct {
 	expiryUser *ldap.User
 	expiryRuns int
 	delay      time.Duration // pause before the answer for the policy entry
+	delayDN    string        // an entry whose every read waits for delayDNFor
+	delayDNFor time.Duration
+	deadlines  []time.Time // the deadline of the context of each request, zero when none
 }
 
 func newFakeSecurityClient() *fakeSecurityClient {
@@ -45,15 +48,22 @@ func (f *fakeSecurityClient) put(dn string, attrs map[string][]string) {
 	f.entries[strings.ToLower(dn)] = attrs
 }
 
-func (f *fakeSecurityClient) SearchIter(_ context.Context, req *goldap.SearchRequest) iter.Seq2[*goldap.Entry, error] {
+func (f *fakeSecurityClient) SearchIter(ctx context.Context, req *goldap.SearchRequest) iter.Seq2[*goldap.Entry, error] {
 	return func(yield func(*goldap.Entry, error) bool) {
+		deadline, _ := ctx.Deadline()
+
 		f.mu.Lock()
 		f.requests = append(f.requests, req)
+		f.deadlines = append(f.deadlines, deadline)
 		f.mu.Unlock()
 
 		key := strings.ToLower(req.BaseDN)
 		if f.delay > 0 && key == strings.ToLower(secPolicyDN) {
 			time.Sleep(f.delay)
+		}
+
+		if f.delayDN != "" && key == strings.ToLower(f.delayDN) {
+			time.Sleep(f.delayDNFor)
 		}
 
 		if err := f.failures[key]; err != nil {

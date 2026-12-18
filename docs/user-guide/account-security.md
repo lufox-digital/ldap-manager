@@ -56,10 +56,15 @@ cannot unlock here, whatever the settings below say.
 Three checks of the application come before the directory:
 
 - `LDAP_UNLOCK_GROUP` (`--unlock-group`, optional): the DN of a group. If it is set, only its members may unlock.
-  This is separate from `LDAP_ADMIN_GROUP`, which also opens the password expiry overview. Membership is read from
-  the service account's cache, as for the admin check. If the group is set but the membership cannot be checked (no
-  service account, or the group is not in the cache, for example because the DN is mistyped), the unlock is refused
-  for everyone. A change of the group's members counts after the next refresh of that cache. The button is shown to
+  This is separate from `LDAP_ADMIN_GROUP`, which also opens the password expiry overview. A user is a member
+  when the user's own `memberOf` names the group, or when the group's `member` list in the service account's cache
+  lists the user (the same two records as the admin check). The cached list is read from `member` alone, so a group
+  of `groupOfUniqueNames` or one whose members Active Directory returns in ranges shows no members there. If the
+  group is set and neither record names the user, but the group has no readable `member` list (no service account,
+  the group is not in the cache, for example because the DN is mistyped, or its list is empty), the membership cannot be
+  told, and the unlock is refused with the reason "cannot be checked right now". Set `memberOf` (the memberof overlay
+  on OpenLDAP) or use a group with `member` values. A change of the group's members counts after the next refresh of
+  the cache. The button is shown to
   everyone who sees a removable lock; the refusal names the reason.
 - The lock: just before the write, the section is read once more with the acting user's sign-in, and only a lock it
   reads as removable is sent on. An account that does not read as locked, or whose lock state cannot be read, is not
@@ -94,17 +99,25 @@ The signed-in user needs these rights in the directory, in addition to reading t
   (`actor`), the account's DN (`target`), `action=unlock` and a `result` such as `unlocked`,
   `refused_by_directory`, `refused_not_in_unlock_group`, `refused_unlock_group_not_checkable`,
   `refused_privileged_target`, `refused_target_not_readable`, `refused_state_not_readable`, `refused_not_locked`,
-  `refused_administrative_lock`, `refused_not_supported`, `outcome_unknown_timeout`, `outcome_unknown_connection` or
-  `failed`. A directory refusal adds its numeric result code as `ldap_result`. The line never holds a password, an
+  `refused_administrative_lock`, `refused_not_supported`, `refused_invalid_dn`, `outcome_unknown_timeout`,
+  `outcome_unknown_connection`, `rejected_bad_request` or `failed`. A request that the application refuses before
+  the unlock handler runs is logged too, with `refused_csrf` (expired or missing security token),
+  `refused_read_only` or `refused_session` (no session; `actor` is then empty), and `target` is the DN the form
+  sent. A directory refusal adds its numeric result code as `ldap_result`. The line never holds a password, an
   attribute value or the text of an error.
+- The form is not offered for an account whose DN the unlock library rejects (for example one with an empty component such
+  as `cn=Smith\,,ou=people`), and a request for such an account is answered with `refused_invalid_dn` and a readable
+  text instead of a bare failure.
 - The request is a POST with the CSRF token, needs a signed-in session, and is refused with 403 in read-only mode.
 - An unlock that gets no answer within 10 seconds, or whose connection fails after it was sent, may still have been
   applied. The page then says "Outcome unknown." and shows the state read afterwards. Only an answer of the directory
   itself counts as a refusal.
-- The 10 seconds apply to the whole request. The request stops waiting for the write at the limit, and the write ends
-  by itself later. The connection is opened with the same limit. The sign-in on that connection (the bind) has no limit
-  of its own, as in the section read: a directory that accepts the connection and then does not answer the bind can
-  keep that one request longer.
+- The 10 seconds apply to the whole request: the read of the target, the read of the lock state and the write share one
+  deadline, and the connection is opened within it. The request stops waiting for the write at that deadline, and the
+  write ends by itself later. The page then shows the state read once more, which may take up to 2 seconds beyond the
+  limit when the unlock used all of it, so that a request can take about 12 seconds in the worst case. The sign-in on
+  that connection (the bind) has no limit of its own, as in the section read: a directory that accepts the connection
+  and then does not answer the bind can keep that one request longer.
 - A page that was open too long shows "Not unlocked." with the reason in the section (an expired security token: reload
   the page), and an ended session leads to the sign-in page, instead of showing nothing.
 - On Active Directory the failed attempt count is kept per domain controller. The re-read goes to the server the

@@ -23,6 +23,10 @@ const unlockTimeout = 10 * time.Second
 // client side (ErrorNetwork is 200); the codes of a server stay below it.
 const goldapClientErrorMin = 200
 
+// unlockHandledKey marks a request that reached the unlock handler: the
+// handler logs it, the guard does not.
+const unlockHandledKey = "unlockHandled"
+
 // unlockLimit is the time one unlock request may take.
 func (a *App) unlockLimit() time.Duration {
 	if a.unlockWriteTimeout > 0 {
@@ -50,7 +54,20 @@ const (
 	unlockStateUnreadable  = "refused_state_not_readable"
 	unlockFailed           = "failed"
 	unlockBadRequest       = "rejected_bad_request"
+	unlockInvalidDN        = "refused_invalid_dn"
+	unlockRefusedCSRF      = "refused_csrf"
+	unlockRefusedReadOnly  = "refused_read_only"
+	unlockRefusedSession   = "refused_session"
 )
+
+// unlockFinalReadFloor is the least time the read after the write gets, so
+// that the page shows a state even when the write used the whole limit.
+const unlockFinalReadFloor = 2 * time.Second
+
+// timeLeft is the time until deadline, at least a millisecond.
+func timeLeft(deadline time.Time) time.Duration {
+	return max(time.Until(deadline), time.Millisecond)
+}
 
 // outcomeUnknown reports that the directory may have applied the unlock.
 func (r *unlockRefusal) outcomeUnknown() bool {
@@ -106,7 +123,12 @@ func logUnlock(actor, target, result string, ldapResult uint16) {
 // The answer is the account security section read again, with the outcome
 // above it: the fragment for htmx, the full user page otherwise.
 func (a *App) handleUnlock(c fiber.Ctx) error {
+	// One limit for the reads before the write, the write and the dial; the
+	// guard does not log a request that got this far.
+	deadline := time.Now().Add(a.unlockLimit())
 	actor := GetUserDN(c)
+
+	c.Locals(unlockHandledKey, true)
 
 	targets := collectTargetDNs(c)
 	if len(targets) != 1 {
@@ -122,18 +144,18 @@ func (a *App) handleUnlock(c fiber.Ctx) error {
 		return sendError(c, fiber.StatusBadRequest, "Invalid account", "The account to unlock is not a valid entry of this directory.")
 	}
 
-	refusal, status := a.unlockAccount(c, actor, target)
+	refusal, status := a.unlockAccount(c, actor, target, deadline)
 	if status == fiber.StatusUnauthorized {
 		return fiber.NewError(fiber.StatusUnauthorized, refusal.message)
 	}
 
-	return a.respondToUnlock(c, target, refusal, status)
+	return a.respondToUnlock(c, target, refusal, status, deadline)
 }
 
 // unlockAccount runs the checks and the write. A nil refusal means the
 // directory accepted the unlock. The status is the one a request without
 // htmx gets.
-func (a *App) unlockAccount(c fiber.Ctx, actor, target string) (*unlockRefusal, int) {
+func (a *App) unlockAccount(c fiber.Ctx, actor, target string, deadline time.Time) (*unlockRefusal, int) {
 	if allowed, checked := a.unlockGroupAllows(actor); !allowed {
 		if !checked {
 			logUnlock(actor, target, unlockGroupUnchecked, 0)
@@ -148,7 +170,7 @@ func (a *App) unlockAccount(c fiber.Ctx, actor, target string) (*unlockRefusal, 
 			"and your account is not one of them."}, fiber.StatusForbidden
 	}
 
-	client, closeClient, err := a.unlockClientFor(c)
+	client, closeClient, err := a.unlockClientFor(c, deadline)
 	if err != nil {
 		logUnlock(actor, target, unlockFailed, 0)
 
@@ -171,7 +193,7 @@ func (a *App) unlockAccount(c fiber.Ctx, actor, target string) (*unlockRefusal, 
 		}
 	}()
 
-	ctx, cancel := context.WithTimeout(c.Context(), a.unlockLimit())
+	ctx, cancel := context.WithDeadline(c.Context(), deadline)
 	defer cancel()
 
 	if refusal := a.privilegedTargetRefusal(ctx, client, actor, target); refusal != nil {
@@ -180,7 +202,7 @@ func (a *App) unlockAccount(c fiber.Ctx, actor, target string) (*unlockRefusal, 
 		return refusal, fiber.StatusForbidden
 	}
 
-	if refusal := a.unlockableLockRefusal(c, target); refusal != nil {
+	if refusal := a.unlockableLockRefusal(c, target, deadline); refusal != nil {
 		logUnlock(actor, target, refusal.result, 0)
 
 		return refusal, fiber.StatusForbidden
@@ -188,7 +210,7 @@ func (a *App) unlockAccount(c fiber.Ctx, actor, target string) (*unlockRefusal, 
 
 	closeHere = false
 
-	err = a.writeUnlock(client, closeClient, target)
+	err = a.writeUnlock(client, closeClient, target, deadline)
 	if err == nil {
 		logUnlock(actor, target, unlockOK, 0)
 
@@ -211,8 +233,8 @@ func (a *App) unlockAccount(c fiber.Ctx, actor, target string) (*unlockRefusal, 
 // runs in a worker that the request stops waiting for at the deadline; the
 // outcome is then unknown. The worker closes the client when the write ends.
 // Its context does not come from the request, which Fiber reuses.
-func (a *App) writeUnlock(client unlockClient, closeClient func(), target string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), a.unlockLimit())
+func (a *App) writeUnlock(client unlockClient, closeClient func(), target string, deadline time.Time) error {
+	ctx, cancel := context.WithDeadline(context.Background(), deadline)
 	// The caller cancels, after the select: a worker that cancelled right
 	// after its answer would make both channels ready, and select picks one
 	// at random.
@@ -250,8 +272,8 @@ func awaitUnlock(ctx context.Context, done <-chan error) error {
 // the directory, the same test that offers the button. A request for an
 // account that does not read as locked would change nothing, and the log must
 // not call it an unlock.
-func (a *App) unlockableLockRefusal(c fiber.Ctx, target string) *unlockRefusal {
-	vm := a.accountSecurityFor(c, target)
+func (a *App) unlockableLockRefusal(c fiber.Ctx, target string, deadline time.Time) *unlockRefusal {
+	vm := a.accountSecurityWithin(c, target, timeLeft(deadline))
 
 	switch {
 	case vm.Locked && vm.LockKind == templates.LockLiftable:
@@ -268,7 +290,7 @@ func (a *App) unlockableLockRefusal(c fiber.Ctx, target string) *unlockRefusal {
 }
 
 // unlockClientFor opens the client of the signed-in user. Tests inject one.
-func (a *App) unlockClientFor(c fiber.Ctx) (unlockClient, func(), error) {
+func (a *App) unlockClientFor(c fiber.Ctx, deadline time.Time) (unlockClient, func(), error) {
 	if a.unlockOpen != nil {
 		return a.unlockOpen(c)
 	}
@@ -284,7 +306,7 @@ func (a *App) unlockClientFor(c fiber.Ctx) (unlockClient, func(), error) {
 	// The dial (connect and TLS handshake) ends with the time limit of the
 	// request. The bind inside ldap.New has no limit of its own, as in the
 	// section read.
-	client, err := a.getUserLDAPWith(c, ldap.WithTimeout(a.unlockLimit(), 0))
+	client, err := a.getUserLDAPWith(c, ldap.WithTimeout(timeLeft(deadline), 0))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -302,12 +324,32 @@ func (a *App) unlockGroupAllows(actor string) (allowed, checked bool) {
 		return true, true
 	}
 
-	member, known := a.groupListsMember(a.unlockGroupDN, actor)
-	if !known {
+	// The actor's own memberOf counts, as in the admin check: the group's
+	// cached list is read from "member" alone and misses a groupOfUniqueNames
+	// and the ranges of a large Active Directory group.
+	if a.ldapCache != nil {
+		if user, err := a.ldapCache.FindUserByDN(actor); err == nil && user != nil && user.IsMemberOf(a.unlockGroupDN) {
+			return true, true
+		}
+	}
+
+	group, found := a.cachedGroup(a.unlockGroupDN)
+	if !found {
 		return false, false
 	}
 
-	return member, true
+	if member, _ := a.groupListsMember(a.unlockGroupDN, actor); member {
+		return true, true
+	}
+
+	// A list without any member may only look empty because it is read from
+	// "member" alone: without the actor's memberOf naming the group, the
+	// membership cannot be told.
+	if len(group.Members) == 0 {
+		return false, false
+	}
+
+	return false, true
 }
 
 // privilegedTargetRefusal refuses an unlock of a privileged account unless
@@ -394,6 +436,9 @@ func classifyUnlockError(err error) (*unlockRefusal, uint16) {
 	switch {
 	case errors.Is(err, ldap.ErrAccountAdministrativelyLocked):
 		return &unlockRefusal{unlockAdminLock, adminLockText}, code
+	case errors.Is(err, ldap.ErrInvalidDN):
+		return &unlockRefusal{unlockInvalidDN, "The library cannot use the name of this account (its DN) for an unlock, " +
+			"so nothing was sent to the directory."}, code
 	case errors.Is(err, ldap.ErrUnlockNotSupported):
 		return &unlockRefusal{unlockUnsupported, "This directory does not support unlocking accounts from here."}, code
 	case errors.Is(err, ldap.ErrUserNotFound):
@@ -420,11 +465,12 @@ func classifyUnlockError(err error) (*unlockRefusal, uint16) {
 // with it and the outcome of the request. An htmx request always gets status
 // 200, because htmx drops the body of an error status; a plain form post gets
 // the status of the outcome and the whole user page.
-func (a *App) respondToUnlock(c fiber.Ctx, target string, refusal *unlockRefusal, status int) error {
+func (a *App) respondToUnlock(c fiber.Ctx, target string, refusal *unlockRefusal, status int, deadline time.Time) error {
 	htmx := c.Get("HX-Request") == "true"
 	userDN := GetUserDN(c)
 
-	vm := a.accountSecurityFor(c, target)
+	// The state is shown even when the write used the whole limit.
+	vm := a.accountSecurityWithin(c, target, max(time.Until(deadline), unlockFinalReadFloor))
 	vm.Result = unlockResultFor(refusal, vm)
 
 	c.Set(fiber.HeaderContentType, fiber.MIMETextHTMLCharsetUTF8)
@@ -487,6 +533,12 @@ func (a *App) offerUnlock(c fiber.Ctx, vm *templates.AccountSecurityVM, userDN s
 		return
 	}
 
+	// The library refuses a DN that its own check rejects, whatever go-ldap
+	// parses; a form for such an account could only fail.
+	if _, err := ldap.ValidateDN(userDN); err != nil {
+		return
+	}
+
 	vm.Unlock = &templates.UnlockOffer{
 		TargetDN:  userDN,
 		CSRFToken: a.GetCSRFToken(c),
@@ -524,7 +576,15 @@ func (a *App) unlockGuard(c fiber.Ctx) error {
 	// run, as a copy.
 	target := strings.Clone(c.FormValue("target_dn"))
 
-	return hxGuard(c, func(status int) error {
+	// A request refused before the handler is logged here, so that every
+	// request has its line.
+	observe := func(status int) {
+		if handled, _ := c.Locals(unlockHandledKey).(bool); !handled {
+			logUnlock(GetUserDN(c), target, guardRefusalToken(status, a.readOnlyMode), 0)
+		}
+	}
+
+	return hxGuard(c, observe, func(status int) error {
 		vm := a.accountSecurityFor(c, target)
 		// A form with the token that was just refused would be refused again.
 		vm.Unlock = nil
@@ -532,6 +592,20 @@ func (a *App) unlockGuard(c fiber.Ctx) error {
 
 		return templates.AccountSecurityFragment(vm).Render(c.Context(), c.Response().BodyWriter())
 	})
+}
+
+// guardRefusalToken is the log result of a request refused before the handler.
+func guardRefusalToken(status int, readOnly bool) string {
+	switch {
+	case status == fiber.StatusUnauthorized || (status >= 300 && status < 400):
+		return unlockRefusedSession
+	case status == fiber.StatusForbidden && readOnly:
+		return unlockRefusedReadOnly
+	case status == fiber.StatusForbidden:
+		return unlockRefusedCSRF
+	default:
+		return unlockFailed
+	}
 }
 
 // guardRefusalText words a refusal that happened before the unlock handler.

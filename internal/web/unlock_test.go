@@ -47,12 +47,18 @@ type fakeUnlockClient struct {
 	// requestsAtUnlock is how many search requests the client had seen when
 	// the unlock arrived.
 	requestsAtUnlock int
+	// deadlinesAtUnlock is how many request deadlines were recorded then, and
+	// unlockDeadline the deadline of the context of the write.
+	deadlinesAtUnlock int
+	unlockDeadline    time.Time
 }
 
-func (f *fakeUnlockClient) UnlockUserContext(_ context.Context, dn string) error {
+func (f *fakeUnlockClient) UnlockUserContext(ctx context.Context, dn string) error {
 	f.mu.Lock()
 	f.unlocks = append(f.unlocks, dn)
 	f.requestsAtUnlock = len(f.requests)
+	f.deadlinesAtUnlock = len(f.deadlines)
+	f.unlockDeadline, _ = ctx.Deadline()
 	f.mu.Unlock()
 
 	if f.unlockErr != nil {
@@ -444,6 +450,10 @@ func TestUnlock_OtherOutcomes(t *testing.T) {
 			err:    fmt.Errorf("unlock: %w", goldap.NewError(goldap.ErrorNetwork, errors.New("SECRET connection closed"))),
 			result: "outcome_unknown_connection", text: "may still have been applied", status: http.StatusBadGateway, title: "Outcome unknown.",
 		},
+		"a DN the library refuses": {
+			err:    fmt.Errorf("unlock: %w: %w", ldap.ErrInvalidDN, errors.New("SECRET DN format invalid")),
+			result: unlockInvalidDN, text: "cannot use the name of this account", status: http.StatusForbidden,
+		},
 		"other result code of the directory": {
 			err:    goldap.NewError(goldap.LDAPResultConstraintViolation, errors.New("SECRET-DETAIL")),
 			result: unlockRefusedDir, text: "The directory refused the unlock.", status: http.StatusForbidden,
@@ -483,6 +493,7 @@ func TestUnlock_OtherOutcomes(t *testing.T) {
 func TestUnlock_ReadOnlyModeRefusesAndOffersNothing(t *testing.T) {
 	u := lockedAlice()
 	app, cookies := unlockApp(t, true, u)
+	logged := captureLog(t)
 
 	status, body := postForm(t, app, "/users/unlock", cookies, unlockForm(fxAliceDN), nil)
 	assert.Equal(t, http.StatusForbidden, status)
@@ -494,6 +505,14 @@ func TestUnlock_ReadOnlyModeRefusesAndOffersNothing(t *testing.T) {
 	has(t, body, "Not unlocked.")
 	has(t, body, "read-only mode")
 	lacks(t, body, "data-unlock-form")
+
+	lines := auditLines(logged.String())
+	require.Len(t, lines, 2, "a refused request has its line, whatever the client")
+
+	for _, line := range lines {
+		assert.Contains(t, line, `"result":"refused_read_only"`)
+		assert.Contains(t, line, `"actor":"`+unlockActorDN+`"`)
+	}
 
 	status, body = getBody(t, app, sectionPath, cookies, htmxHeader)
 	require.Equal(t, http.StatusOK, status)
@@ -541,6 +560,15 @@ func TestUnlock_UnlockGroup(t *testing.T) {
 		cachetest.Seed(app.ldapCache, fixtureUsers(), g, []ldap.Computer{})
 	}
 
+	// seedActor puts the acting user into the cache with the given groups
+	// (memberOf), and the unlock group with the given member list.
+	seedActor := func(app *App, members []string, memberOf ...string) {
+		actor := cachetest.NewUserWithDN(unlockActorDN, "john", "john.doe", true, memberOf)
+
+		cachetest.Seed(app.ldapCache, append(fixtureUsers(), actor),
+			append(fixtureGroups(), cachetest.NewGroupWithDN(unlockGroupDN, "helpdesk", members)), []ldap.Computer{})
+	}
+
 	cases := map[string]struct {
 		configure func(app *App)
 		unlocked  bool
@@ -561,6 +589,27 @@ func TestUnlock_UnlockGroup(t *testing.T) {
 				seed(app, []string{unlockActorDN})
 			},
 			unlocked: true, result: unlockOK,
+		},
+		"member by the memberOf of the actor only": {
+			configure: func(app *App) {
+				app.unlockGroupDN = unlockGroupDN
+				seedActor(app, []string{fxBobDN}, unlockGroupDN)
+			},
+			unlocked: true, result: unlockOK,
+		},
+		"group without a readable member list, memberOf names it": {
+			configure: func(app *App) {
+				app.unlockGroupDN = unlockGroupDN
+				seedActor(app, nil, unlockGroupDN)
+			},
+			unlocked: true, result: unlockOK,
+		},
+		"group without a readable member list": {
+			configure: func(app *App) {
+				app.unlockGroupDN = unlockGroupDN
+				seedActor(app, nil)
+			},
+			result: unlockGroupUnchecked, text: "cannot be checked right now",
 		},
 		"not a member": {
 			configure: func(app *App) { app.unlockGroupDN = unlockGroupDN; seed(app, []string{fxBobDN}) },
@@ -949,6 +998,7 @@ func csrfUnlockApp(t *testing.T) (app *App, cookies []*http.Cookie, token string
 // middleware accepts: a post without it is refused, a post with it unlocks.
 func TestUnlock_NeedsTheCSRFTokenTheSectionCarries(t *testing.T) {
 	app, all, token, u := csrfUnlockApp(t)
+	logged := captureLog(t)
 
 	status, _ := postForm(t, app, "/users/unlock", all, unlockForm(fxAliceDN), nil)
 	assert.Equal(t, http.StatusForbidden, status, "no token")
@@ -962,6 +1012,12 @@ func TestUnlock_NeedsTheCSRFTokenTheSectionCarries(t *testing.T) {
 	require.Equal(t, http.StatusOK, status)
 	has(t, body, "Unlock sent.")
 	assert.Equal(t, []string{fxAliceDN}, u.unlockCalls())
+
+	lines := auditLines(logged.String())
+	require.Len(t, lines, 3, "the two refused requests and the unlock")
+	assert.Contains(t, lines[0], `"result":"refused_csrf"`)
+	assert.Contains(t, lines[1], `"result":"refused_csrf"`)
+	assert.Contains(t, lines[2], `"result":"unlocked"`)
 }
 
 // htmx drops the body of an error status and follows a redirect, so a request
@@ -970,6 +1026,7 @@ func TestUnlock_NeedsTheCSRFTokenTheSectionCarries(t *testing.T) {
 func TestUnlock_HtmxGetsASwappableAnswerWhenTheRequestIsRefusedEarly(t *testing.T) {
 	t.Run("expired CSRF token", func(t *testing.T) {
 		app, all, _, u := csrfUnlockApp(t)
+		logged := captureLog(t)
 
 		for name, form := range map[string]url.Values{
 			"no token":    unlockForm(fxAliceDN),
@@ -986,10 +1043,12 @@ func TestUnlock_HtmxGetsASwappableAnswerWhenTheRequestIsRefusedEarly(t *testing.
 		}
 
 		assert.Empty(t, u.unlockCalls())
+		assert.Len(t, auditLines(logged.String()), 2, "each refused request is logged")
 	})
 
 	t.Run("expired session", func(t *testing.T) {
 		app, _, token, u := csrfUnlockApp(t)
+		logged := captureLog(t)
 
 		resp, body := postFormResponse(t, app, "/users/unlock", nil,
 			url.Values{"target_dn": {fxAliceDN}, "csrf_token": {token}}, htmxHeader)
@@ -1002,6 +1061,14 @@ func TestUnlock_HtmxGetsASwappableAnswerWhenTheRequestIsRefusedEarly(t *testing.
 		resp, _ = postFormResponse(t, app, "/users/unlock", nil, unlockForm(fxAliceDN), nil)
 		assert.Empty(t, resp.Header.Get("HX-Redirect"), "a plain form post is redirected as before")
 		assert.NotEqual(t, http.StatusOK, resp.StatusCode)
+
+		lines := auditLines(logged.String())
+		require.Len(t, lines, 2, "both requests are logged")
+
+		for _, line := range lines {
+			assert.Contains(t, line, `"result":"refused_session"`)
+			assert.Contains(t, line, `"actor":""`, "nobody is signed in")
+		}
 	})
 }
 
@@ -1088,7 +1155,7 @@ func TestUnlock_AnswerThatIsThereWhenTheContextEndsIsNotATimeout(t *testing.T) {
 	u := &fakeUnlockClient{fakeSecurityClient: newFakeSecurityClient()}
 
 	for i := range 1000 {
-		require.NoError(t, app.writeUnlock(u, func() {}, fxAliceDN), "iteration %d", i)
+		require.NoError(t, app.writeUnlock(u, func() {}, fxAliceDN, time.Now().Add(time.Minute)), "iteration %d", i)
 	}
 }
 
@@ -1126,4 +1193,88 @@ func TestUnlock_EndedSignInGoesToTheSignInPage(t *testing.T) {
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
 	assert.Empty(t, resp.Header.Get("HX-Redirect"))
 	has(t, body, "Not unlocked.")
+}
+
+// One limit covers the reads before the write, the write and the dial; the
+// read after the write gets what is left, with a floor, so that the page
+// still shows the state.
+func TestUnlock_OneLimitForTheReadsAndTheWrite(t *testing.T) {
+	cases := map[string]struct {
+		limit    time.Duration
+		delay    time.Duration // each read of the account takes this long
+		finalMin time.Duration // the read after the write ends at least this long after the start
+		finalMax time.Duration
+	}{
+		"limit longer than the floor": {limit: 3 * time.Second, delay: 300 * time.Millisecond, finalMin: 2700 * time.Millisecond, finalMax: 3500 * time.Millisecond},
+		"limit shorter than the floor": {
+			limit: 500 * time.Millisecond, finalMin: 1900 * time.Millisecond, finalMax: 2600 * time.Millisecond,
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			u := lockedAlice()
+			app, cookies := unlockApp(t, false, u)
+			app.unlockWriteTimeout = tc.limit
+			u.delayDN, u.delayDNFor = fxAliceDN, tc.delay
+
+			start := time.Now()
+			status, body := postForm(t, app, "/users/unlock", cookies, unlockForm(fxAliceDN), htmxHeader)
+
+			require.Equal(t, http.StatusOK, status)
+			has(t, body, "Unlock sent.")
+
+			u.mu.Lock()
+			defer u.mu.Unlock()
+
+			const slack = 250 * time.Millisecond
+
+			require.NotZero(t, u.deadlinesAtUnlock, "the state is read before the write")
+			require.Greater(t, len(u.deadlines), u.deadlinesAtUnlock, "and after it")
+
+			assert.LessOrEqual(t, u.unlockDeadline.Sub(start), tc.limit+slack, "the write ends with the limit of the request")
+
+			for i, deadline := range u.deadlines {
+				require.False(t, deadline.IsZero(), "read %d has a deadline", i)
+
+				left := deadline.Sub(start)
+
+				if i < u.deadlinesAtUnlock {
+					assert.LessOrEqual(t, left, tc.limit+slack, "read %d before the write ends with the limit of the request", i)
+
+					continue
+				}
+
+				assert.GreaterOrEqual(t, left, tc.finalMin, "read %d after the write", i)
+				assert.LessOrEqual(t, left, tc.finalMax, "read %d after the write", i)
+			}
+		})
+	}
+}
+
+// The library refuses a DN that its own check rejects, such as one with an
+// empty component, although go-ldap parses it. No form is offered for it.
+func TestAccountSecurityFragment_NoUnlockFormForADNTheLibraryRefuses(t *testing.T) {
+	const awkward = "cn=Smith\\,,ou=people,dc=test,dc=local"
+
+	require.NoError(t, validateEntryDN(awkward), "the DN passes the application's own check")
+
+	_, err := ldap.ValidateDN(awkward)
+	require.Error(t, err, "and not the library's")
+
+	u := lockedAlice()
+	u.put(awkward, map[string][]string{
+		"msDS-User-Account-Control-Computed": {"16"},
+		"lockoutTime":                        {fileTime(time.Now().Add(-time.Minute))},
+		"badPwdCount":                        {"4"},
+		"pwdLastSet":                         {fileTime(time.Now().Add(-72 * time.Hour))},
+	})
+	app, cookies := unlockApp(t, false, u)
+
+	_, body := getBody(t, app, "/account-security/"+url.PathEscape(awkward), cookies, htmxHeader)
+	has(t, body, "drawer__badge--danger", "the lock is shown")
+	lacks(t, body, "data-unlock-form")
+
+	_, body = getBody(t, app, sectionPath, cookies, htmxHeader)
+	has(t, body, "data-unlock-form", "a DN the library accepts keeps its form")
 }
