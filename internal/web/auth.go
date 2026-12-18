@@ -25,11 +25,15 @@ func (a *App) logoutHandler(c fiber.Ctx) error {
 		a.viewerDirs.invalidate(dn)
 	}
 
-	a.rejectedSessions.Delete(sess.ID())
+	// A note is dropped only when the session is gone; a store that cannot
+	// delete it must not let the old cookie bind with a rejected password.
+	id := sess.ID()
 
 	if err := sess.Destroy(); err != nil {
 		return handle500(c, err)
 	}
+
+	a.forgetRejectedSession(id)
 
 	return c.Redirect().To("/login")
 }

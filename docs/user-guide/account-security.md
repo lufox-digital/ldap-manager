@@ -12,9 +12,12 @@ link, "Show the account security", that opens the same page with the section rea
 page then waits for the directory.
 
 The values are read with the signed-in user's own directory sign-in and never with the service account. At most one
-read per session runs at a time: a second request of the same session waits for the first. Connecting, signing in
-and every read together (the section opens several connections) may take at most 6 seconds; after that every row
-reads "Unknown". Inline edits and group changes do not read the section; the drawer they return loads it again. If
+read per session runs at a time: a second request of the same session waits for the first. The page waits at most
+6 seconds for the whole read; after that every row reads "Unknown". Connecting (including the TLS handshake) and
+every search end with that deadline, too. One step has no limit of its own: the sign-in (bind) to a server that
+accepts the connection and never answers it. Neither the library nor the connection it opens allows a timeout
+there. Such a read stays pending and the session's next section requests read "Unknown" until it ends. Inline
+edits and group changes do not read the section; the drawer they return loads it again. If
 the session has ended, the placeholder's request sends the browser to the sign-in page (`HX-Redirect`); any other
 failure of the request shows the section with "Unknown" rows. If the directory rejects the session's password in any
 of these steps, the section ends the session as every other page does, so an old tab does not keep signing in with a
@@ -24,12 +27,12 @@ request. A user sees only what the directory lets that user read.
 ## What "Unknown" means
 
 "Unknown" means the application could not establish the value. The directory did not answer in time, the account may
-not read the attribute, or the directory does not provide it. It does not mean the value is fine. An unreadable
-attribute is never shown as "No" or "None".
+not read the attribute, or the directory does not provide it. It does not mean the value is fine.
 
 A row such as "None recorded" or "No lock recorded" means the directory returned the attribute without a lock or
-failure. On a directory that hides these attributes from the signed-in user the same text can also appear, so each of
-these rows says so in its detail line.
+failure. A directory that hides the attribute from the signed-in user, such as `pwdFailureTime` or
+`pwdAccountLockedTime`, gives the same answer, so those rows can show "None recorded" or "No lock recorded" for an
+attribute the user may not read. Each of these rows says so in its detail line.
 
 ## Supported directories
 
@@ -44,7 +47,7 @@ The signed-in user needs read access to these attributes of the displayed entry.
 
 | Row | Active Directory | OpenLDAP with ppolicy |
 | --- | --- | --- |
-| Locked | `msDS-User-Account-Control-Computed` (lock bit), `lockoutTime` for the time | `pwdAccountLockedTime`, `pwdPolicySubentry`, and `pwdLockout`, `pwdLockoutDuration`, `pwdAttribute` of the policy entry |
+| Locked | `msDS-User-Account-Control-Computed` (lock bit), `lockoutTime` for the time | `pwdAccountLockedTime`, `pwdStartTime`, `pwdEndTime`, `pwdAccountTmpLockoutEnd`, `pwdLastSuccess`, `pwdChangedTime`, `pwdPolicySubentry`, and `pwdLockout`, `pwdLockoutDuration`, `pwdMaxIdle`, `pwdAttribute` of the policy entry |
 | Failed sign-in attempts | `badPwdCount`, `badPasswordTime` | `pwdFailureTime` |
 | Last password change | `pwdLastSet` | `pwdChangedTime` |
 | Password change required | `msDS-User-Account-Control-Computed` (password expired bit) | `pwdReset` of the entry and `pwdMustChange` of the policy entry |

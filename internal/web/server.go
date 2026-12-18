@@ -501,7 +501,7 @@ func (a *App) setupRoutes() {
 
 	// The section route is registered before the protected group, which would
 	// otherwise run its middleware first; it applies the same auth itself.
-	a.registerAccountSecurityRoute(f, a.RequireAuth(), a.csrfHandler)
+	a.registerAccountSecurityRoute(f, a.requireSession(), a.csrfHandler)
 
 	// Protected routes with template caching for GET requests
 	protected := f.Group("/", a.RequireAuth(), a.csrfHandler)
@@ -652,7 +652,7 @@ func (a *App) getUserLDAP(c fiber.Ctx) (*ldap.LDAP, error) {
 	client, err := ldap.New(a.ldapConfig, dn, password, a.ldapOpts...)
 	if err != nil {
 		if isRejectedCredentials(err) {
-			return nil, endSessionOnRejectedCredentials(sess)
+			return nil, a.endSessionOnRejectedCredentials(sess)
 		}
 
 		return nil, fiber.NewError(fiber.StatusServiceUnavailable, "LDAP server unavailable")
@@ -664,9 +664,19 @@ func (a *App) getUserLDAP(c fiber.Ctx) (*ldap.LDAP, error) {
 // endSessionOnRejectedCredentials ends the session after the directory
 // rejected its credentials, so that an old tab does not keep binding with a
 // stale password and lock the account, and returns the 401 for the caller.
-func endSessionOnRejectedCredentials(sess *session.Session) error {
+//
+// The session is noted as rejected before it is destroyed and the note stays
+// until the destruction succeeded: a store that cannot delete the session
+// leaves its cookie valid, and the note keeps every later request from binding
+// with the rejected password.
+func (a *App) endSessionOnRejectedCredentials(sess *session.Session) error {
+	id := sess.ID()
+	a.noteRejectedSession(id)
+
 	if destroyErr := sess.Destroy(); destroyErr != nil {
 		log.Error().Err(destroyErr).Msg("failed to end session after rejected credentials")
+	} else {
+		a.forgetRejectedSession(id)
 	}
 
 	return fiber.NewError(fiber.StatusUnauthorized, "LDAP credentials rejected, please re-login")

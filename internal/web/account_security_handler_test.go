@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"iter"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -21,6 +22,7 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/gofiber/fiber/v3/middleware/session"
+	"github.com/gofiber/storage/memory/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -225,26 +227,40 @@ func TestAccountSecurityFragment_HTMXAnswersAreAlwaysSwappable(t *testing.T) {
 	})
 
 	t.Run("rejected credentials end the session with HX-Redirect", func(t *testing.T) {
-		app, cookies := securityApp(t, false, lockedAliceFixture())
-		app.directoryLoader = func(_, _ string) (*ldap_cache.Manager, error) {
-			return nil, errors.New("invalid credentials")
+		app, cookies := securityApp(t, false, nil)
+		app.securityClient = nil
+		app.securityDial = func(_, _ string) (securityClient, func(), error) {
+			return nil, nil, goldap.NewError(goldap.LDAPResultInvalidCredentials, errors.New("invalid credentials"))
 		}
+
+		// the request that finds the rejection shows it; the next one is sent away
+		status, body := getBody(t, app, sectionPath, cookies, hx)
+		assert.Equal(t, http.StatusOK, status)
+		has(t, body, "The directory rejected your sign-in.")
 
 		requireRedirect(t, app, cookies)
 	})
 
-	t.Run("directory unavailable gives a 200 Unknown section", func(t *testing.T) {
+	// The route needs the session, not the directory snapshot: a snapshot
+	// load that never ends must not hold the section.
+	t.Run("a stalled snapshot load does not hold the section", func(t *testing.T) {
 		app, cookies := securityApp(t, false, lockedAliceFixture())
+
+		release := make(chan struct{})
+		t.Cleanup(func() { close(release) })
+
 		app.directoryLoader = func(_, _ string) (*ldap_cache.Manager, error) {
+			<-release
+
 			return nil, errDirectoryUnavailable
 		}
 
+		started := time.Now()
 		status, body := getBody(t, app, sectionPath, cookies, hx)
 
 		assert.Equal(t, http.StatusOK, status)
-		has(t, body, "data-account-security")
-		has(t, body, "could not be loaded just now")
-		lacks(t, body, "<html")
+		assert.Less(t, time.Since(started), 2*time.Second)
+		has(t, body, "4 recorded")
 	})
 
 	// A malformed DN cannot reach the handler through a real request (the
@@ -274,6 +290,156 @@ func TestAccountSecurityFragment_HTMXAnswersAreAlwaysSwappable(t *testing.T) {
 			assert.Equal(t, header != "", strings.Contains(string(raw), "could not be loaded just now"), "HX-Request %q", header)
 		}
 	})
+}
+
+// failingDeleteStorage is a session storage that cannot delete a session.
+type failingDeleteStorage struct {
+	*memory.Storage
+	fail atomic.Bool
+}
+
+func (s *failingDeleteStorage) DeleteWithContext(ctx context.Context, key string) error {
+	if s.fail.Load() {
+		return errors.New("storage down")
+	}
+
+	return s.Storage.DeleteWithContext(ctx, key)
+}
+
+func (s *failingDeleteStorage) Delete(key string) error {
+	return s.DeleteWithContext(context.Background(), key)
+}
+
+// A rejected password is never bound again, also when the store cannot delete
+// the session: the cookie stays valid, so the note has to stay.
+func TestAccountSecurityFragment_RejectionHoldsWhenTheSessionCannotBeDeleted(t *testing.T) {
+	storage := &failingDeleteStorage{Storage: memory.New()}
+	storage.fail.Store(true)
+
+	app, _ := securityApp(t, false, nil)
+	app.securityClient = nil
+	app.sessionStore = session.NewStore(session.Config{Storage: storage})
+	app.securityTimeout = 100 * time.Millisecond
+	cookies := createAuthSession(t, app, app.sessionStore)
+
+	var binds atomic.Int32
+
+	app.securityDial = func(_, _ string) (securityClient, func(), error) {
+		binds.Add(1)
+
+		return nil, nil, goldap.NewError(goldap.LDAPResultInvalidCredentials, errors.New("invalid credentials"))
+	}
+
+	getBody(t, app, sectionPath, cookies, nil)
+	require.Equal(t, int32(1), binds.Load())
+
+	for range 2 {
+		status, _ := getBody(t, app, sectionPath, cookies, nil)
+		assert.NotEqual(t, http.StatusOK, status, "the old cookie is refused")
+	}
+
+	assert.Equal(t, int32(1), binds.Load(), "no further bind with the rejected password")
+	assert.Equal(t, 1, noteCount(app), "the note stays while the session exists")
+
+	// Once the store works, the next request ends the session and the note goes.
+	storage.fail.Store(false)
+	getBody(t, app, sectionPath, cookies, nil)
+	assert.Eventually(t, func() bool { return noteCount(app) == 0 }, 3*time.Second, 20*time.Millisecond)
+}
+
+// A request that waits for the slot must not bind after the read ahead of it
+// found the password rejected.
+func TestAccountSecurityFragment_WaiterDoesNotBindAfterARejection(t *testing.T) {
+	app, cookies, g := gatedSectionApp(t, 5*time.Second, goldap.NewError(goldap.LDAPResultInvalidCredentials, errors.New("rejected")))
+
+	var dials atomic.Int32
+
+	app.securityClient = nil
+	app.securityDial = func(_, _ string) (securityClient, func(), error) {
+		dials.Add(1)
+
+		return g, func() {}, nil
+	}
+
+	results := make(chan string, 2)
+
+	for range 2 {
+		go func() {
+			_, body := getBody(t, app, sectionPath, cookies, nil)
+			results <- body
+		}()
+	}
+
+	require.Eventually(t, func() bool { return dials.Load() >= 1 }, 2*time.Second, 5*time.Millisecond)
+	time.Sleep(100 * time.Millisecond)
+	close(g.gate)
+
+	for range 2 {
+		select {
+		case <-results:
+		case <-time.After(5 * time.Second):
+			t.Fatal("a request never finished")
+		}
+	}
+
+	assert.Equal(t, int32(1), dials.Load(), "the waiter bound with a rejected password")
+}
+
+// A request whose time is up does not take a free slot and starts no read.
+func TestAcquireSecuritySlot_ExpiredRequestTakesNoSlot(t *testing.T) {
+	app, _ := securityApp(t, false, nil)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	_, ok := app.acquireSecuritySlot(ctx, "sid")
+	assert.False(t, ok)
+
+	release, ok := app.acquireSecuritySlot(t.Context(), "sid")
+	assert.True(t, ok, "the slot is still free")
+	release()
+}
+
+// The dial of the section ends with its deadline: a server that accepts the
+// connection and never finishes the TLS handshake frees the slot in time.
+func TestAccountSecurityFragment_DialEndsWithTheDeadline(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ln.Close() })
+
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+
+			t.Cleanup(func() { _ = c.Close() })
+		}
+	}()
+
+	app, cookies := securityApp(t, false, nil)
+	app.securityClient = nil
+	app.ldapConfig.Server = "ldaps://" + ln.Addr().String()
+	app.securityTimeout = 400 * time.Millisecond
+
+	started := time.Now()
+	_, body := getBody(t, app, sectionPath, cookies, nil)
+	has(t, body, "data-account-security")
+
+	// the worker, not only the request, must be over: the slot is free again
+	require.Eventually(t, func() bool {
+		release, ok := app.acquireSecuritySlot(context.Background(), "probe-"+t.Name())
+		if ok {
+			release()
+		}
+
+		app.securityMu.Lock()
+		defer app.securityMu.Unlock()
+
+		return len(app.securityFlights) == 0
+	}, 2*time.Second, 10*time.Millisecond, "the dial outlived the deadline")
+	assert.Less(t, time.Since(started), 1500*time.Millisecond)
 }
 
 // One read of the section per session is in flight; a second request waits for
@@ -522,7 +688,7 @@ func TestUserPage_LateRejectedBindEndsTheSessionOnTheNextRequest(t *testing.T) {
 
 	status, _ := getBody(t, app, sectionPath, cookies, nil)
 	assert.NotEqual(t, http.StatusOK, status, "the next request ends the session")
-	assert.Zero(t, noteCount(app), "the note is used up")
+	assert.Eventually(t, func() bool { return noteCount(app) == 0 }, 3*time.Second, 20*time.Millisecond, "the note goes once the session is gone")
 }
 
 // The note belongs to the session, not to the credentials: whoever signs in
@@ -549,7 +715,7 @@ func TestUserPage_LateRejectionNoteEndsWithLogout(t *testing.T) {
 	require.NoError(t, err)
 	_ = resp.Body.Close()
 
-	assert.Zero(t, noteCount(app))
+	assert.Eventually(t, func() bool { return noteCount(app) == 0 }, 3*time.Second, 20*time.Millisecond)
 }
 
 // A note for a session that never returns is gone after the session lifetime.

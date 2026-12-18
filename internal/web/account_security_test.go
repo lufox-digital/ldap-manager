@@ -31,6 +31,7 @@ type fakeSecurityClient struct {
 	expiryErr  error
 	expiryUser *ldap.User
 	expiryRuns int
+	delay      time.Duration // pause before the answer for the policy entry
 }
 
 func newFakeSecurityClient() *fakeSecurityClient {
@@ -51,6 +52,10 @@ func (f *fakeSecurityClient) SearchIter(_ context.Context, req *goldap.SearchReq
 		f.mu.Unlock()
 
 		key := strings.ToLower(req.BaseDN)
+		if f.delay > 0 && key == strings.ToLower(secPolicyDN) {
+			time.Sleep(f.delay)
+		}
+
 		if err := f.failures[key]; err != nil {
 			yield(nil, err)
 
@@ -539,9 +544,8 @@ func TestAccountSecurityPpolicy_LockNeedsTheLockoutFlagAndAValidDuration(t *test
 		user := stamp()
 		user["pwdChangedTime"] = []string{ldapTime(securityNow.Add(-time.Hour))}
 		f := policyClient(user, cases["pwdLockout hidden"])
-		f.expiry = ldap.PasswordExpiry{Status: ldap.PasswordExpires, At: securityNow.Add(24 * time.Hour)}
 
-		assert.Equal(t, "2026-12-19 12:00 UTC", rowOf(t, buildPpolicy(t, f), labelExpires).Value)
+		assert.Equal(t, "2027-03-18 11:00 UTC", rowOf(t, buildPpolicy(t, f), labelExpires).Value)
 	})
 }
 
@@ -603,42 +607,74 @@ func TestAccountSecurityPpolicy_PasswordRows(t *testing.T) {
 func TestAccountSecurityPpolicy_Expiry(t *testing.T) {
 	changed := securityNow.Add(-24 * time.Hour)
 	user := func() map[string][]string { return map[string][]string{"pwdChangedTime": {ldapTime(changed)}} }
-	expiresAt := changed.Add(90 * 24 * time.Hour)
 
-	t.Run("library answer for a policy this page read", func(t *testing.T) {
+	// The expiry is worked out from the pwdMaxAge this page read, with no
+	// further call to the directory.
+	t.Run("changed time plus the maximum age of the policy this page read", func(t *testing.T) {
 		f := policyClient(user(), lockingPolicy("3600"))
-		f.expiry = ldap.PasswordExpiry{Status: ldap.PasswordExpires, At: expiresAt}
 
 		row := rowOf(t, buildPpolicy(t, f), labelExpires)
 		assert.Equal(t, "2027-03-17 12:00 UTC", row.Value)
-		assert.Equal(t, changed.Unix(), f.expiryUser.PwdChangedAt)
-		assert.Equal(t, secPolicyDN, f.expiryUser.PasswordPolicyDN)
+		assert.Zero(t, f.expiryRuns, "no call to the library's policy read")
 	})
 
-	t.Run("never expires only when the policy shows its maximum age", func(t *testing.T) {
+	t.Run("never expires only when the policy shows its maximum age as 0", func(t *testing.T) {
 		zero := lockingPolicy("3600")
 		zero["pwdMaxAge"] = []string{"0"}
-		f := policyClient(user(), zero)
-		f.expiry = ldap.PasswordExpiry{Status: ldap.PasswordNeverExpires}
-		assert.Equal(t, "Never", rowOf(t, buildPpolicy(t, f), labelExpires).Value)
+		assert.Equal(t, "Never", rowOf(t, buildPpolicy(t, policyClient(user(), zero)), labelExpires).Value)
 
 		hidden := lockingPolicy("3600")
 		delete(hidden, "pwdMaxAge")
-		f = policyClient(user(), hidden)
-		f.expiry = ldap.PasswordExpiry{Status: ldap.PasswordNeverExpires}
 
-		row := rowOf(t, buildPpolicy(t, f), labelExpires)
-		assert.Equal(t, "Unknown", row.Value, "the library reads a hidden pwdMaxAge as never expires")
+		row := rowOf(t, buildPpolicy(t, policyClient(user(), hidden)), labelExpires)
+		assert.Equal(t, "Unknown", row.Value, "a hidden pwdMaxAge is not 'never expires'")
 		assert.Contains(t, row.Detail, "shows no maximum age")
+
+		invalid := lockingPolicy("3600")
+		invalid["pwdMaxAge"] = []string{"soon"}
+
+		row = rowOf(t, buildPpolicy(t, policyClient(user(), invalid)), labelExpires)
+		assert.Equal(t, "Unknown", row.Value)
+		assert.Contains(t, row.Detail, "cannot read")
 	})
 
-	t.Run("an unreadable policy never reaches the library", func(t *testing.T) {
-		f := policyClient(user(), nil)
-		f.expiry = ldap.PasswordExpiry{Status: ldap.PasswordNeverExpires}
-
-		assert.Equal(t, "Unknown", rowOf(t, buildPpolicy(t, f), labelExpires).Value)
-		assert.Zero(t, f.expiryRuns)
+	t.Run("an unreadable policy reads unknown", func(t *testing.T) {
+		assert.Equal(t, "Unknown", rowOf(t, buildPpolicy(t, policyClient(user(), nil)), labelExpires).Value)
 	})
+}
+
+// LDAP attribute names are case-insensitive: a directory that returns another
+// spelling than the one requested still gives its values.
+func TestAccountSecurity_AttributeNamesAreCaseInsensitive(t *testing.T) {
+	f := adUser(map[string][]string{"MSDS-USER-ACCOUNT-CONTROL-COMPUTED": {"16"}, "LOCKOUTTIME": {fileTime(securityNow.Add(-time.Minute))}})
+
+	vm := buildAD(t, f)
+	assert.Equal(t, "Yes", rowOf(t, vm, labelLocked).Value)
+	assert.True(t, vm.Locked)
+
+	policy := lockingPolicy("3600")
+	policy["PWDLOCKOUT"] = policy["pwdLockout"]
+	delete(policy, "pwdLockout")
+
+	vm = buildPpolicy(t, policyClient(map[string][]string{
+		"PWDACCOUNTLOCKEDTIME": {ldapTime(securityNow.Add(-time.Minute))}, "PWDPOLICYSUBENTRY": {secPolicyDN},
+	}, policy))
+	assert.Equal(t, "Yes", rowOf(t, vm, labelLocked).Value)
+}
+
+// The time-dependent rows use the clock after the reads: a lock that ended
+// while the policy was read does not show as a lock.
+func TestAccountSecurityPpolicy_ClockIsReadAfterTheReads(t *testing.T) {
+	stamp := time.Now().Add(-3599 * time.Second) // ends within the next second
+	f := policyClient(map[string][]string{"pwdAccountLockedTime": {ldapTime(stamp)}}, lockingPolicy("3600"))
+	f.delay = 1500 * time.Millisecond
+
+	vm := buildAccountSecurity(t.Context(), f, false, secUserDN, time.Time{})
+
+	row := rowOf(t, vm, labelLocked)
+	assert.Equal(t, "No", row.Value)
+	assert.Contains(t, row.Detail, "ended at", "the clock was taken before the policy read")
+	assert.False(t, vm.Locked)
 }
 
 func TestAccountSecurityPpolicy_DirectoryWithoutTheOverlay(t *testing.T) {
@@ -667,5 +703,21 @@ func TestAccountSecurity_RowsNeverMixUpTheStates(t *testing.T) {
 
 	for _, row := range vm.Rows {
 		assert.NotEmpty(t, row.Value, row.Label)
+	}
+}
+
+// A DN with an escaped comma before the separator is valid and must be read.
+func TestReadOwnEntry_AcceptsAnEscapedCommaBeforeTheSeparator(t *testing.T) {
+	dn := "cn=Smith\\,,ou=people,dc=test,dc=local"
+	f := newFakeSecurityClient()
+	f.put(dn, map[string][]string{"pwdChangedTime": {ldapTime(securityNow)}})
+
+	entry, err := readOwnEntry(t.Context(), f, dn, []string{"pwdChangedTime"})
+	require.NoError(t, err)
+	assert.NotEmpty(t, entry.GetAttributeValue("pwdChangedTime"))
+
+	for _, bad := range []string{"", "no equals sign", "cn=a\x00b,dc=test", strings.Repeat("a", 5000)} {
+		_, err := readOwnEntry(t.Context(), f, bad, nil)
+		assert.Error(t, err, "%q", bad)
 	}
 }

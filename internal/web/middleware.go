@@ -13,7 +13,13 @@ import (
 
 // RequireAuth middleware ensures user is authenticated before accessing protected routes
 // It checks for valid session and redirects unauthenticated users to login page
-func (a *App) RequireAuth() fiber.Handler {
+func (a *App) RequireAuth() fiber.Handler { return a.requireAuth(true) }
+
+// requireSession is RequireAuth without the viewer snapshot, for a route that
+// does not read it and must not wait for its (re)load.
+func (a *App) requireSession() fiber.Handler { return a.requireAuth(false) }
+
+func (a *App) requireAuth(loadDirectory bool) fiber.Handler {
 	return func(c fiber.Ctx) error {
 		sess, err := a.sessionStore.Get(c)
 		if err != nil {
@@ -50,13 +56,15 @@ func (a *App) RequireAuth() fiber.Handler {
 		// does not bind with a stale password on every request and lock the
 		// account out.
 		password, _ := sess.Get("password").(string)
-		if a.takeRejectedSession(sess.ID()) {
-			return failViewerDirectory(c, sess, userDN,
+		if a.sessionRejected(sess.ID()) {
+			return a.failViewerDirectory(c, sess, userDN,
 				fiber.NewError(fiber.StatusUnauthorized, "LDAP credentials rejected, please re-login"))
 		}
 
-		if err := a.attachViewerDirectory(c, userDN, password); err != nil {
-			return failViewerDirectory(c, sess, userDN, err)
+		if loadDirectory {
+			if err := a.attachViewerDirectory(c, userDN, password); err != nil {
+				return a.failViewerDirectory(c, sess, userDN, err)
+			}
 		}
 
 		log.Debug().
@@ -92,14 +100,12 @@ func (a *App) featureContext(ctx context.Context) context.Context {
 // failViewerDirectory handles a failed directory read with the user's own
 // credentials: it logs the failure, ends the session when the directory
 // rejected the credentials (401), and renders the error response.
-func failViewerDirectory(c fiber.Ctx, sess *session.Session, userDN string, err error) error {
+func (a *App) failViewerDirectory(c fiber.Ctx, sess *session.Session, userDN string, err error) error {
 	log.Warn().Err(err).Str("userDN", userDN).Str("path", c.Path()).Msg("directory read with the user's credentials failed")
 
 	var fiberErr *fiber.Error
 	if errors.As(err, &fiberErr) && fiberErr.Code == fiber.StatusUnauthorized {
-		if destroyErr := sess.Destroy(); destroyErr != nil {
-			log.Error().Err(destroyErr).Msg("failed to end session after rejected credentials")
-		}
+		_ = a.endSessionOnRejectedCredentials(sess)
 	}
 
 	return handle500(c, err)

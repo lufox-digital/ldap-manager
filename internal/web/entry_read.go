@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"iter"
+	"strings"
 	"time"
+	"unicode"
 
 	goldap "github.com/go-ldap/ldap/v3"
 	ldap "github.com/netresearch/simple-ldap-go"
@@ -26,6 +28,25 @@ type entrySearcher interface {
 	SearchIter(ctx context.Context, req *goldap.SearchRequest) iter.Seq2[*goldap.Entry, error]
 }
 
+// validateEntryDN refuses an empty, oversized or control-character DN and one
+// that does not parse. ldap.ValidateDN would also refuse a valid DN such as
+// "cn=Smith\,,ou=people" (an escaped comma before the separator).
+func validateEntryDN(dn string) error {
+	if dn == "" || len(dn) > ldap.MaxDNLength {
+		return errors.New("DN is empty or too long")
+	}
+
+	if strings.IndexFunc(dn, unicode.IsControl) >= 0 {
+		return errors.New("DN contains control characters")
+	}
+
+	if _, err := goldap.ParseDN(dn); err != nil {
+		return fmt.Errorf("DN does not parse: %w", err)
+	}
+
+	return nil
+}
+
 // readOwnEntry reads the one entry dn with the attributes attrs, using the bind
 // of client. Pass a client bound with the signed-in user's own credentials,
 // never the service account's: the answer is then limited to what the
@@ -41,7 +62,7 @@ type entrySearcher interface {
 // Operational attributes and constructed ones such as
 // msDS-User-Account-Control-Computed are returned only when named in attrs.
 func readOwnEntry(ctx context.Context, client entrySearcher, dn string, attrs []string) (*goldap.Entry, error) {
-	if _, err := ldap.ValidateDN(dn); err != nil {
+	if err := validateEntryDN(dn); err != nil {
 		return nil, fmt.Errorf("read entry: %w", err)
 	}
 

@@ -6,6 +6,7 @@ import (
 	"iter"
 	"math"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -115,7 +116,13 @@ func (a *App) accountSecurityFor(c fiber.Ctx, userDN string) *templates.AccountS
 	done := make(chan securityRead, 1)
 
 	go func() {
-		got := a.readAccountSecurity(ctx, dn, password, userDN)
+		got := a.readAccountSecurity(ctx, sessionID, dn, password, userDN)
+		// The rejection is published before the slot is freed, so a waiting
+		// request finds it and binds no more with the rejected password.
+		if got.rejected {
+			a.noteRejectedSession(sessionID)
+		}
+
 		release()
 		done <- got
 	}()
@@ -123,7 +130,7 @@ func (a *App) accountSecurityFor(c fiber.Ctx, userDN string) *templates.AccountS
 	select {
 	case got := <-done:
 		if got.rejected {
-			_ = endSessionOnRejectedCredentials(sess)
+			_ = a.endSessionOnRejectedCredentials(sess)
 
 			return unknownSecurity("The directory rejected your sign-in. Sign in again to see this section.")
 		}
@@ -131,13 +138,7 @@ func (a *App) accountSecurityFor(c fiber.Ctx, userDN string) *templates.AccountS
 		return got.vm
 	case <-ctx.Done():
 		// A rejection that arrives after the request ended cannot touch the
-		// session safely; it is noted and the next request ends the session.
-		go func() {
-			if got := <-done; got.rejected {
-				a.noteRejectedSession(sessionID)
-			}
-		}()
-
+		// session safely; the worker notes it and the next request ends it.
 		return unknownSecurity("The directory did not answer in time.")
 	}
 }
@@ -147,6 +148,11 @@ func (a *App) accountSecurityFor(c fiber.Ctx, userDN string) *templates.AccountS
 // it calls release when it ends, even after its request has given up.
 func (a *App) acquireSecuritySlot(ctx context.Context, sessionID string) (release func(), ok bool) {
 	for {
+		// An expired request does not take a free slot.
+		if ctx.Err() != nil {
+			return nil, false
+		}
+
 		a.securityMu.Lock()
 
 		busy, held := a.securityFlights[sessionID]
@@ -276,7 +282,17 @@ type securityRead struct {
 type securityDialer func(dn, password string) (securityClient, func(), error)
 
 // readAccountSecurity opens the user-bound client, reads, and closes it.
-func (a *App) readAccountSecurity(ctx context.Context, dn, password, userDN string) securityRead {
+func (a *App) readAccountSecurity(ctx context.Context, sessionID, dn, password, userDN string) securityRead {
+	// The slot may have been won after the time was up, or after another read
+	// found the credentials rejected: no bind then.
+	if a.sessionRejected(sessionID) {
+		return securityRead{vm: unknownSecurity("The directory rejected your sign-in. Sign in again to see this section."), rejected: true}
+	}
+
+	if ctx.Err() != nil {
+		return securityRead{vm: unknownSecurity("The directory did not answer in time.")}
+	}
+
 	client, release := a.securityClient, func() {
 		// The injected reader holds no connection to release.
 	}
@@ -285,7 +301,11 @@ func (a *App) readAccountSecurity(ctx context.Context, dn, password, userDN stri
 		dial := a.securityDial
 		if dial == nil {
 			dial = func(dn, password string) (securityClient, func(), error) {
-				c, err := ldap.New(a.ldapConfig, dn, password, a.ldapOpts...)
+				// The dial (connect and TLS handshake) ends with the read's deadline.
+				deadline, _ := ctx.Deadline()
+				opts := append(slices.Clone(a.ldapOpts), ldap.WithTimeout(max(time.Until(deadline), time.Millisecond), 0))
+
+				c, err := ldap.New(a.ldapConfig, dn, password, opts...)
 				if err != nil {
 					return nil, nil, err
 				}
@@ -310,7 +330,8 @@ func (a *App) readAccountSecurity(ctx context.Context, dn, password, userDN stri
 	defer release()
 
 	watch := &rejectionWatch{securityClient: client}
-	vm := buildAccountSecurity(ctx, watch, a.ldapConfig.IsActiveDirectory, userDN, time.Now())
+	// The zero time makes the rows use the clock after the reads.
+	vm := buildAccountSecurity(ctx, watch, a.ldapConfig.IsActiveDirectory, userDN, time.Time{})
 
 	return securityRead{vm: vm, rejected: watch.rejected.Load()}
 }
@@ -364,10 +385,22 @@ func (a *App) noteRejectedSession(id string) {
 	time.AfterFunc(lifetime, func() { a.rejectedSessions.Delete(id) })
 }
 
-// takeRejectedSession reports whether session id carries a note, and removes
-// it.
-func (a *App) takeRejectedSession(id string) bool {
-	_, found := a.rejectedSessions.LoadAndDelete(id)
+// forgetRejectedSession drops the note of a session that is gone. A request
+// that already waits for the slot holds a copy of the password and can still
+// bind, so the note lives as long as the longest such wait.
+func (a *App) forgetRejectedSession(id string) {
+	grace := a.securityTimeout
+	if grace <= 0 {
+		grace = accountSecurityTimeout
+	}
+
+	time.AfterFunc(grace+250*time.Millisecond, func() { a.rejectedSessions.Delete(id) })
+}
+
+// sessionRejected reports whether session id carries a note. The note stays
+// until the session is destroyed.
+func (a *App) sessionRejected(id string) bool {
+	_, found := a.rejectedSessions.Load(id)
 
 	return found
 }
@@ -429,7 +462,7 @@ func unknownRow(label, why string) templates.AccountSecurityRow {
 // attribute the bind may not read is missing, which differs from an empty or
 // zero value.
 func hasValue(entry *goldap.Entry, attr string) bool {
-	return len(entry.GetAttributeValues(attr)) > 0
+	return len(entry.GetEqualFoldAttributeValues(attr)) > 0
 }
 
 // formatSecurityTime renders a moment in UTC.
@@ -457,6 +490,10 @@ func fileTimeToTime(value string) (time.Time, bool) {
 func activeDirectorySecurity(
 	ctx context.Context, client securityClient, entry *goldap.Entry, now time.Time,
 ) *templates.AccountSecurityVM {
+	if now.IsZero() {
+		now = time.Now()
+	}
+
 	vm := &templates.AccountSecurityVM{}
 
 	locked := adLockedRow(entry)
@@ -476,7 +513,7 @@ func adLockedRow(entry *goldap.Entry) templates.AccountSecurityRow {
 		return unknownRow(labelLocked, "The lock state is not readable with your account.")
 	}
 
-	flags, err := strconv.ParseInt(entry.GetAttributeValue(attr), 10, 64)
+	flags, err := strconv.ParseInt(entry.GetEqualFoldAttributeValue(attr), 10, 64)
 	if err != nil {
 		return unknownRow(labelLocked, "The directory returned a lock state this page cannot read.")
 	}
@@ -486,7 +523,7 @@ func adLockedRow(entry *goldap.Entry) templates.AccountSecurityRow {
 	}
 
 	row := templates.AccountSecurityRow{Label: labelLocked, Value: "Yes", Level: templates.SecurityAlert}
-	if at, ok := fileTimeToTime(entry.GetAttributeValue("lockoutTime")); ok {
+	if at, ok := fileTimeToTime(entry.GetEqualFoldAttributeValue("lockoutTime")); ok {
 		row.Detail = "Locked since " + formatSecurityTime(at) + "."
 	}
 
@@ -498,7 +535,7 @@ func adFailedRow(entry *goldap.Entry) templates.AccountSecurityRow {
 		return unknownRow(labelFailed, "The count is not readable with your account.")
 	}
 
-	count, err := strconv.Atoi(entry.GetAttributeValue("badPwdCount"))
+	count, err := strconv.Atoi(entry.GetEqualFoldAttributeValue("badPwdCount"))
 	if err != nil || count < 0 {
 		return unknownRow(labelFailed, "The directory returned a count this page cannot read.")
 	}
@@ -511,7 +548,7 @@ func adFailedRow(entry *goldap.Entry) templates.AccountSecurityRow {
 	}
 
 	row := templates.AccountSecurityRow{Label: labelFailed, Value: strconv.Itoa(count) + " recorded", Level: templates.SecurityWarn}
-	if at, ok := fileTimeToTime(entry.GetAttributeValue("badPasswordTime")); ok {
+	if at, ok := fileTimeToTime(entry.GetEqualFoldAttributeValue("badPasswordTime")); ok {
 		row.Detail = "Latest at " + formatSecurityTime(at) + "."
 	}
 
@@ -525,7 +562,7 @@ func adPasswordRows(entry *goldap.Entry) (changed, required templates.AccountSec
 		return unknownRow(labelChanged, "pwdLastSet is not readable with your account."), required
 	}
 
-	raw := entry.GetAttributeValue("pwdLastSet")
+	raw := entry.GetEqualFoldAttributeValue("pwdLastSet")
 	if raw == "0" {
 		return templates.AccountSecurityRow{
 			Label: labelChanged, Value: "Not recorded", Detail: "pwdLastSet is 0.",
@@ -555,7 +592,7 @@ func adMustChangeRow(entry *goldap.Entry) templates.AccountSecurityRow {
 		return unknownRow(labelMustChange, "The computed account state is not readable with your account.")
 	}
 
-	flags, err := strconv.ParseInt(entry.GetAttributeValue(attr), 10, 64)
+	flags, err := strconv.ParseInt(entry.GetEqualFoldAttributeValue(attr), 10, 64)
 	if err != nil {
 		return unknownRow(labelMustChange, "The directory returned an account state this page cannot read.")
 	}
@@ -576,8 +613,8 @@ func adExpiryRow(
 	ctx context.Context, client securityClient, entry *goldap.Entry, now time.Time,
 ) templates.AccountSecurityRow {
 	user := &ldap.User{
-		MustChangePassword: entry.GetAttributeValue("pwdLastSet") == "0" && adMustChangeRow(entry).Value == "Yes",
-		PasswordExpiresAt:  adExpiresAt(entry.GetAttributeValue("msDS-UserPasswordExpiryTimeComputed")),
+		MustChangePassword: entry.GetEqualFoldAttributeValue("pwdLastSet") == "0" && adMustChangeRow(entry).Value == "Yes",
+		PasswordExpiresAt:  adExpiresAt(entry.GetEqualFoldAttributeValue("msDS-UserPasswordExpiryTimeComputed")),
 	}
 
 	expiry, err := client.PasswordExpiryFor(ctx, user)
@@ -635,7 +672,11 @@ func expiryRow(expiry ldap.PasswordExpiry, now time.Time, unknownWhy string) tem
 type ppolicyPolicy struct {
 	lockout         bool
 	lockoutDuration time.Duration
-	maxAgeVisible   bool
+	// maxAge is pwdMaxAge; maxAgeVisible is false when it is absent or hidden,
+	// and maxAgeWhy says so when it has a value this page cannot read.
+	maxAge        time.Duration
+	maxAgeVisible bool
+	maxAgeWhy     string
 	// mustChange is pwdMustChange: "TRUE", "FALSE", or "" when not readable.
 	mustChange string
 	// maxIdle is pwdMaxIdle, 0 when absent.
@@ -668,11 +709,21 @@ func readPpolicy(ctx context.Context, client securityClient, policyDN string) (p
 
 	policy = &ppolicyPolicy{
 		maxAgeVisible: hasValue(entry, "pwdMaxAge"),
-		mustChange:    strings.ToUpper(entry.GetAttributeValue("pwdMustChange")),
+		mustChange:    strings.ToUpper(entry.GetEqualFoldAttributeValue("pwdMustChange")),
+	}
+
+	if raw := entry.GetEqualFoldAttributeValue("pwdMaxAge"); raw != "" {
+		seconds, convErr := strconv.ParseInt(raw, 10, 64)
+		if convErr != nil || seconds < 0 || seconds > math.MaxInt64/int64(time.Second) {
+			policy.maxAgeVisible = false
+			policy.maxAgeWhy = "pwdMaxAge of the password policy has a value this page cannot read."
+		} else {
+			policy.maxAge = time.Duration(seconds) * time.Second
+		}
 	}
 	policy.lockout, policy.lockoutDuration, policy.lockoutWhy = lockoutSettings(entry)
 
-	if raw := entry.GetAttributeValue("pwdMaxIdle"); raw != "" {
+	if raw := entry.GetEqualFoldAttributeValue("pwdMaxIdle"); raw != "" {
 		seconds, convErr := strconv.ParseInt(raw, 10, 64)
 		if convErr != nil || seconds < 0 {
 			policy.lockoutWhy = "pwdMaxIdle of the password policy has a value this page cannot read."
@@ -692,7 +743,7 @@ func readPpolicy(ctx context.Context, client securityClient, policyDN string) (p
 // there and is documented. A value that is not a boolean or not a
 // non-negative number of seconds is unknown.
 func lockoutSettings(entry *goldap.Entry) (lockout bool, duration time.Duration, why string) {
-	switch strings.ToUpper(entry.GetAttributeValue("pwdLockout")) {
+	switch strings.ToUpper(entry.GetEqualFoldAttributeValue("pwdLockout")) {
 	case "TRUE":
 		lockout = true
 	case "FALSE":
@@ -703,7 +754,7 @@ func lockoutSettings(entry *goldap.Entry) (lockout bool, duration time.Duration,
 		return false, 0, "pwdLockout of the password policy has a value this page cannot read."
 	}
 
-	raw := entry.GetAttributeValue("pwdLockoutDuration")
+	raw := entry.GetEqualFoldAttributeValue("pwdLockoutDuration")
 	if raw == "" {
 		return lockout, 0, ""
 	}
@@ -732,13 +783,17 @@ func ppolicySecurity(
 			"or your account may not read them.")
 	}
 
-	policyDN := entry.GetAttributeValue("pwdPolicySubentry")
+	policyDN := entry.GetEqualFoldAttributeValue("pwdPolicySubentry")
 	policy, policyWhy := readPpolicy(ctx, client, policyDN)
+
+	if now.IsZero() {
+		now = time.Now()
+	}
 
 	locked := ppolicyLockedRow(entry, policy, policyWhy, now)
 	vm := &templates.AccountSecurityVM{Rows: []templates.AccountSecurityRow{
 		locked, ppolicyFailedRow(entry), ppolicyChangedRow(entry), ppolicyMustChangeRow(entry, policy, policyWhy),
-		ppolicyExpiryRow(ctx, client, entry, policy, policyWhy, now),
+		ppolicyExpiryRow(entry, policy, policyWhy, now),
 	}}
 	vm.Locked = locked.Level == templates.SecurityAlert
 
@@ -773,7 +828,7 @@ func lockedNo(value, detail string) templates.AccountSecurityRow {
 // passed or unparsable, lock the account whatever the policy says. It returns
 // false when neither applies.
 func accountValidityRow(entry *goldap.Entry, now time.Time) (templates.AccountSecurityRow, bool) {
-	if raw := entry.GetAttributeValue("pwdStartTime"); raw != "" {
+	if raw := entry.GetEqualFoldAttributeValue("pwdStartTime"); raw != "" {
 		start, ok := slapdTime(raw)
 
 		switch {
@@ -784,7 +839,7 @@ func accountValidityRow(entry *goldap.Entry, now time.Time) (templates.AccountSe
 		}
 	}
 
-	if raw := entry.GetAttributeValue("pwdEndTime"); raw != "" {
+	if raw := entry.GetEqualFoldAttributeValue("pwdEndTime"); raw != "" {
 		end, ok := slapdTime(raw)
 
 		switch {
@@ -801,7 +856,7 @@ func accountValidityRow(entry *goldap.Entry, now time.Time) (templates.AccountSe
 // tmpLockRow follows the check of account_locked() for the temporary lock
 // after failed sign-ins (pwdAccountTmpLockoutEnd).
 func tmpLockRow(entry *goldap.Entry, now time.Time) (templates.AccountSecurityRow, bool) {
-	raw := entry.GetAttributeValue("pwdAccountTmpLockoutEnd")
+	raw := entry.GetEqualFoldAttributeValue("pwdAccountTmpLockoutEnd")
 	if raw == "" {
 		return templates.AccountSecurityRow{}, false
 	}
@@ -828,9 +883,9 @@ func idleLimitPassed(entry *goldap.Entry, policy *ppolicyPolicy, now time.Time) 
 		return time.Time{}, false
 	}
 
-	raw := entry.GetAttributeValue("pwdLastSuccess")
+	raw := entry.GetEqualFoldAttributeValue("pwdLastSuccess")
 	if raw == "" {
-		raw = entry.GetAttributeValue("pwdChangedTime")
+		raw = entry.GetEqualFoldAttributeValue("pwdChangedTime")
 	}
 
 	last, ok := slapdTime(raw)
@@ -849,7 +904,7 @@ func ppolicyLockedRow(
 		return row
 	}
 
-	raw := entry.GetAttributeValue("pwdAccountLockedTime")
+	raw := entry.GetEqualFoldAttributeValue("pwdAccountLockedTime")
 	recorded := ""
 
 	if raw != "" {
@@ -927,7 +982,7 @@ func lockStampRow(raw string, policy *ppolicyPolicy, now time.Time) templates.Ac
 }
 
 func ppolicyFailedRow(entry *goldap.Entry) templates.AccountSecurityRow {
-	values := entry.GetAttributeValues("pwdFailureTime")
+	values := entry.GetEqualFoldAttributeValues("pwdFailureTime")
 	if len(values) == 0 {
 		return templates.AccountSecurityRow{
 			Label: labelFailed, Value: "None recorded",
@@ -954,7 +1009,7 @@ func ppolicyFailedRow(entry *goldap.Entry) templates.AccountSecurityRow {
 }
 
 func ppolicyChangedRow(entry *goldap.Entry) templates.AccountSecurityRow {
-	raw := entry.GetAttributeValue("pwdChangedTime")
+	raw := entry.GetEqualFoldAttributeValue("pwdChangedTime")
 	if raw == "" {
 		return unknownRow(labelChanged, "pwdChangedTime is absent or not readable with your account.")
 	}
@@ -972,7 +1027,7 @@ func ppolicyChangedRow(entry *goldap.Entry) templates.AccountSecurityRow {
 // bind: ppb->pp.pwdMustChange && pwdReset matches TRUE). An absent
 // pwdMustChange cannot be told from a hidden one, so it reads Unknown.
 func ppolicyMustChangeRow(entry *goldap.Entry, policy *ppolicyPolicy, policyWhy string) templates.AccountSecurityRow {
-	switch strings.ToUpper(entry.GetAttributeValue("pwdReset")) {
+	switch strings.ToUpper(entry.GetEqualFoldAttributeValue("pwdReset")) {
 	case "TRUE":
 	case "FALSE":
 		return templates.AccountSecurityRow{Label: labelMustChange, Value: "No"}
@@ -999,33 +1054,35 @@ func ppolicyMustChangeRow(entry *goldap.Entry, policy *ppolicyPolicy, policyWhy 
 	}
 }
 
-// ppolicyExpiryRow resolves the expiry with the library's PasswordExpiryFor,
-// but only for a password policy this page has read itself. The library reads
-// a policy it cannot see as "never expires"; the guards here keep that answer
-// from reaching the page when the policy or its pwdMaxAge is hidden.
+// ppolicyExpiryRow works the expiry out from the pwdMaxAge of the policy this
+// page has read: pwdChangedTime plus pwdMaxAge, and "never" for an explicit 0.
+// A policy without a readable pwdMaxAge reads Unknown, since slapd's absent
+// value (no expiry) cannot be told from one the bind may not read.
 func ppolicyExpiryRow(
-	ctx context.Context, client securityClient, entry *goldap.Entry,
-	policy *ppolicyPolicy, policyWhy string, now time.Time,
+	entry *goldap.Entry, policy *ppolicyPolicy, policyWhy string, now time.Time,
 ) templates.AccountSecurityRow {
 	if policy == nil {
 		return unknownRow(labelExpires, policyWhy)
 	}
 
-	changed, permanent, ok := parsePpolicyTime(entry.GetAttributeValue("pwdChangedTime"))
+	if !policy.maxAgeVisible {
+		why := policy.maxAgeWhy
+		if why == "" {
+			why = "The password policy shows no maximum age to your account."
+		}
+
+		return unknownRow(labelExpires, why)
+	}
+
+	if policy.maxAge == 0 {
+		return templates.AccountSecurityRow{Label: labelExpires, Value: "Never"}
+	}
+
+	changed, permanent, ok := parsePpolicyTime(entry.GetEqualFoldAttributeValue("pwdChangedTime"))
 	if !ok || permanent {
 		return unknownRow(labelExpires, "The time of the last password change is not readable.")
 	}
 
-	user := &ldap.User{PwdChangedAt: changed.Unix(), PasswordPolicyDN: entry.GetAttributeValue("pwdPolicySubentry")}
-
-	expiry, err := client.PasswordExpiryFor(ctx, user)
-	if err != nil {
-		return unknownRow(labelExpires, "The expiry could not be worked out.")
-	}
-
-	if expiry.Status == ldap.PasswordNeverExpires && !policy.maxAgeVisible {
-		return unknownRow(labelExpires, "The password policy shows no maximum age to your account.")
-	}
-
-	return expiryRow(expiry, now, "No expiry is readable with your account.")
+	return expiryRow(ldap.PasswordExpiry{Status: ldap.PasswordExpires, At: changed.Add(policy.maxAge)}, now,
+		"No expiry is readable with your account.")
 }

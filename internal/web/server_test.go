@@ -138,7 +138,7 @@ func setupFullTestApp(t *testing.T) (*App, *session.Store) {
 	// Logout sits before the protected group, as in production.
 	f.Get("/logout", app.logoutHandler)
 
-	app.registerAccountSecurityRoute(f, app.RequireAuth())
+	app.registerAccountSecurityRoute(f, app.requireSession())
 
 	protected := f.Group("/", app.RequireAuth())
 	protected.Get("/", app.handleHomeV2)
