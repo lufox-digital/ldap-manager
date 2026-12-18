@@ -1061,3 +1061,69 @@ func TestUnlock_WriteThatDoesNotReturnEndsWithOutcomeUnknown(t *testing.T) {
 	require.Eventually(t, blocked.closed.Load, 2*time.Second, 10*time.Millisecond, "the client is closed once the write ended")
 	assert.Len(t, auditLines(logged.String()), 1, "the late end of the write logs nothing more")
 }
+
+// An answer and the end of the context that are both ready must give the
+// answer: select alone picks one at random.
+func TestUnlock_AnswerThatIsThereWhenTheContextEndsIsNotATimeout(t *testing.T) {
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	for i := range 1000 {
+		done := make(chan error, 1)
+		done <- nil
+
+		require.NoError(t, awaitUnlock(ended, done), "iteration %d", i)
+	}
+
+	expired, cancelExpired := context.WithTimeout(t.Context(), time.Nanosecond)
+	defer cancelExpired()
+
+	<-expired.Done()
+
+	require.ErrorIs(t, awaitUnlock(expired, make(chan error, 1)), context.DeadlineExceeded, "no answer by the deadline")
+	require.NotErrorIs(t, awaitUnlock(ended, make(chan error, 1)), context.DeadlineExceeded, "a cancelled context is no timeout")
+
+	// And through the worker: a client that answers at once.
+	app := &App{}
+	u := &fakeUnlockClient{fakeSecurityClient: newFakeSecurityClient()}
+
+	for i := range 1000 {
+		require.NoError(t, app.writeUnlock(u, func() {}, fxAliceDN), "iteration %d", i)
+	}
+}
+
+// A sign-in that ended or was rejected while the client was opened goes to the
+// sign-in page, for htmx as HX-Redirect and for a plain form as a redirect,
+// and nothing is sent to the directory.
+func TestUnlock_EndedSignInGoesToTheSignInPage(t *testing.T) {
+	u := lockedAlice()
+	app, cookies := unlockApp(t, false, u)
+	app.unlockClient = nil
+	app.unlockOpen = func(fiber.Ctx) (unlockClient, func(), error) {
+		return nil, nil, fiber.NewError(fiber.StatusUnauthorized, "LDAP credentials rejected, please re-login")
+	}
+	logged := captureLog(t)
+
+	resp, body := postFormResponse(t, app, "/users/unlock", cookies, unlockForm(fxAliceDN), htmxHeader)
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.Equal(t, "/login", resp.Header.Get("HX-Redirect"))
+	lacks(t, body, "Not unlocked.")
+
+	resp, _ = postFormResponse(t, app, "/users/unlock", cookies, unlockForm(fxAliceDN), nil)
+	assert.Equal(t, http.StatusSeeOther, resp.StatusCode)
+	assert.Equal(t, "/login", resp.Header.Get("Location"))
+	assert.Empty(t, resp.Header.Get("HX-Redirect"))
+
+	assert.Empty(t, u.unlockCalls())
+	assert.Len(t, auditLines(logged.String()), 2, "both requests are logged")
+
+	// Any other failure to open the client stays a message in the section.
+	app.unlockOpen = func(fiber.Ctx) (unlockClient, func(), error) {
+		return nil, nil, fiber.NewError(fiber.StatusServiceUnavailable, "LDAP server unavailable")
+	}
+
+	resp, body = postFormResponse(t, app, "/users/unlock", cookies, unlockForm(fxAliceDN), htmxHeader)
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.Empty(t, resp.Header.Get("HX-Redirect"))
+	has(t, body, "Not unlocked.")
+}

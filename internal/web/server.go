@@ -60,6 +60,8 @@ type App struct {
 	// unlockClient overrides the signed-in user's own client for an unlock.
 	// Nil in production; tests inject a fake.
 	unlockClient unlockClient
+	// unlockOpen replaces the opening of the user's client; tests use it.
+	unlockOpen func(fiber.Ctx) (unlockClient, func(), error)
 	// unlockWriteTimeout overrides unlockTimeout; tests shorten it.
 	unlockWriteTimeout time.Duration
 

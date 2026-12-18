@@ -123,6 +123,9 @@ func (a *App) handleUnlock(c fiber.Ctx) error {
 	}
 
 	refusal, status := a.unlockAccount(c, actor, target)
+	if status == fiber.StatusUnauthorized {
+		return fiber.NewError(fiber.StatusUnauthorized, refusal.message)
+	}
 
 	return a.respondToUnlock(c, target, refusal, status)
 }
@@ -148,6 +151,13 @@ func (a *App) unlockAccount(c fiber.Ctx, actor, target string) (*unlockRefusal, 
 	client, closeClient, err := a.unlockClientFor(c)
 	if err != nil {
 		logUnlock(actor, target, unlockFailed, 0)
+
+		// An ended or rejected sign-in goes to the sign-in page: the handler
+		// turns this status into the 401 that handle500 and hxGuard redirect.
+		var fiberErr *fiber.Error
+		if errors.As(err, &fiberErr) && fiberErr.Code == fiber.StatusUnauthorized {
+			return &unlockRefusal{unlockFailed, "Your sign-in has ended."}, fiber.StatusUnauthorized
+		}
 
 		return &unlockRefusal{unlockFailed, "Your sign-in could not be used to reach the directory just now."}, fiber.StatusServiceUnavailable
 	}
@@ -203,20 +213,36 @@ func (a *App) unlockAccount(c fiber.Ctx, actor, target string) (*unlockRefusal, 
 // Its context does not come from the request, which Fiber reuses.
 func (a *App) writeUnlock(client unlockClient, closeClient func(), target string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), a.unlockLimit())
+	// The caller cancels, after the select: a worker that cancelled right
+	// after its answer would make both channels ready, and select picks one
+	// at random.
+	defer cancel()
+
 	done := make(chan error, 1)
 
 	go func() {
 		defer closeClient()
-		defer cancel()
 
 		done <- client.UnlockUserContext(ctx, target)
 	}()
 
+	return awaitUnlock(ctx, done)
+}
+
+// awaitUnlock waits for the answer of the write or the end of its context. An
+// answer that is there when the context has ended counts: select picks at
+// random between two ready channels. Only an ended deadline is a timeout.
+func awaitUnlock(ctx context.Context, done <-chan error) error {
 	select {
 	case err := <-done:
 		return err
 	case <-ctx.Done():
-		return context.DeadlineExceeded
+		select {
+		case err := <-done:
+			return err
+		default:
+			return ctx.Err()
+		}
 	}
 }
 
@@ -243,6 +269,10 @@ func (a *App) unlockableLockRefusal(c fiber.Ctx, target string) *unlockRefusal {
 
 // unlockClientFor opens the client of the signed-in user. Tests inject one.
 func (a *App) unlockClientFor(c fiber.Ctx) (unlockClient, func(), error) {
+	if a.unlockOpen != nil {
+		return a.unlockOpen(c)
+	}
+
 	if a.unlockClient != nil {
 		if closer, ok := a.unlockClient.(io.Closer); ok {
 			return a.unlockClient, func() { _ = closer.Close() }, nil
