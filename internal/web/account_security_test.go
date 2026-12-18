@@ -721,3 +721,44 @@ func TestReadOwnEntry_AcceptsAnEscapedCommaBeforeTheSeparator(t *testing.T) {
 		assert.Error(t, err, "%q", bad)
 	}
 }
+
+// A number of seconds beyond the range of a duration would wrap to a negative
+// one and read a held lock as ended: the three policy values read Unknown there.
+func TestAccountSecurityPpolicy_SecondsAtTheBoundary(t *testing.T) {
+	const largest = "9223372036" // math.MaxInt64 / 1e9
+	for _, attr := range []string{"pwdLockoutDuration", "pwdMaxIdle", "pwdMaxAge"} {
+		label := labelLocked
+		if attr == "pwdMaxAge" {
+			label = labelExpires
+		}
+
+		for name, tc := range map[string]struct {
+			value   string
+			unknown bool
+		}{
+			"largest duration":   {largest, false},
+			"one more":           {"9223372037", true},
+			"beyond int64":       {"99999999999999999999", true},
+			"huge but parseable": {"9223372036854775807", true},
+			"negative":           {"-1", true},
+		} {
+			t.Run(attr+"/"+name, func(t *testing.T) {
+				policy := lockingPolicy("3600")
+				policy[attr] = []string{tc.value}
+
+				user := map[string][]string{
+					"pwdAccountLockedTime": {ldapTime(securityNow.Add(-time.Hour))},
+					"pwdChangedTime":       {ldapTime(securityNow.Add(-time.Hour))},
+				}
+
+				row := rowOf(t, buildPpolicy(t, policyClient(user, policy)), label)
+				if tc.unknown {
+					assert.Equal(t, "Unknown", row.Value)
+					assert.Contains(t, row.Detail, attr, "the reason names the value")
+				} else {
+					assert.NotEqual(t, "Unknown", row.Value)
+				}
+			})
+		}
+	}
+}

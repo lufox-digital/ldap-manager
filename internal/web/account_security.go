@@ -722,22 +722,19 @@ func readPpolicy(ctx context.Context, client securityClient, policyDN string) (p
 	}
 
 	if raw := entry.GetEqualFoldAttributeValue("pwdMaxAge"); raw != "" {
-		seconds, convErr := strconv.ParseInt(raw, 10, 64)
-		if convErr != nil || seconds < 0 || seconds > math.MaxInt64/int64(time.Second) {
+		var ok bool
+		if policy.maxAge, ok = policySeconds(raw); !ok {
 			policy.maxAgeVisible = false
 			policy.maxAgeWhy = "pwdMaxAge of the password policy has a value this page cannot read."
-		} else {
-			policy.maxAge = time.Duration(seconds) * time.Second
 		}
 	}
+
 	policy.lockout, policy.lockoutDuration, policy.lockoutWhy = lockoutSettings(entry)
 
 	if raw := entry.GetEqualFoldAttributeValue("pwdMaxIdle"); raw != "" {
-		seconds, convErr := strconv.ParseInt(raw, 10, 64)
-		if convErr != nil || seconds < 0 {
+		var ok bool
+		if policy.maxIdle, ok = policySeconds(raw); !ok {
 			policy.lockoutWhy = "pwdMaxIdle of the password policy has a value this page cannot read."
-		} else {
-			policy.maxIdle = time.Duration(seconds) * time.Second
 		}
 	}
 
@@ -768,12 +765,24 @@ func lockoutSettings(entry *goldap.Entry) (lockout bool, duration time.Duration,
 		return lockout, 0, ""
 	}
 
-	seconds, err := strconv.ParseInt(raw, 10, 64)
-	if err != nil || seconds < 0 {
+	duration, ok := policySeconds(raw)
+	if !ok {
 		return false, 0, "pwdLockoutDuration of the password policy has a value this page cannot read."
 	}
 
-	return lockout, time.Duration(seconds) * time.Second, ""
+	return lockout, duration, ""
+}
+
+// policySeconds reads a non-negative number of seconds as a duration. A value
+// that is not a number, is negative or would overflow a duration is not
+// readable: a wrapped negative duration would read a held lock as ended.
+func policySeconds(raw string) (time.Duration, bool) {
+	seconds, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || seconds < 0 || seconds > math.MaxInt64/int64(time.Second) {
+		return 0, false
+	}
+
+	return time.Duration(seconds) * time.Second, true
 }
 
 // ppolicySecurity builds the rows from an OpenLDAP entry with the password
