@@ -253,7 +253,7 @@ func setupLDAPTestApp(t *testing.T, env *ldapIntegrationEnv) (*App, *session.Sto
 	f.Get("/logout", app.logoutHandler)
 	app.registerAccountSecurityRoute(f, app.requireSession())
 
-	app.registerUnlockRoute(f, app.RequireAuth())
+	app.registerUnlockRoute(f, app.requireSession())
 	protected := f.Group("/", app.RequireAuth())
 	protected.Get("/", app.handleHomeV2)
 	protected.Get("/users", app.templateCacheMiddleware(), app.handleUsersV2)

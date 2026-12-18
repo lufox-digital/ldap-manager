@@ -517,8 +517,10 @@ func (a *App) setupRoutes() {
 	a.registerAccountSecurityRoute(f, a.requireSession(), a.csrfHandler)
 
 	// The unlock is registered before the group for the same reason: its guard
-	// has to answer what the group's middleware refuses.
-	a.registerUnlockRoute(f, a.RequireAuth(), a.csrfHandler)
+	// has to answer what the group's middleware refuses. It needs the session
+	// only: the handler reads nothing from the viewer snapshot, whose reload
+	// must not run outside the unlock's own time limit.
+	a.registerUnlockRoute(f, a.requireSession(), a.csrfHandler)
 
 	// Protected routes with template caching for GET requests
 	protected := f.Group("/", a.RequireAuth(), a.csrfHandler)

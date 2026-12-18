@@ -25,6 +25,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/netresearch/ldap-manager/internal/ldap_cache"
 	"github.com/netresearch/ldap-manager/internal/ldap_cache/cachetest"
 	"github.com/netresearch/ldap-manager/internal/options"
 	"github.com/netresearch/ldap-manager/internal/web/templates"
@@ -246,6 +247,29 @@ func auditLines(logged string) []string {
 	}
 
 	return out
+}
+
+// The unlock reads nothing from the viewer's directory snapshot, so a session
+// is enough: a snapshot that cannot be loaded does not stop the unlock or send
+// a valid session to the login page.
+func TestUnlock_DoesNotLoadTheViewerSnapshot(t *testing.T) {
+	u := lockedAlice()
+	app, cookies := unlockApp(t, false, u)
+
+	var loads atomic.Int32
+
+	app.directoryLoader = func(_, _ string) (*ldap_cache.Manager, error) {
+		loads.Add(1)
+
+		return nil, errDirectoryUnavailable
+	}
+
+	status, body := postForm(t, app, "/users/unlock", cookies, unlockForm(fxAliceDN), htmxHeader)
+
+	require.Equal(t, http.StatusOK, status)
+	has(t, body, "Unlock sent.")
+	assert.Equal(t, []string{fxAliceDN}, u.unlockCalls())
+	assert.Zero(t, loads.Load(), "no directory snapshot was loaded for the unlock")
 }
 
 func TestUnlock_UnlocksAndShowsTheStateReadAfterwards(t *testing.T) {
@@ -733,6 +757,10 @@ func TestUnlock_PrivilegedTarget(t *testing.T) {
 		"group read fails": {
 			target: map[string][]string{}, failList: errors.New("connection reset"), want: unlockTargetUnreadable,
 		},
+		// An administrator needs no group read, so a failing one does not stop them.
+		"group read fails, acting user is admin": {
+			target: map[string][]string{}, failList: errors.New("connection reset"), admin: true, want: unlockOK,
+		},
 	}
 
 	for name, tc := range cases {
@@ -1151,7 +1179,7 @@ func csrfUnlockApp(t *testing.T) (app *App, cookies []*http.Cookie, token string
 
 	csrf := createCSRFConfig(&options.Opts{CookieSecure: false}, store)
 	app.registerAccountSecurityRoute(app.fiber, app.requireSession(), csrf)
-	app.registerUnlockRoute(app.fiber, app.RequireAuth(), csrf)
+	app.registerUnlockRoute(app.fiber, app.requireSession(), csrf)
 	protected := app.fiber.Group("/", app.RequireAuth(), csrf)
 	app.registerDirectoryWriteRoutes(protected)
 

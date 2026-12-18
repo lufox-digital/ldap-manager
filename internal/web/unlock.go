@@ -370,14 +370,17 @@ func (a *App) privilegedTargetRefusal(ctx context.Context, client entrySearcher,
 		return &unlockRefusal{unlockTargetUnreadable, "Your account cannot read this account, so the unlock was not attempted."}
 	}
 
-	isAdmin := a.resolveAdminCheck()(actor)
+	// An administrator may unlock either way and needs none of the reads below.
+	if a.resolveAdminCheck()(actor) {
+		return nil
+	}
+
 	memberOf := entry.GetEqualFoldAttributeValues("memberOf")
 	adminCount := entry.GetEqualFoldAttributeValue("adminCount")
 
 	// A privileged target needs an administrator, so what the acting user's
-	// bind cannot read counts against the unlock, not for it. An administrator
-	// may unlock either way and needs none of these reads to succeed.
-	if !isAdmin && a.ldapConfig.IsActiveDirectory && len(memberOf) == 0 && adminCount == "" {
+	// bind cannot read counts against the unlock, not for it.
+	if a.ldapConfig.IsActiveDirectory && len(memberOf) == 0 && adminCount == "" {
 		return &unlockRefusal{unlockTargetUnreadable, hiddenPrivilegeText}
 	}
 
@@ -399,13 +402,13 @@ func (a *App) privilegedTargetRefusal(ctx context.Context, client entrySearcher,
 					unlockTargetUnreadable,
 					"The group membership of this account cannot be checked right now, so the unlock was not attempted.",
 				}
-			case !readable && !isAdmin:
+			case !readable:
 				return &unlockRefusal{unlockTargetUnreadable, hiddenPrivilegeText}
 			}
 		}
 	}
 
-	if privileged && !isAdmin {
+	if privileged {
 		return &unlockRefusal{unlockRefusedPriv, "This account is privileged. Only administrators may unlock it here."}
 	}
 
