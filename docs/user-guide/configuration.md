@@ -142,8 +142,9 @@ The page has two parts:
 
 Like every page, the comparison reads the signed-in user's own directory view. A DN that view does not hold, because the
 entry does not exist or the user may not read it, gets the same "Page not found" answer, so the page cannot be used to
-find out whether an entry exists. Naming the same user twice is refused with HTTP 400, and so is any `type` other than
-`user`: groups and computers cannot be compared. The page changes nothing in the directory.
+find out whether an entry exists. Any `type` other than `user` is refused with HTTP 400 before any lookup, because
+groups and computers cannot be compared. Naming the same user twice is refused with HTTP 400 after both users were
+found. The page changes nothing in the directory.
 
 ### LDAP Server URI Format
 
