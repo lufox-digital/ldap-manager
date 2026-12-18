@@ -807,21 +807,28 @@ func TestUnlock_WithoutAdminGroupOnlyAdminCountCounts(t *testing.T) {
 	}
 }
 
-// rangedGroup answers the read of a group entry with a cut member list, as
-// Active Directory does for a long group, and the filter search from listed.
-type rangedGroup struct {
-	attr     string
-	values   []string
-	listed   bool
-	requests []*goldap.SearchRequest
+// stubGroup answers the read of a group entry with the given attribute and
+// values, and the search for the member with listed, or with filterErr.
+type stubGroup struct {
+	attr      string
+	values    []string
+	listed    bool
+	filterErr error
+	requests  []*goldap.SearchRequest
 }
 
-func (g *rangedGroup) SearchIter(_ context.Context, req *goldap.SearchRequest) iter.Seq2[*goldap.Entry, error] {
+func (g *stubGroup) SearchIter(_ context.Context, req *goldap.SearchRequest) iter.Seq2[*goldap.Entry, error] {
 	g.requests = append(g.requests, req)
 
 	return func(yield func(*goldap.Entry, error) bool) {
 		if req.Filter == "(objectClass=*)" {
 			yield(goldap.NewEntry(req.BaseDN, map[string][]string{g.attr: g.values}), nil)
+
+			return
+		}
+
+		if g.filterErr != nil {
+			yield(nil, g.filterErr)
 
 			return
 		}
@@ -832,40 +839,61 @@ func (g *rangedGroup) SearchIter(_ context.Context, req *goldap.SearchRequest) i
 	}
 }
 
-func TestListedInGroup_ReadsTheEntryAndAsksAgainOnlyForACutList(t *testing.T) {
+// Values that are visible do not make the list whole: a value filter of the
+// directory, a list cut into ranges, and a comparison that differs from the
+// server's all leave a member unseen. The server's own answer decides then, and
+// "listed" is the OR of both answers.
+func TestListedInGroup_VisibleValuesAreNoProofOfNotListed(t *testing.T) {
 	const target = "cn=Smith\\, J (a)*,ou=people,dc=test,dc=local"
 
 	cases := map[string]struct {
-		g        rangedGroup
+		g        stubGroup
 		listed   bool
 		readable bool
-		requests int
+		requests int // searches: the read, and the question to the server
 	}{
 		"listed in the values, any case and spacing": {
-			g:      rangedGroup{attr: "member", values: []string{"CN=SMITH\\, J (A)*, OU=people,DC=test,dc=local"}},
+			g:      stubGroup{attr: "member", values: []string{"CN=SMITH\\, J (A)*, OU=people,DC=test,dc=local"}},
 			listed: true, readable: true, requests: 1,
 		},
-		"listed by uniqueMember": {
-			g:      rangedGroup{attr: "uniqueMember", values: []string{target}},
+		"uniqueMember": {
+			g:      stubGroup{attr: "uniqueMember", values: []string{target}},
 			listed: true, readable: true, requests: 1,
 		},
-		"not listed": {
-			g:        rangedGroup{attr: "member", values: []string{fxBobDN}, listed: true},
-			readable: true, requests: 1,
+		"uniqueMember with a unique identifier": {
+			g:      stubGroup{attr: "uniqueMember", values: []string{target + "#'0101'B"}},
+			listed: true, readable: true, requests: 1,
 		},
-		"cut list, the filter lists the member": {
-			g:      rangedGroup{attr: "member;range=0-1", values: []string{fxBobDN}, listed: true},
+		"values do not list it, the server does (partial list)": {
+			g:      stubGroup{attr: "member", values: []string{fxBobDN}, listed: true},
 			listed: true, readable: true, requests: 2,
 		},
-		"cut list, the filter does not": {
-			g:        rangedGroup{attr: "member;range=0-1", values: []string{fxBobDN}},
+		"cut list, the server lists it": {
+			g:      stubGroup{attr: "member;range=0-1", values: []string{fxBobDN}, listed: true},
+			listed: true, readable: true, requests: 2,
+		},
+		"a spelling that differs only in escaping, the server lists it": {
+			g:      stubGroup{attr: "member", values: []string{"cn=Smith\\2C J (a)\\2A,ou=people,dc=test,dc=local"}, listed: true},
+			listed: true, readable: true, requests: -1,
+		},
+		// Spellings of one DN that the comparison here does not equate but the
+		// server's distinguishedNameMatch does (an attribute written as its OID).
+		"a spelling the comparison here does not equate, the server lists it": {
+			g:      stubGroup{attr: "member", values: []string{"2.5.4.3=Smith\\, J (a)*,ou=people,dc=test,dc=local"}, listed: true},
+			listed: true, readable: true, requests: 2,
+		},
+		"neither lists it": {
+			g:        stubGroup{attr: "member", values: []string{fxBobDN}},
 			readable: true, requests: 2,
 		},
-		"last range, no second question": {
-			g:        rangedGroup{attr: "member;range=2-*", values: []string{fxBobDN}, listed: true},
-			readable: true, requests: 1,
+		"the server refuses the question": {
+			g: stubGroup{
+				attr: "member", values: []string{fxBobDN},
+				filterErr: goldap.NewError(goldap.LDAPResultInsufficientAccessRights, errors.New("denied")),
+			},
+			requests: 2,
 		},
-		"no member attribute": {g: rangedGroup{attr: "cn", values: []string{"admins"}, listed: true}, requests: 1},
+		"no member attribute": {g: stubGroup{attr: "cn", values: []string{"admins"}, listed: true}, requests: 1},
 	}
 
 	for name, tc := range cases {
@@ -875,14 +903,17 @@ func TestListedInGroup_ReadsTheEntryAndAsksAgainOnlyForACutList(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, tc.listed, listed)
 			assert.Equal(t, tc.readable, readable)
-			require.Len(t, tc.g.requests, tc.requests)
+
+			if tc.requests >= 0 {
+				require.Len(t, tc.g.requests, tc.requests)
+			}
 
 			read := tc.g.requests[0]
 			assert.Equal(t, goldap.ScopeBaseObject, read.Scope)
 			assert.Equal(t, "(objectClass=*)", read.Filter)
 			assert.Equal(t, []string{"member", "uniqueMember"}, read.Attributes)
 
-			if tc.requests == 2 {
+			if len(tc.g.requests) == 2 {
 				filter := tc.g.requests[1].Filter
 				assert.Contains(t, filter, `\5c`)
 				assert.Contains(t, filter, `\28a\29`)

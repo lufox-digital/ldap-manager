@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -417,17 +418,18 @@ const hiddenPrivilegeText = "Your account cannot read whether this account is pr
 	"Only an administrator may unlock an account whose privilege cannot be read."
 
 // listedInGroup reports whether the group lists member, with the caller's own
-// bind. The group entry is read with its member and uniqueMember values and the
-// DNs are compared here (DN-normalised, case-insensitive). readable is false
-// when the bind cannot tell: the entry is not visible, access is denied, or the
-// entry comes back without either attribute, which is how a directory shows a
-// member list that its access rules hide. A search for the member on the group
-// entry would answer "not listed" in that case, so none decides it. An empty
-// group has no member attribute either and is not readable as such.
+// bind. The group entry is read with its member and uniqueMember values, and
+// the member counts as listed when a value names it (compared here, DN
+// normalised and case-insensitive, without the optional #bitstring of a
+// uniqueMember) or when the server says so to a search for the member on the
+// entry. Values that are visible are no proof that the list is whole: an access
+// rule can filter values, Active Directory answers a long list in ranges, and
+// the comparison here can differ from the server's distinguishedNameMatch.
 //
-// Active Directory answers a long member list in ranges (member;range=0-1499).
-// When the values given do not list the member and the list is cut, a search
-// for the member settles it, asked on the same entry.
+// readable is false when the bind cannot tell: the entry is not visible,
+// access is denied, the entry comes back without either attribute (which is how
+// a directory shows a list that its access rules hide; an empty group has none
+// either), or the server's own answer fails or is refused.
 func listedInGroup(ctx context.Context, client entrySearcher, groupDN, member string) (listed, readable bool, err error) {
 	entry, err := readOwnEntry(ctx, client, groupDN, []string{"member", "uniqueMember"})
 	if err != nil {
@@ -439,34 +441,48 @@ func listedInGroup(ctx context.Context, client entrySearcher, groupDN, member st
 		return false, false, err
 	}
 
-	seen, cut := false, false
+	seen := false
 
 	for _, attr := range entry.Attributes {
-		base, option, _ := strings.Cut(attr.Name, ";")
+		base, _, _ := strings.Cut(attr.Name, ";")
 		if !strings.EqualFold(base, "member") && !strings.EqualFold(base, "uniqueMember") {
 			continue
 		}
 
 		seen = true
-		cut = cut || (strings.HasPrefix(strings.ToLower(option), "range=") && !strings.HasSuffix(option, "-*"))
 
 		for _, value := range attr.Values {
-			if sameDN(value, member) {
+			if sameDN(uniqueMemberDN(value), member) {
 				return true, true, nil
 			}
 		}
 	}
 
-	switch {
-	case !seen:
+	if !seen {
 		return false, false, nil
-	case cut:
-		found, err := listedByFilter(ctx, client, groupDN, member)
-
-		return found, err == nil, err
 	}
 
-	return false, true, nil
+	listed, err = listedByFilter(ctx, client, groupDN, member)
+	if err != nil {
+		if goldap.IsErrorWithCode(err, goldap.LDAPResultNoSuchObject) ||
+			goldap.IsErrorWithCode(err, goldap.LDAPResultInsufficientAccessRights) {
+			return false, false, nil
+		}
+
+		return false, false, err
+	}
+
+	return listed, true, nil
+}
+
+// uniqueMemberSuffix is the optional "#'0101'B" that RFC 4519 allows after the
+// DN in a uniqueMember value.
+var uniqueMemberSuffix = regexp.MustCompile(`#'[01]*'B$`)
+
+// uniqueMemberDN is value without the optional unique identifier of a
+// uniqueMember.
+func uniqueMemberDN(value string) string {
+	return uniqueMemberSuffix.ReplaceAllString(value, "")
 }
 
 // listedByFilter asks the directory whether the group entry lists member, as a
