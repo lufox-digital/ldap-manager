@@ -28,6 +28,9 @@ const (
 	helpdeskCN   = "helpdesk"
 	helpdeskPass = "pw-helpdesk"
 	adminsDN     = "cn=admins,ou=groups," + secBaseDN
+	// hiddenAdminsDN is an admin group whose entry the helpdesk may see but
+	// whose member list it may not read.
+	hiddenAdminsDN = "cn=hiddenadmins,ou=groups," + secBaseDN
 )
 
 func lockStamp(t *testing.T, env *ldapIntegrationEnv, dn string) string {
@@ -69,9 +72,11 @@ func TestUnlock_PpolicyIntegration(t *testing.T) {
 		"{0}to attrs=pwdAccountLockedTime,pwdFailureTime by dn.exact=\"" + secUser(helpdeskCN) + "\" write" +
 			" by dn.exact=\"" + secReaderDN + "\" write by * break",
 		// The privileged-target check reads the admin group's member list with the
-		// signed-in user's own bind. A directory that hides the list from that user
-		// shows no membership, which the check cannot tell from "not a member".
-		"{1}to dn.exact=\"" + adminsDN + "\" attrs=member by dn.exact=\"" + secUser(helpdeskCN) + "\" read by * break",
+		// signed-in user's own bind. A user who may not read the list is refused,
+		// unless an administrator, so the viewer and the helpdesk may read it here.
+		"{1}to dn.exact=\"" + adminsDN + "\" attrs=member by dn.exact=\"" + secUser(helpdeskCN) + "\" read" +
+			" by dn.exact=\"" + secViewerDN + "\" read by * break",
+		"{2}to dn.exact=\"" + hiddenAdminsDN + "\" attrs=member by dn.exact=\"" + secAdminDN + "\" write by * none",
 	})
 	require.NoError(t, cfg.Modify(acl), "let the helpdesk write the lock stamp")
 
@@ -92,6 +97,12 @@ func TestUnlock_PpolicyIntegration(t *testing.T) {
 	admins.Attribute("cn", []string{"admins"})
 	admins.Attribute("member", []string{secUser("lockedadmin")})
 	require.NoError(t, root.Add(admins))
+
+	hidden := goldap.NewAddRequest(hiddenAdminsDN, nil)
+	hidden.Attribute("objectClass", []string{"groupOfNames", "top"})
+	hidden.Attribute("cn", []string{"hiddenadmins"})
+	hidden.Attribute("member", []string{secUser("lockedadmin")})
+	require.NoError(t, root.Add(hidden))
 
 	stamp := time.Now().UTC().Add(-time.Minute).Format("20060102150405Z")
 	for _, cn := range []string{"lockedplain", "lockedrefused", "lockedadmin"} {
@@ -174,6 +185,20 @@ func TestUnlock_PpolicyIntegration(t *testing.T) {
 
 		require.Equal(t, http.StatusOK, status)
 		has(t, body, "This account is privileged")
+		assert.True(t, strings.HasPrefix(lockStamp(t, env, secUser("lockedadmin")), stamp), "the lock is still there")
+	})
+
+	// The group entry is visible to the helpdesk, its member list is not: a search
+	// for the member would answer "no entry" and read as "not a member".
+	t.Run("an admin group whose member list is hidden is not read as not listing the account", func(t *testing.T) {
+		app.adminGroupDN = hiddenAdminsDN
+		t.Cleanup(func() { app.adminGroupDN = adminsDN })
+
+		status, body := unlock(helpdesk, "lockedadmin")
+
+		require.Equal(t, http.StatusOK, status)
+		has(t, body, "Not unlocked.")
+		has(t, body, "cannot read whether this account is privileged")
 		assert.True(t, strings.HasPrefix(lockStamp(t, env, secUser("lockedadmin")), stamp), "the lock is still there")
 	})
 

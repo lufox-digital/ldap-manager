@@ -416,12 +416,62 @@ func (a *App) privilegedTargetRefusal(ctx context.Context, client entrySearcher,
 const hiddenPrivilegeText = "Your account cannot read whether this account is privileged, so the unlock was not attempted. " +
 	"Only an administrator may unlock an account whose privilege cannot be read."
 
-// listedInGroup reports whether the group lists member, asked as a filter on
-// the group entry with the caller's own bind. A filter, not the member list:
-// Active Directory returns a long list in ranges. readable is false when the
-// bind cannot see the group (no such object, or no access): the answer "not
-// listed" is then no answer.
+// listedInGroup reports whether the group lists member, with the caller's own
+// bind. The group entry is read with its member and uniqueMember values and the
+// DNs are compared here (DN-normalised, case-insensitive). readable is false
+// when the bind cannot tell: the entry is not visible, access is denied, or the
+// entry comes back without either attribute, which is how a directory shows a
+// member list that its access rules hide. A search for the member on the group
+// entry would answer "not listed" in that case, so none decides it. An empty
+// group has no member attribute either and is not readable as such.
+//
+// Active Directory answers a long member list in ranges (member;range=0-1499).
+// When the values given do not list the member and the list is cut, a search
+// for the member settles it, asked on the same entry.
 func listedInGroup(ctx context.Context, client entrySearcher, groupDN, member string) (listed, readable bool, err error) {
+	entry, err := readOwnEntry(ctx, client, groupDN, []string{"member", "uniqueMember"})
+	if err != nil {
+		if errors.Is(err, errEntryNotVisible) || goldap.IsErrorWithCode(err, goldap.LDAPResultNoSuchObject) ||
+			goldap.IsErrorWithCode(err, goldap.LDAPResultInsufficientAccessRights) {
+			return false, false, nil
+		}
+
+		return false, false, err
+	}
+
+	seen, cut := false, false
+
+	for _, attr := range entry.Attributes {
+		base, option, _ := strings.Cut(attr.Name, ";")
+		if !strings.EqualFold(base, "member") && !strings.EqualFold(base, "uniqueMember") {
+			continue
+		}
+
+		seen = true
+		cut = cut || (strings.HasPrefix(strings.ToLower(option), "range=") && !strings.HasSuffix(option, "-*"))
+
+		for _, value := range attr.Values {
+			if sameDN(value, member) {
+				return true, true, nil
+			}
+		}
+	}
+
+	switch {
+	case !seen:
+		return false, false, nil
+	case cut:
+		found, err := listedByFilter(ctx, client, groupDN, member)
+
+		return found, err == nil, err
+	}
+
+	return false, true, nil
+}
+
+// listedByFilter asks the directory whether the group entry lists member, as a
+// filter on the entry. The caller has read that member values are visible.
+func listedByFilter(ctx context.Context, client entrySearcher, groupDN, member string) (bool, error) {
 	escaped := goldap.EscapeFilter(member)
 	req := goldap.NewSearchRequest(
 		groupDN, goldap.ScopeBaseObject, goldap.NeverDerefAliases,
@@ -433,18 +483,13 @@ func listedInGroup(ctx context.Context, client entrySearcher, groupDN, member st
 
 	for _, err := range client.SearchIter(ctx, req) {
 		if err != nil {
-			if goldap.IsErrorWithCode(err, goldap.LDAPResultNoSuchObject) ||
-				goldap.IsErrorWithCode(err, goldap.LDAPResultInsufficientAccessRights) {
-				return false, false, nil
-			}
-
-			return false, false, err
+			return false, err
 		}
 
 		found = true
 	}
 
-	return found, true, nil
+	return found, nil
 }
 
 // classifyUnlockError turns the error of the library into a refusal for the

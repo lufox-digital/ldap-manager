@@ -78,8 +78,11 @@ Three checks of the application come before the directory:
   administrator: if `LDAP_ADMIN_GROUP` is set and the sign-in cannot read that group (no such object, or no
   access) the unlock is refused with `refused_target_not_readable`, and on Active Directory the same happens when
   neither `memberOf` nor `adminCount` of the target comes back. Administrators are not affected. The cost: the
-  sign-in of a helpdesk user needs read access to the admin group (it is asked whether the group lists the target
-  in `member` or `uniqueMember`), and on Active Directory to `memberOf` or `adminCount` of the accounts it
+  sign-in of a helpdesk user needs read access to the admin group entry and to its `member` (or `uniqueMember`)
+  values: the application reads them and compares the DNs itself, because a search for the target would answer "not
+  listed" when the directory's access rules hide the list. A group whose member list comes back without either
+  attribute counts as not readable, so an empty admin group must be readable as such (a group of `groupOfNames`
+  always lists a member), and on Active Directory to `memberOf` or `adminCount` of the accounts it
   unlocks. An account without any group membership beyond the primary group, and without `adminCount`, is
   therefore left to administrators there.
   Active Directory keeps `adminCount` after an account has left a protected group, so a former administrator stays

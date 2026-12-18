@@ -695,13 +695,24 @@ func TestUnlock_PrivilegedTarget(t *testing.T) {
 		"adminCount and memberOf hidden, acting user is an admin": {
 			target: map[string][]string{"memberOf": nil}, admin: true, want: unlockOK,
 		},
-		"memberOf hidden, adminCount 0":                 {target: map[string][]string{"memberOf": nil, "adminCount": {"0"}}, want: unlockOK},
-		"memberOf the admin group":                      {target: map[string][]string{"memberOf": {strings.ToUpper(unlockAdminGroup)}}, want: unlockRefusedPriv},
-		"memberOf another group":                        {target: map[string][]string{"memberOf": {fxMidDN}}, want: unlockOK},
-		"listed by member":                              {target: map[string][]string{}, group: adminGroupEntry(fxAliceDN), want: unlockRefusedPriv},
-		"listed by uniqueMember":                        {target: map[string][]string{}, group: map[string][]string{"uniqueMember": {fxAliceDN}}, want: unlockRefusedPriv},
-		"listed, acting user is admin":                  {target: map[string][]string{}, group: adminGroupEntry(fxAliceDN), admin: true, want: unlockOK},
-		"group lists others":                            {target: map[string][]string{}, group: adminGroupEntry(fxBobDN), want: unlockOK},
+		"memberOf hidden, adminCount 0": {target: map[string][]string{"memberOf": nil, "adminCount": {"0"}}, want: unlockOK},
+		"memberOf the admin group":      {target: map[string][]string{"memberOf": {strings.ToUpper(unlockAdminGroup)}}, want: unlockRefusedPriv},
+		"memberOf another group":        {target: map[string][]string{"memberOf": {fxMidDN}}, want: unlockOK},
+		"listed by member":              {target: map[string][]string{}, group: adminGroupEntry(fxAliceDN), want: unlockRefusedPriv},
+		"listed by uniqueMember":        {target: map[string][]string{}, group: map[string][]string{"uniqueMember": {fxAliceDN}}, want: unlockRefusedPriv},
+		"listed, acting user is admin":  {target: map[string][]string{}, group: adminGroupEntry(fxAliceDN), admin: true, want: unlockOK},
+		"group lists others":            {target: map[string][]string{}, group: adminGroupEntry(fxBobDN), want: unlockOK},
+		// The entry is visible, its member list is not: the answer "not listed"
+		// would be no answer.
+		"admin group member list hidden": {
+			target: map[string][]string{}, group: map[string][]string{"cn": {"admins"}}, want: unlockTargetUnreadable,
+		},
+		"admin group member list hidden, acting user is admin": {
+			target: map[string][]string{}, group: map[string][]string{"cn": {"admins"}}, admin: true, want: unlockOK,
+		},
+		"listed, written in another case": {
+			target: map[string][]string{}, group: adminGroupEntry(strings.ToUpper(fxAliceDN)), want: unlockRefusedPriv,
+		},
 		"admin group not visible":                       {target: map[string][]string{}, hide: true, want: unlockTargetUnreadable},
 		"admin group not visible, acting user is admin": {target: map[string][]string{}, hide: true, admin: true, want: unlockOK},
 		"admin group: access denied": {
@@ -796,20 +807,90 @@ func TestUnlock_WithoutAdminGroupOnlyAdminCountCounts(t *testing.T) {
 	}
 }
 
-func TestListedInGroup_EscapesTheDNInTheFilter(t *testing.T) {
-	f := newFakeSecurityClient()
-	f.put(unlockAdminGroup, map[string][]string{})
+// rangedGroup answers the read of a group entry with a cut member list, as
+// Active Directory does for a long group, and the filter search from listed.
+type rangedGroup struct {
+	attr     string
+	values   []string
+	listed   bool
+	requests []*goldap.SearchRequest
+}
 
-	_, _, err := listedInGroup(t.Context(), f, unlockAdminGroup, "cn=Smith\\, J (a)*,ou=people,dc=test,dc=local")
-	require.NoError(t, err)
-	require.Len(t, f.requests, 1)
+func (g *rangedGroup) SearchIter(_ context.Context, req *goldap.SearchRequest) iter.Seq2[*goldap.Entry, error] {
+	g.requests = append(g.requests, req)
 
-	filter := f.requests[0].Filter
-	assert.Contains(t, filter, `\5c`)
-	assert.Contains(t, filter, `\28a\29`)
-	assert.Contains(t, filter, `\2a`)
-	assert.Equal(t, goldap.ScopeBaseObject, f.requests[0].Scope)
-	assert.Equal(t, []string{"1.1"}, f.requests[0].Attributes)
+	return func(yield func(*goldap.Entry, error) bool) {
+		if req.Filter == "(objectClass=*)" {
+			yield(goldap.NewEntry(req.BaseDN, map[string][]string{g.attr: g.values}), nil)
+
+			return
+		}
+
+		if g.listed {
+			yield(goldap.NewEntry(req.BaseDN, nil), nil)
+		}
+	}
+}
+
+func TestListedInGroup_ReadsTheEntryAndAsksAgainOnlyForACutList(t *testing.T) {
+	const target = "cn=Smith\\, J (a)*,ou=people,dc=test,dc=local"
+
+	cases := map[string]struct {
+		g        rangedGroup
+		listed   bool
+		readable bool
+		requests int
+	}{
+		"listed in the values, any case and spacing": {
+			g:      rangedGroup{attr: "member", values: []string{"CN=SMITH\\, J (A)*, OU=people,DC=test,dc=local"}},
+			listed: true, readable: true, requests: 1,
+		},
+		"listed by uniqueMember": {
+			g:      rangedGroup{attr: "uniqueMember", values: []string{target}},
+			listed: true, readable: true, requests: 1,
+		},
+		"not listed": {
+			g:        rangedGroup{attr: "member", values: []string{fxBobDN}, listed: true},
+			readable: true, requests: 1,
+		},
+		"cut list, the filter lists the member": {
+			g:      rangedGroup{attr: "member;range=0-1", values: []string{fxBobDN}, listed: true},
+			listed: true, readable: true, requests: 2,
+		},
+		"cut list, the filter does not": {
+			g:        rangedGroup{attr: "member;range=0-1", values: []string{fxBobDN}},
+			readable: true, requests: 2,
+		},
+		"last range, no second question": {
+			g:        rangedGroup{attr: "member;range=2-*", values: []string{fxBobDN}, listed: true},
+			readable: true, requests: 1,
+		},
+		"no member attribute": {g: rangedGroup{attr: "cn", values: []string{"admins"}, listed: true}, requests: 1},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			listed, readable, err := listedInGroup(t.Context(), &tc.g, unlockAdminGroup, target)
+
+			require.NoError(t, err)
+			assert.Equal(t, tc.listed, listed)
+			assert.Equal(t, tc.readable, readable)
+			require.Len(t, tc.g.requests, tc.requests)
+
+			read := tc.g.requests[0]
+			assert.Equal(t, goldap.ScopeBaseObject, read.Scope)
+			assert.Equal(t, "(objectClass=*)", read.Filter)
+			assert.Equal(t, []string{"member", "uniqueMember"}, read.Attributes)
+
+			if tc.requests == 2 {
+				filter := tc.g.requests[1].Filter
+				assert.Contains(t, filter, `\5c`)
+				assert.Contains(t, filter, `\28a\29`)
+				assert.Contains(t, filter, `\2a`)
+				assert.Equal(t, []string{"1.1"}, tc.g.requests[1].Attributes)
+			}
+		})
+	}
 }
 
 func TestUnlock_TargetThatCannotBeReadIsNotUnlocked(t *testing.T) {
