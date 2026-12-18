@@ -231,6 +231,9 @@
   function exportSelection() {
     if (selected.size === 0) return;
     var noun = entityNoun(scope);
+    // The selection can change while the request is pending; the status
+    // counts the entries that were sent.
+    var sent = selected.size;
     setStatus("Exporting\u2026");
     fetch("/export/" + scope + ".csv", {
       method: "POST",
@@ -260,7 +263,7 @@
         setTimeout(function () {
           URL.revokeObjectURL(url);
         }, 1000);
-        var exported = selected.size - r.omitted;
+        var exported = sent - r.omitted;
         var msg =
           "Exported " + exported + " " + (exported === 1 ? noun : noun + "s") + ".";
         if (r.omitted > 0) {

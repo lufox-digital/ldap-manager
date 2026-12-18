@@ -4,6 +4,7 @@ import (
 	"context"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/a-h/templ"
 	ldap "github.com/netresearch/simple-ldap-go"
@@ -54,9 +55,28 @@ func exportHref(path, filterQS string) templ.SafeURL {
 // contained in the lower-cased search text of the row. An empty query
 // matches every row.
 func matchesSearch(text, query string) bool {
-	query = strings.ToLower(strings.TrimSpace(query))
+	query = strings.ToLower(TrimSearchQuery(query))
 
 	return query == "" || strings.Contains(strings.ToLower(text), query)
+}
+
+// TrimSearchQuery trims query the way the list page does, with
+// JavaScript's String.prototype.trim. Its whitespace set differs from Go's
+// strings.TrimSpace: it holds U+FEFF and not U+0085.
+func TrimSearchQuery(query string) string {
+	return strings.TrimFunc(query, isJSWhitespace)
+}
+
+// isJSWhitespace reports whether String.prototype.trim removes r: the
+// ECMAScript WhiteSpace (tab, VT, FF, U+FEFF and the space separators,
+// category Zs) and LineTerminator (LF, CR, U+2028, U+2029) code points.
+func isJSWhitespace(r rune) bool {
+	switch r {
+	case '\t', '\v', '\f', '\uFEFF', '\n', '\r', '\u2028', '\u2029':
+		return true
+	}
+
+	return unicode.Is(unicode.Zs, r)
 }
 
 // UserMatchesSearch reports whether the users list keeps u visible for the

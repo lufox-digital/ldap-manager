@@ -98,6 +98,45 @@ func TestExport_SelectionByKeyboard(t *testing.T) {
 	assert.Equal(t, "Exported 2 users.", text)
 }
 
+// TestExport_StatusCountsTheExportedSelection changes the selection while
+// the export request is pending: the status line must count the entries
+// that were sent, not the selection at the time the answer arrives.
+func TestExport_StatusCountsTheExportedSelection(t *testing.T) {
+	cfg := DefaultTestConfig()
+	tb := NewTestBrowser(t, cfg)
+	defer tb.Close()
+
+	page := tb.NewPage(t)
+	tp := NewTestPage(t, page, cfg)
+	require.NoError(t, tp.LoginAsAdmin())
+	tp.Navigate("/users")
+
+	release := make(chan struct{})
+	require.NoError(t, page.Route("**/export/users.csv", func(route playwright.Route) {
+		<-release
+		_ = route.Continue()
+	}))
+
+	checks := page.Locator("input[data-bulk]")
+	for i := range 2 {
+		require.NoError(t, checks.Nth(i).Check())
+	}
+
+	status := page.Locator(".bulk-bar__status")
+	require.NoError(t, page.Locator(".bulk-bar button[data-bulk-export-action]").Click())
+	_, err := page.WaitForFunction(`() => document.querySelector(".bulk-bar__status").textContent.startsWith("Exporting")`, nil)
+	require.NoError(t, err)
+
+	require.NoError(t, checks.Nth(2).Check())
+	close(release)
+
+	_, err = page.WaitForFunction(`() => document.querySelector(".bulk-bar__status").textContent.startsWith("Exported")`, nil)
+	require.NoError(t, err)
+	text, err := status.TextContent()
+	require.NoError(t, err)
+	assert.Equal(t, "Exported 2 users.", text)
+}
+
 // TestExport_ReadOnlyBarOffersOnlyExport covers the browser half of the
 // read-only split: the server leaves data-bulk-writes out in read-only mode
 // (unit test TestReadOnlyModeKeepsBrowsingAndHidesWriteControls), and the

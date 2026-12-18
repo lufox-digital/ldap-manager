@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -23,6 +24,7 @@ import (
 
 	"github.com/netresearch/ldap-manager/internal/ldap_cache"
 	"github.com/netresearch/ldap-manager/internal/ldap_cache/cachetest"
+	"github.com/netresearch/ldap-manager/internal/web/templates"
 )
 
 const (
@@ -596,4 +598,30 @@ func TestExport_SelectedDNStaysExact(t *testing.T) {
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	assert.Equal(t, []string{dn}, exportColumnValues(t, body, "DN"))
 	assert.Equal(t, []string{"Pauschale 50,-"}, exportColumnValues(t, body, "Name"), "a comma is never neutralised")
+}
+
+// TestExport_TypedFilterTrimsLikeThePage pins that the server trims the
+// typed filter with the whitespace set of JavaScript's String.prototype.trim,
+// which the list page uses: U+0085 is not trimmed (Go's TrimSpace would
+// remove it, and a query of only U+0085 would export every row), and a
+// leading U+FEFF is trimmed (TrimSpace would keep it and match nothing).
+func TestExport_TypedFilterTrimsLikeThePage(t *testing.T) {
+	app, store := setupFullTestApp(t)
+	seedExportFixture(t, app)
+	cookies := createAuthSession(t, app, store)
+
+	for q, want := range map[string][]string{
+		"\u0085":                 {},
+		"\uFEFF usr-alice\u00A0": {fxAliceDN},
+		" usr-alice ":            {fxAliceDN},
+	} {
+		status, body := getBody(t, app, "/export/users.csv?q="+url.QueryEscape(q), cookies, nil)
+		require.Equal(t, http.StatusOK, status, "q=%q", q)
+		assert.ElementsMatch(t, want, exportColumnValues(t, body, "DN"), "q=%q", q)
+		for _, u := range fixtureUsers() {
+			if !slices.Contains(want, u.DN()) {
+				assert.False(t, templates.UserMatchesSearch(u, q), "q=%q must not match %s", q, u.DN())
+			}
+		}
+	}
 }

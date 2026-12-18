@@ -144,7 +144,7 @@ func runExport[T any](a *App, c fiber.Ctx, spec listExport[T]) error {
 		c.Set(exportOmittedHeader, strconv.Itoa(omitted))
 	} else {
 		rows, filters = spec.filtered(c, dir)
-		if q := c.Query("q"); strings.TrimSpace(q) != "" {
+		if q := c.Query("q"); templates.TrimSearchQuery(q) != "" {
 			rows = slices.DeleteFunc(rows, func(row T) bool { return !spec.search(row, q) })
 			filters = append(filters, "q")
 		}
