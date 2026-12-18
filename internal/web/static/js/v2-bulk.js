@@ -207,8 +207,12 @@
     var picker = document.querySelector("[data-export-options]");
     var choice = { format: "csv", columns: "" };
     if (!picker) return choice;
+    // The format comes from this fixed list, never from the DOM value
+    // itself, because it becomes part of the link's path.
     var f = picker.querySelector("input[data-export-format]:checked");
-    if (f && EXPORT_TYPES[f.value]) choice.format = f.value;
+    var value = f ? f.value : "";
+    if (value === "json") choice.format = "json";
+    else if (value === "ldif") choice.format = "ldif";
     var boxes = picker.querySelectorAll("input[data-export-column]");
     var keys = [];
     for (var i = 0; i < boxes.length; i++) {

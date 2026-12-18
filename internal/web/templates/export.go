@@ -47,23 +47,31 @@ type ExportColumnOption struct {
 	Label string
 }
 
+// Columns every list export shares.
+var (
+	optName        = ExportColumnOption{"cn", "Name"}
+	optDescription = ExportColumnOption{"description", "Description"}
+	optEnabled     = ExportColumnOption{"enabled", "Enabled"}
+	optLastLogon   = ExportColumnOption{"lastLogon", "Last logon"}
+	optMemberOf    = ExportColumnOption{"memberOf", "Member of"}
+	optDN          = ExportColumnOption{"dn", "DN"}
+)
+
 // The columns of each list export, in file order. internal/web writes
 // them; a test there keeps both lists equal.
 var (
 	UserExportColumns = []ExportColumnOption{
-		{"cn", "Name"}, {"username", "Username"}, {"displayName", "Display name"}, {"mail", "Email"},
-		{"title", "Title"}, {"department", "Department"}, {"description", "Description"}, {"enabled", "Enabled"},
-		{"lastLogon", "Last logon"}, {"memberOf", "Member of"}, {"dn", "DN"},
+		optName, {"username", "Username"}, {"displayName", "Display name"}, {"mail", "Email"},
+		{"title", "Title"}, {"department", "Department"}, optDescription, optEnabled, optLastLogon,
+		optMemberOf, optDN,
 	}
 	GroupExportColumns = []ExportColumnOption{
-		{"cn", "Name"}, {"description", "Description"}, {"memberCount", "Members"}, {"memberOf", "Member of"},
-		{"dn", "DN"},
+		optName, optDescription, {"memberCount", "Members"}, optMemberOf, optDN,
 	}
 	ComputerExportColumns = []ExportColumnOption{
-		{"cn", "Name"}, {"accountName", "Account name"}, {"dNSHostName", "DNS host name"},
+		optName, {"accountName", "Account name"}, {"dNSHostName", "DNS host name"},
 		{"operatingSystem", "Operating system"}, {"operatingSystemVersion", "OS version"},
-		{"description", "Description"}, {"enabled", "Enabled"}, {"lastLogon", "Last logon"},
-		{"memberOf", "Member of"}, {"dn", "DN"},
+		optDescription, optEnabled, optLastLogon, optMemberOf, optDN,
 	}
 )
 

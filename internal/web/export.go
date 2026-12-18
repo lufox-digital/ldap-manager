@@ -429,26 +429,31 @@ func writeExportJSON[T any](buf *bytes.Buffer, columns []exportColumn[T], rows [
 
 			writeJSONValue(buf, col.Key)
 			buf.WriteByte(':')
-
-			switch {
-			case col.JSON != nil:
-				writeJSONValue(buf, col.JSON(row))
-			case col.Multi:
-				values := col.Values(row)
-				if values == nil {
-					values = []string{}
-				}
-
-				writeJSONValue(buf, values)
-			default:
-				writeJSONValue(buf, strings.Join(col.Values(row), "; "))
-			}
+			writeJSONValue(buf, jsonCell(col, row))
 		}
 
 		buf.WriteByte('}')
 	}
 
 	buf.WriteString("\n]\n")
+}
+
+// jsonCell is the JSON value of a column for a row: the typed value of a
+// JSON function, an array for a Multi column (never null), else a string.
+func jsonCell[T any](col exportColumn[T], row T) any {
+	switch {
+	case col.JSON != nil:
+		return col.JSON(row)
+	case col.Multi:
+		values := col.Values(row)
+		if values == nil {
+			values = []string{}
+		}
+
+		return values
+	default:
+		return strings.Join(col.Values(row), "; ")
+	}
 }
 
 // writeJSONValue writes v as JSON without escaping <, > and &, which only
@@ -467,9 +472,9 @@ func writeJSONValue(buf *bytes.Buffer, v any) {
 // version line, then per row a blank line, the "dn" line and one line per
 // value of each Attr column, under the column key as attribute name.
 // Empty values and derived columns are left out, and so is an entry with
-// no value in any exported attribute. It returns the records written. The file is a report of
-// the exported attributes, not a dump of the entries: it holds no
-// objectClass and no group member list.
+// no value in any exported attribute. It returns the records written.
+// The file is a report of the exported attributes, not a dump of the
+// entries: it holds no objectClass and no group member list.
 func writeExportLDIF[T any](buf *bytes.Buffer, columns []exportColumn[T], rows []T) int {
 	buf.WriteString("version: 1\n")
 
@@ -487,18 +492,7 @@ func writeExportLDIF[T any](buf *bytes.Buffer, columns []exportColumn[T], rows [
 
 	for _, row := range rows {
 		record.Reset()
-
-		for _, col := range columns {
-			if !col.Attr {
-				continue
-			}
-
-			for _, v := range col.Values(row) {
-				if v != "" {
-					writeLDIFAttrVal(&record, col.Key, v)
-				}
-			}
-		}
+		writeLDIFAttrs(&record, columns, row)
 
 		// RFC 2849 requires at least one attribute per record. An entry
 		// without a value in any exported attribute, which needs an empty
@@ -519,6 +513,21 @@ func writeExportLDIF[T any](buf *bytes.Buffer, columns []exportColumn[T], rows [
 	}
 
 	return written
+}
+
+// writeLDIFAttrs writes the non-empty values of the Attr columns of a row.
+func writeLDIFAttrs[T any](buf *bytes.Buffer, columns []exportColumn[T], row T) {
+	for _, col := range columns {
+		if !col.Attr {
+			continue
+		}
+
+		for _, v := range col.Values(row) {
+			if v != "" {
+				writeLDIFAttrVal(buf, col.Key, v)
+			}
+		}
+	}
 }
 
 // writeLDIFAttrVal writes one "name: value" line, or "name:: base64" when
