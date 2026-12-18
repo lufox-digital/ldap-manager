@@ -1,12 +1,14 @@
 package web
 
 import (
+	"errors"
 	"net/http"
 	"net/url"
 	"strings"
 	"testing"
 	"time"
 
+	goldap "github.com/go-ldap/ldap/v3"
 	ldap "github.com/netresearch/simple-ldap-go"
 
 	"github.com/netresearch/ldap-manager/internal/ldap_cache/cachetest"
@@ -187,4 +189,32 @@ func TestUserPage_SilentDirectoryDoesNotHoldThePage(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("the late client was never closed")
 	}
+}
+
+// A bind the directory rejects ends the session, as getUserLDAP does, so an old
+// tab does not keep binding with a stale password and lock the account: the
+// next page view sends no further bind.
+func TestUserPage_RejectedBindInTheSectionEndsTheSession(t *testing.T) {
+	app, store := setupFullTestApp(t)
+	cachetest.Seed(app.ldapCache, fixtureUsers(), fixtureGroups(), []ldap.Computer{})
+	app.ldapConfig.BaseDN = "dc=test,dc=local"
+
+	binds := 0
+	app.securityDial = func(_, _ string) (securityClient, func(), error) {
+		binds++
+
+		return nil, nil, goldap.NewError(goldap.LDAPResultInvalidCredentials, errors.New("invalid credentials"))
+	}
+
+	cookies := createAuthSession(t, app, store)
+	path := "/users/" + url.PathEscape(fxAliceDN)
+
+	status, body := getBody(t, app, path, cookies, nil)
+	require.Equal(t, http.StatusOK, status)
+	has(t, body, "The directory rejected your sign-in.")
+	require.Equal(t, 1, binds)
+
+	status, _ = getBody(t, app, path, cookies, nil)
+	assert.NotEqual(t, http.StatusOK, status, "the session ended, so the page is not served again")
+	assert.Equal(t, 1, binds, "no further bind after the rejection")
 }

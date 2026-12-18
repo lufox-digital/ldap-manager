@@ -635,17 +635,24 @@ func (a *App) getUserLDAP(c fiber.Ctx) (*ldap.LDAP, error) {
 	client, err := ldap.New(a.ldapConfig, dn, password, a.ldapOpts...)
 	if err != nil {
 		if isRejectedCredentials(err) {
-			if destroyErr := sess.Destroy(); destroyErr != nil {
-				log.Error().Err(destroyErr).Msg("failed to end session after rejected credentials")
-			}
-
-			return nil, fiber.NewError(fiber.StatusUnauthorized, "LDAP credentials rejected, please re-login")
+			return nil, endSessionOnRejectedCredentials(sess)
 		}
 
 		return nil, fiber.NewError(fiber.StatusServiceUnavailable, "LDAP server unavailable")
 	}
 
 	return client, nil
+}
+
+// endSessionOnRejectedCredentials ends the session after the directory
+// rejected its credentials, so that an old tab does not keep binding with a
+// stale password and lock the account, and returns the 401 for the caller.
+func endSessionOnRejectedCredentials(sess *session.Session) error {
+	if destroyErr := sess.Destroy(); destroyErr != nil {
+		log.Error().Err(destroyErr).Msg("failed to end session after rejected credentials")
+	}
+
+	return fiber.NewError(fiber.StatusUnauthorized, "LDAP credentials rejected, please re-login")
 }
 
 // templateCacheMiddleware creates middleware for template caching

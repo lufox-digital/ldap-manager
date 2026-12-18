@@ -125,7 +125,7 @@ func configurePpolicy(t *testing.T, env *ldapIntegrationEnv) {
 	overlay.Attribute("olcPPolicyHashCleartext", []string{"TRUE"})
 	require.NoError(t, cfg.Add(overlay), "enable the ppolicy overlay")
 
-	const opAttrs = "pwdAccountLockedTime,pwdFailureTime,pwdChangedTime,pwdReset,pwdPolicySubentry"
+	const opAttrs = "pwdAccountLockedTime,pwdFailureTime,pwdChangedTime,pwdReset,pwdPolicySubentry,pwdStartTime,pwdEndTime"
 
 	acl := goldap.NewModifyRequest("olcDatabase={1}mdb,cn=config", nil)
 	acl.Add("olcAccess", []string{
@@ -175,7 +175,7 @@ func seedPpolicyDirectory(t *testing.T, env *ldapIntegrationEnv) {
 	}
 
 	for _, cn := range []string{"viewer", "locked", "expired", "permanent", "unlocked", "shy", "secretpolicy", "implicit",
-		"future", "futurezero", "nodur", "zerodur", "hiddenflag"} {
+		"future", "futurezero", "nodur", "zerodur", "hiddenflag", "notyet", "ended"} {
 		add := goldap.NewAddRequest(secUser(cn), nil)
 		add.Attribute("objectClass", []string{"inetOrgPerson", "organizationalPerson", "person", "top"})
 		add.Attribute("cn", []string{cn})
@@ -196,6 +196,8 @@ func seedPpolicyDirectory(t *testing.T, env *ldapIntegrationEnv) {
 	setOp(t, l, secUser("nodur"), "pwdPolicySubentry", secNoDurDN)
 	setOp(t, l, secUser("zerodur"), "pwdPolicySubentry", secZeroDurDN)
 	setOp(t, l, secUser("hiddenflag"), "pwdPolicySubentry", secHiddenDN)
+	setOp(t, l, secUser("notyet"), "pwdPolicySubentry", secPolicyDNIT)
+	setOp(t, l, secUser("ended"), "pwdPolicySubentry", secPolicyDNIT)
 
 	// A password change by the user records pwdChangedTime.
 	for _, cn := range []string{"unlocked", "locked"} {
@@ -219,6 +221,8 @@ func seedPpolicyDirectory(t *testing.T, env *ldapIntegrationEnv) {
 	setOp(t, l, secUser("nodur"), "pwdAccountLockedTime", stamp(now.Add(-24*time.Hour)))
 	setOp(t, l, secUser("zerodur"), "pwdAccountLockedTime", stamp(now.Add(-24*time.Hour)))
 	setOp(t, l, secUser("hiddenflag"), "pwdAccountLockedTime", stamp(now.Add(-time.Minute)))
+	setOp(t, l, secUser("notyet"), "pwdStartTime", stamp(now.Add(24*time.Hour)))
+	setOp(t, l, secUser("ended"), "pwdEndTime", stamp(now.Add(-time.Hour)))
 }
 
 // setOp writes an operational attribute as the root DN.
@@ -363,8 +367,15 @@ func TestAccountSecurity_PpolicyIntegration(t *testing.T) {
 		assert.NotContains(t, text, "does not enforce lockout")
 	})
 
+	// slapd 2.6.15 account_locked() checks the validity window before anything
+	// else: pwdStartTime ahead and pwdEndTime passed lock the account.
+	t.Run("start time ahead and end time passed lock the account", func(t *testing.T) {
+		assert.Contains(t, section("notyet"), "Locked Yes The account is not valid before")
+		assert.Contains(t, section("ended"), "Locked Yes The account was valid until")
+	})
+
 	t.Run("header badge follows the live lock state", func(t *testing.T) {
-		for cn, want := range map[string]bool{"locked": true, "permanent": true, "expired": false, "unlocked": false} {
+		for cn, want := range map[string]bool{"locked": true, "permanent": true, "expired": false, "unlocked": false, "ended": true} {
 			_, body := scopeBody(t, app, "/users/"+url.PathEscape(secUser(cn)), cookies)
 			assert.Equal(t, want, strings.Contains(body, ">locked</span>"), cn)
 		}

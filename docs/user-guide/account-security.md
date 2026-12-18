@@ -6,7 +6,9 @@ shown in [read-only mode](configuration.md#global-read-only-mode).
 
 Every signed-in user sees the section. The values are read when the page opens, with the signed-in user's own
 directory sign-in and never with the service account. Connecting, signing in and reading together may take
-at most 6 seconds; after that every row reads "Unknown" and the rest of the page is shown. A user sees only what the
+at most 6 seconds; after that every row reads "Unknown" and the rest of the page is shown. If the directory rejects the
+session's password, the section ends the session as every other page does, so an old tab does not keep signing in with
+a stale password and lock the account; the next request goes to the login page. A user sees only what the
 directory lets that user read.
 
 ## What "Unknown" means
@@ -42,19 +44,27 @@ Active Directory keeps `lockoutTime` after a lock ended, so the section reads th
 attribute and not from `lockoutTime`. The failed attempt count is kept per domain controller. A count of 0 is also
 what Active Directory returns when it has no record.
 
-OpenLDAP evaluates a lock stamp like this (the order of `account_locked()` in slapd 2.6.15):
+OpenLDAP decides whether an account is locked in this order (`account_locked()` in slapd 2.6.15). The section
+follows it step by step:
 
-- The lock counts only while the policy has `pwdLockout` set to TRUE.
+- A `pwdStartTime` in the future or that cannot be parsed locks the account, and so does a `pwdEndTime` that has
+  passed or cannot be parsed. This holds whatever the policy says.
+- Everything below counts only while the policy has `pwdLockout` set to TRUE.
+- A `pwdAccountTmpLockoutEnd` in the future is a temporary lock after failed sign-ins.
+- If the policy has `pwdMaxIdle` and the entry has `pwdLastSuccess`, an account unused for longer than that is locked.
+  Without `pwdLastSuccess`, slapd uses `pwdChangedTime` only when the database keeps last bind times, which a client
+  cannot see; when that rule would lock the account, the row reads "Unknown".
 - A stamp of `000001010000Z` (time 0) is a permanent administrative lock.
 - A stamp in the future is not yet in effect, whatever the duration. The row reads "No" and says when the lock starts.
 - Otherwise the lock lasts for `pwdLockoutDuration` seconds after the stamp. A duration of 0, or no
   `pwdLockoutDuration` at all, means until an administrator removes it.
 
-A missing attribute cannot be told from one the signed-in user may not read. Because slapd treats a missing
-`pwdLockout` as FALSE, the lock row reads "Unknown" when the policy shows no `pwdLockout`, and also when
-`pwdLockout` or `pwdLockoutDuration` has a value this page cannot read (not TRUE or FALSE, not a whole number of
-seconds, or negative). If the policy entry or its attributes are not readable, the lock row reads "Unknown" and names
-the recorded stamp. A `pwdLockoutDuration` hidden from the signed-in user reads as absent, which means a lock until an
+A missing attribute cannot be told from one the signed-in user may not read, so an unreadable `pwdStartTime`,
+`pwdEndTime`, `pwdAccountTmpLockoutEnd`, `pwdLastSuccess` or `pwdMaxIdle` reads as absent. Because slapd treats
+a missing `pwdLockout` as FALSE, the lock row reads "Unknown" when the policy shows no `pwdLockout`. It also reads
+"Unknown" when `pwdLockout`, `pwdLockoutDuration` or `pwdMaxIdle` has a value this page cannot read (not TRUE or
+FALSE, not a whole number of seconds, or negative), and when no policy is readable at all; the row then names the
+recorded stamp. A `pwdLockoutDuration` hidden from the signed-in user reads as absent, which means a lock until an
 administrator acts. Temporary delays set with `pwdMinDelay` are not shown.
 
 OpenLDAP returns `pwdPolicySubentry` only when it is stored in the user entry. A user who gets the policy only from

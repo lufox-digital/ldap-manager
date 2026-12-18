@@ -42,8 +42,9 @@ var (
 	}
 	ppolicyUserAttrs = []string{
 		"pwdAccountLockedTime", "pwdFailureTime", "pwdChangedTime", "pwdReset", "pwdPolicySubentry",
+		"pwdStartTime", "pwdEndTime", "pwdAccountTmpLockoutEnd", "pwdLastSuccess",
 	}
-	ppolicyPolicyAttrs = []string{"pwdAttribute", "pwdLockout", "pwdLockoutDuration", "pwdMaxAge"}
+	ppolicyPolicyAttrs = []string{"pwdAttribute", "pwdLockout", "pwdLockoutDuration", "pwdMaxAge", "pwdMaxIdle"}
 )
 
 // Row labels of the section.
@@ -88,6 +89,11 @@ func (a *App) accountSecurityFor(c fiber.Ctx, userDN string) *templates.AccountS
 			return unknownSecurity("The directory did not answer in time.")
 		}
 
+		var fiberErr *fiber.Error
+		if errors.As(err, &fiberErr) && fiberErr.Code == fiber.StatusUnauthorized {
+			return unknownSecurity("The directory rejected your sign-in. Sign in again to see this section.")
+		}
+
 		return unknownSecurity("Your sign-in could not be used to read the directory just now.")
 	}
 	defer release()
@@ -115,10 +121,10 @@ func (a *App) effectiveSecurityClient(ctx context.Context, c fiber.Ctx) (securit
 		return nil, nil, fmt.Errorf("account security: session error: %w", err)
 	}
 
+	defer sess.Release()
+
 	dn, _ := sess.Get("dn").(string)
 	password, _ := sess.Get("password").(string)
-
-	sess.Release()
 
 	if dn == "" || password == "" {
 		return nil, nil, errors.New("account security: session has no credentials")
@@ -151,6 +157,10 @@ func (a *App) effectiveSecurityClient(ctx context.Context, c fiber.Ctx) (securit
 
 	select {
 	case got := <-done:
+		if got.err != nil && isRejectedCredentials(got.err) {
+			return nil, nil, endSessionOnRejectedCredentials(sess)
+		}
+
 		return got.client, got.release, got.err
 	case <-ctx.Done():
 		go func() {
@@ -426,6 +436,8 @@ type ppolicyPolicy struct {
 	lockout         bool
 	lockoutDuration time.Duration
 	maxAgeVisible   bool
+	// maxIdle is pwdMaxIdle, 0 when absent.
+	maxIdle time.Duration
 	// lockoutWhy is set when the lock settings cannot be established, in words
 	// for the user. The rest of the policy stays usable.
 	lockoutWhy string
@@ -454,6 +466,15 @@ func readPpolicy(ctx context.Context, client securityClient, policyDN string) (p
 
 	policy = &ppolicyPolicy{maxAgeVisible: hasValue(entry, "pwdMaxAge")}
 	policy.lockout, policy.lockoutDuration, policy.lockoutWhy = lockoutSettings(entry)
+
+	if raw := entry.GetAttributeValue("pwdMaxIdle"); raw != "" {
+		seconds, convErr := strconv.ParseInt(raw, 10, 64)
+		if convErr != nil || seconds < 0 {
+			policy.lockoutWhy = "pwdMaxIdle of the password policy has a value this page cannot read."
+		} else {
+			policy.maxIdle = time.Duration(seconds) * time.Second
+		}
+	}
 
 	return policy, ""
 }
@@ -519,63 +540,175 @@ func ppolicySecurity(
 	return vm
 }
 
+// slapdTime reads a GeneralizedTime the way slapd's parse_time() does: the
+// time-0 stamp is the epoch, and what does not parse is reported as such.
+func slapdTime(raw string) (at time.Time, ok bool) {
+	at, permanent, ok := parsePpolicyTime(raw)
+	if !ok {
+		return time.Time{}, false
+	}
+
+	if permanent {
+		return time.Unix(0, 0).UTC(), true
+	}
+
+	return at, true
+}
+
+func lockedYes(detail string) templates.AccountSecurityRow {
+	return templates.AccountSecurityRow{Label: labelLocked, Value: "Yes", Level: templates.SecurityAlert, Detail: detail}
+}
+
+func lockedNo(value, detail string) templates.AccountSecurityRow {
+	return templates.AccountSecurityRow{Label: labelLocked, Value: value, Detail: detail}
+}
+
+// accountValidityRow follows the first two checks of slapd 2.6.15
+// account_locked(): pwdStartTime in the future or unparsable, and pwdEndTime
+// passed or unparsable, lock the account whatever the policy says. It returns
+// false when neither applies.
+func accountValidityRow(entry *goldap.Entry, now time.Time) (templates.AccountSecurityRow, bool) {
+	if raw := entry.GetAttributeValue("pwdStartTime"); raw != "" {
+		start, ok := slapdTime(raw)
+
+		switch {
+		case !ok:
+			return lockedYes("pwdStartTime cannot be read as a time; slapd treats the account as locked."), true
+		case now.Before(start):
+			return lockedYes("The account is not valid before " + formatSecurityTime(start) + " (pwdStartTime)."), true
+		}
+	}
+
+	if raw := entry.GetAttributeValue("pwdEndTime"); raw != "" {
+		end, ok := slapdTime(raw)
+
+		switch {
+		case !ok:
+			return lockedYes("pwdEndTime cannot be read as a time; slapd treats the account as locked."), true
+		case !end.After(now):
+			return lockedYes("The account was valid until " + formatSecurityTime(end) + " (pwdEndTime)."), true
+		}
+	}
+
+	return templates.AccountSecurityRow{}, false
+}
+
+// policyLockRow follows the checks of account_locked() that need pwdLockout:
+// the temporary lock after a failure (pwdAccountTmpLockoutEnd) and the idle
+// limit (pwdMaxIdle, evaluated by slapd only when the database keeps last
+// bind times, which pwdLastSuccess shows).
+func policyLockRow(entry *goldap.Entry, policy *ppolicyPolicy, now time.Time) (templates.AccountSecurityRow, bool) {
+	if raw := entry.GetAttributeValue("pwdAccountTmpLockoutEnd"); raw != "" {
+		end, ok := slapdTime(raw)
+
+		switch {
+		case !ok:
+			return lockedYes("pwdAccountTmpLockoutEnd cannot be read as a time; slapd treats the account as locked."), true
+		case now.Before(end):
+			return lockedYes("Locked after failed sign-ins until " + formatSecurityTime(end) + "."), true
+		}
+	}
+
+	if policy.maxIdle <= 0 {
+		return templates.AccountSecurityRow{}, false
+	}
+
+	if raw := entry.GetAttributeValue("pwdLastSuccess"); raw != "" {
+		if last, ok := slapdTime(raw); ok && now.After(last.Add(policy.maxIdle)) {
+			return lockedYes("Not signed in since " + formatSecurityTime(last) +
+				", longer than the idle limit of " + policy.maxIdle.String() + " (pwdMaxIdle)."), true
+		}
+
+		return templates.AccountSecurityRow{}, false
+	}
+
+	// Without pwdLastSuccess slapd falls back to pwdChangedTime, but only when
+	// the database keeps last bind times, which this page cannot see.
+	if last, ok := slapdTime(entry.GetAttributeValue("pwdChangedTime")); ok && now.After(last.Add(policy.maxIdle)) {
+		return unknownRow(labelLocked, "The policy has an idle limit (pwdMaxIdle) of "+policy.maxIdle.String()+
+			" and the last password change was at "+formatSecurityTime(last)+
+			". Whether the account is locked depends on a database setting this page cannot read."), true
+	}
+
+	return templates.AccountSecurityRow{}, false
+}
+
+// ppolicyLockedRow evaluates account_locked() of slapd 2.6.15 in its order:
+// validity window, pwdLockout, temporary lock, idle limit, lock stamp. A value
+// the bind may not read looks absent; where the policy that decides is
+// unreadable the row reads Unknown.
 func ppolicyLockedRow(
 	entry *goldap.Entry, policy *ppolicyPolicy, policyWhy string, now time.Time,
 ) templates.AccountSecurityRow {
+	if row, found := accountValidityRow(entry, now); found {
+		return row
+	}
+
 	raw := entry.GetAttributeValue("pwdAccountLockedTime")
-	if raw == "" {
-		return templates.AccountSecurityRow{
-			Label: labelLocked, Value: "No lock recorded",
-			Detail: "pwdAccountLockedTime is absent or not readable with your account.",
+	recorded := ""
+
+	if raw != "" {
+		at, permanent, ok := parsePpolicyTime(raw)
+		if !ok {
+			return unknownRow(labelLocked, "A lock is recorded, but its time cannot be read.")
+		}
+
+		recorded = "recorded as permanent (time 0)"
+		if !permanent {
+			recorded = "recorded at " + formatSecurityTime(at)
 		}
 	}
 
-	at, permanent, ok := parsePpolicyTime(raw)
-	if !ok {
-		return unknownRow(labelLocked, "A lock is recorded, but its time cannot be read.")
+	if policy == nil || policy.lockoutWhy != "" {
+		why := policyWhy
+		if policy != nil {
+			why = policy.lockoutWhy
+		}
+
+		known := ""
+		if recorded != "" {
+			known = "A lock is " + recorded + ". "
+		}
+
+		return unknownRow(labelLocked, known+"Whether the account is locked depends on the password policy. "+why)
 	}
 
-	recorded := "recorded as permanent (time 0)"
-	if !permanent {
-		recorded = "recorded at " + formatSecurityTime(at)
+	if !policy.lockout {
+		if raw == "" {
+			return lockedNo("No lock recorded", "The password policy does not enforce lockout.")
+		}
+
+		return lockedNo("No", "A lock is "+recorded+", but the password policy does not enforce lockout.")
 	}
+
+	if row, found := policyLockRow(entry, policy, now); found {
+		return row
+	}
+
+	if raw == "" {
+		return lockedNo("No lock recorded", "pwdAccountLockedTime is absent or not readable with your account.")
+	}
+
+	return lockStampRow(raw, policy, now)
+}
+
+// lockStampRow evaluates the pwdAccountLockedTime check of account_locked().
+func lockStampRow(raw string, policy *ppolicyPolicy, now time.Time) templates.AccountSecurityRow {
+	at, permanent, _ := parsePpolicyTime(raw)
 
 	switch {
-	case policy == nil:
-		return unknownRow(labelLocked, "A lock is "+recorded+". Whether it applies depends on the password policy. "+policyWhy)
-	case policy.lockoutWhy != "":
-		return unknownRow(labelLocked, "A lock is "+recorded+". Whether it applies depends on the password policy. "+policy.lockoutWhy)
-	case !policy.lockout:
-		return templates.AccountSecurityRow{
-			Label: labelLocked, Value: "No",
-			Detail: "A lock is " + recorded + ", but the password policy does not enforce lockout.",
-		}
 	case permanent:
-		return templates.AccountSecurityRow{
-			Label: labelLocked, Value: "Yes", Level: templates.SecurityAlert,
-			Detail: "Locked until an administrator removes the lock.",
-		}
+		return lockedYes("Locked until an administrator removes the lock.")
 	case now.Before(at):
-		return templates.AccountSecurityRow{
-			Label: labelLocked, Value: "No", Detail: "A lock starts at " + formatSecurityTime(at) + ".",
-		}
+		return lockedNo("No", "A lock starts at "+formatSecurityTime(at)+".")
 	case policy.lockoutDuration == 0:
-		return templates.AccountSecurityRow{
-			Label: labelLocked, Value: "Yes", Level: templates.SecurityAlert,
-			Detail: "Locked since " + formatSecurityTime(at) + ", until an administrator removes the lock.",
-		}
+		return lockedYes("Locked since " + formatSecurityTime(at) + ", until an administrator removes the lock.")
 	case now.Before(at.Add(policy.lockoutDuration)):
-		return templates.AccountSecurityRow{
-			Label: labelLocked, Value: "Yes", Level: templates.SecurityAlert,
-			Detail: "Locked since " + formatSecurityTime(at) + ". It ends by itself at " +
-				formatSecurityTime(at.Add(policy.lockoutDuration)) + ".",
-		}
+		return lockedYes("Locked since " + formatSecurityTime(at) + ". It ends by itself at " +
+			formatSecurityTime(at.Add(policy.lockoutDuration)) + ".")
 	default:
-		return templates.AccountSecurityRow{
-			Label: labelLocked, Value: "No",
-			Detail: "The lock from " + formatSecurityTime(at) + " ended at " +
-				formatSecurityTime(at.Add(policy.lockoutDuration)) + ".",
-		}
+		return lockedNo("No", "The lock from "+formatSecurityTime(at)+" ended at "+
+			formatSecurityTime(at.Add(policy.lockoutDuration))+".")
 	}
 }
 
