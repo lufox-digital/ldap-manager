@@ -2045,6 +2045,15 @@ input[type="text"].list-page__search {
   width: fit-content;
 }
 
+/* Pico recolours an open, focused or hovered summary (and fades between the
+ * colours); the text of this button keeps one colour so no state, and no frame
+ * of a fade, falls below the contrast of the button. The selector outweighs
+ * Pico's "details[open] > summary:not([role]):not(:focus)". */
+details.account-security__confirm > summary.drawer__action:not([role]):is(:focus, :focus-visible, :hover, :active, :not(:focus)) {
+  color: var(--fg);
+  transition: none;
+}
+
 .account-security__confirm > summary::-webkit-details-marker { display: none; }
 
 .account-security__confirm[open] > summary { margin-bottom: 0.5rem; }
