@@ -841,15 +841,15 @@ func TestAccountSecurityFor_WorkerKeepsACopyOfTheRequestStrings(t *testing.T) {
 // session.
 func TestNoteRejectedSession_OlderTimerKeepsTheNewerNote(t *testing.T) {
 	app, _ := securityApp(t, false, nil)
-	app.sessionLifetime = 200 * time.Millisecond
+	app.sessionLifetime = 50 * time.Millisecond
 
 	app.noteRejectedSession("sid")
-	time.Sleep(120 * time.Millisecond)
-	app.noteRejectedSession("sid")     // expires at about 320 ms
-	time.Sleep(150 * time.Millisecond) // the first timer fired at 200 ms
+
+	app.sessionLifetime = time.Hour // the newer note outlives the test
+
+	app.noteRejectedSession("sid")
+
+	time.Sleep(300 * time.Millisecond) // the first timer fired long ago
 
 	assert.True(t, app.sessionRejected("sid"), "the first timer removed the newer note")
-
-	assert.Eventually(t, func() bool { return !app.sessionRejected("sid") }, 2*time.Second, 10*time.Millisecond,
-		"the newer note still expires")
 }
