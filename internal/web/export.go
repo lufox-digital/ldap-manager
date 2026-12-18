@@ -39,6 +39,11 @@ const (
 // or the viewer may not read it.
 const exportOmittedHeader = "X-Export-Omitted"
 
+// exportSkippedHeader carries, on a selection export, how many entries
+// were found but are not in the file: LDIF writes no record for an entry
+// without a value in any exported attribute. CSV and JSON skip none.
+const exportSkippedHeader = "X-Export-Skipped"
+
 // exportFormat is the file format of an export, named by the extension of
 // its route.
 type exportFormat string
@@ -245,6 +250,10 @@ func runExport[T any](a *App, c fiber.Ctx, format exportFormat, spec listExport[
 		Int("omitted", omitted).
 		Strs("filters", filters).
 		Msg("directory export")
+
+	if c.Method() == fiber.MethodPost {
+		c.Set(exportSkippedHeader, strconv.Itoa(len(rows)-written))
+	}
 
 	c.Attachment(spec.kind + "." + string(format))
 	c.Set(fiber.HeaderContentType, format.contentType())

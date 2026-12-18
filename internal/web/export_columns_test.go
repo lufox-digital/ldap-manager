@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/netresearch/ldap-manager/internal/ldap_cache"
+	"github.com/netresearch/ldap-manager/internal/ldap_cache/cachetest"
 	"github.com/netresearch/ldap-manager/internal/web/templates"
 )
 
@@ -175,4 +176,28 @@ func TestExport_PickerOnListPages(t *testing.T) {
 			assert.Contains(t, body, `value="`+col.Key+`"`, list)
 		}
 	}
+}
+
+// TestExport_SelectionCountsSkippedLDIFRecords covers an entry LDIF cannot
+// write: without a value in any exported attribute (no cn, no chosen
+// value) it gets no record, and the selection export says so in
+// X-Export-Skipped, so the status line counts the records in the file.
+func TestExport_SelectionCountsSkippedLDIFRecords(t *testing.T) {
+	app, store := setupFullTestApp(t)
+	seedExportFixture(t, app)
+	const noCNDN = "uid=nocn,ou=people,dc=test,dc=local"
+	users := append(fixtureUsers(), cachetest.NewUserWithDN(noCNDN, "", "nocn", true, nil))
+	cachetest.Seed(app.ldapCache, users, fixtureGroups(), nil)
+	cookies := createAuthSession(t, app, store)
+
+	form := url.Values{"target_dn": {fxAliceDN, noCNDN}, "columns": {"mail"}}
+	resp, body := postExport(t, app, "/export/users.ldif", cookies, form)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.Equal(t, "0", resp.Header.Get(exportOmittedHeader))
+	assert.Equal(t, "1", resp.Header.Get(exportSkippedHeader))
+	assert.Equal(t, []string{fxAliceDN}, dnLines(body))
+
+	resp, _ = postExport(t, app, "/export/users.json", cookies, form)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.Equal(t, "0", resp.Header.Get(exportSkippedHeader), "JSON writes every entry")
 }

@@ -434,3 +434,86 @@ func readJSONDownload(t *testing.T, dl playwright.Download) []map[string]any {
 
 	return objects
 }
+
+// TestExport_StatusCountsSkippedRecords answers the selection export with
+// a file that left one entry out (X-Export-Skipped), the way LDIF does
+// for an entry without values: the status must count the records in the
+// file and say why the other one is missing.
+func TestExport_StatusCountsSkippedRecords(t *testing.T) {
+	cfg := DefaultTestConfig()
+	tb := NewTestBrowser(t, cfg)
+	defer tb.Close()
+
+	page := tb.NewPage(t)
+	tp := NewTestPage(t, page, cfg)
+	require.NoError(t, tp.LoginAsAdmin())
+	tp.Navigate("/users")
+
+	require.NoError(t, page.Route("**/export/users.csv", func(route playwright.Route) {
+		_ = route.Fulfill(playwright.RouteFulfillOptions{
+			Status:      playwright.Int(200),
+			ContentType: playwright.String("text/csv; charset=utf-8"),
+			Headers:     map[string]string{"X-Export-Omitted": "0", "X-Export-Skipped": "1"},
+			Body:        "\uFEFF\"DN\"\r\n",
+		})
+	}))
+
+	checks := page.Locator("input[data-bulk]")
+	for i := range 2 {
+		require.NoError(t, checks.Nth(i).Focus())
+		require.NoError(t, page.Keyboard().Press("Space"))
+	}
+
+	exportBtn := page.Locator(".bulk-bar button[data-bulk-export-action]")
+	require.NoError(t, exportBtn.Focus())
+	_, err := page.ExpectDownload(func() error { return page.Keyboard().Press("Enter") })
+	require.NoError(t, err)
+
+	status := page.Locator(".bulk-bar__status")
+	_, err = page.WaitForFunction(`() => (document.querySelector(".bulk-bar__status").textContent || "").startsWith("Exported")`, nil)
+	require.NoError(t, err)
+	text, err := status.TextContent()
+	require.NoError(t, err)
+	assert.Equal(t, "Exported 1 user. 1 selected entry had no value in the chosen columns and is not in the file.", text)
+}
+
+// TestExport_PickerFitsShortViewport opens the picker in a window too
+// short for its options. The page itself does not scroll (the list shell
+// sets overflow: hidden), so the panel must end inside the window and
+// scroll on its own, keeping the last column reachable.
+func TestExport_PickerFitsShortViewport(t *testing.T) {
+	cfg := DefaultTestConfig()
+	tb := NewTestBrowser(t, cfg)
+	defer tb.Close()
+
+	page := tb.NewPage(t)
+	tp := NewTestPage(t, page, cfg)
+	require.NoError(t, tp.LoginAsAdmin())
+	require.NoError(t, page.SetViewportSize(1280, 420))
+	tp.Navigate("/users")
+
+	require.NoError(t, page.Locator("[data-export-options] > summary").Focus())
+	require.NoError(t, page.Keyboard().Press("Enter"))
+
+	panel := page.Locator(".list-page__export-panel")
+	fits, err := panel.Evaluate(`el => {
+		const r = el.getBoundingClientRect();
+		return { bottom: r.bottom, vh: window.innerHeight, scrolls: el.scrollHeight > el.clientHeight };
+	}`, nil)
+	require.NoError(t, err)
+	m := fits.(map[string]any)
+	assert.LessOrEqual(t, toFloat(m["bottom"]), toFloat(m["vh"]), "the panel ends inside the window")
+	assert.Equal(t, true, m["scrolls"], "the panel scrolls its options")
+
+	last := page.Locator("input[data-export-column][value=dn]")
+	require.NoError(t, last.Focus())
+	// Focus scrolls the panel, not the page: the last column shows inside
+	// the panel's box and inside the window.
+	inside, err := last.Evaluate(`el => {
+		const box = el.closest(".list-page__export-panel").getBoundingClientRect();
+		const r = el.getBoundingClientRect();
+		return r.bottom <= box.bottom && r.bottom <= window.innerHeight && document.scrollingElement.scrollTop === 0;
+	}`, nil)
+	require.NoError(t, err)
+	assert.Equal(t, true, inside, "the last column can be reached inside the panel")
+}

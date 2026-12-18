@@ -98,11 +98,12 @@ Values are not changed for spreadsheets: there is no CSV apostrophe.
 
 **LDIF.** One content record per entry (RFC 2849) with the `dn` and the chosen columns that are directory attributes,
 under their LDAP names; empty values are left out. The DN and the name (`cn`) are always there, chosen or not, so that
-every record has an attribute. A value that is not plain printable ASCII, or that starts with a space, `:` or `<`, or
-ends with a space, is written base64-encoded (`attribute:: ...`), the DN included. The username and account name (no
-single attribute on every server) and the derived columns (enabled, last logon, member count) are not in the file. It is
-a report for tools that read LDIF, not a copy of the entries: it holds no `objectClass` and no group members, so
-`ldapadd` cannot recreate the entries from it.
+every record has an attribute; an entry without even a name gets no record, and "Export selected" says how many were
+left out that way. A value that is not plain printable ASCII, or that starts with a space, `:` or `<`, or ends with a
+space, is written base64-encoded (`attribute:: ...`), the DN included. The username and account name (no single
+attribute on every server) and the derived columns (enabled, last logon, member count) are not in the file. It is a
+report for tools that read LDIF, not a copy of the entries: it holds no `objectClass` and no group members, so `ldapadd`
+cannot recreate the entries from it.
 
 Each export writes one log line at info level with the format, the chosen column keys, the user's DN, the list type, the
 row count, the number of left-out entries and the names of the filters used. It records no filter values and no exported

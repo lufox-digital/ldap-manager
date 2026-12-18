@@ -1270,6 +1270,9 @@ a.home__quick-card:focus-visible .home__quick-card-arrow {
     display: grid;
     gap: 0.75rem;
     min-width: 14rem;
+    /* v2-bulk.js sets max-height to the room below the panel. */
+    overflow-y: auto;
+    overscroll-behavior: contain;
     padding: 0.75rem 1rem;
     border: 1px solid var(--border);
     border-radius: 0.5rem;

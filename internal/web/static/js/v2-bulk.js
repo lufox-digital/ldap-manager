@@ -279,8 +279,9 @@
           throw new Error("HTTP " + res.status);
         }
         var omitted = parseInt(res.headers.get("X-Export-Omitted") || "0", 10) || 0;
+        var skipped = parseInt(res.headers.get("X-Export-Skipped") || "0", 10) || 0;
         return res.blob().then(function (blob) {
-          return { blob: blob, omitted: omitted };
+          return { blob: blob, omitted: omitted, skipped: skipped };
         });
       })
       .then(function (r) {
@@ -295,7 +296,7 @@
         setTimeout(function () {
           URL.revokeObjectURL(url);
         }, 1000);
-        var exported = sent - r.omitted;
+        var exported = sent - r.omitted - r.skipped;
         var msg =
           "Exported " + exported + " " + (exported === 1 ? noun : noun + "s") + ".";
         if (r.omitted > 0) {
@@ -303,6 +304,12 @@
             " " + r.omitted + " selected " + (r.omitted === 1 ? "entry was" : "entries were") +
             " left out: " + (r.omitted === 1 ? "it no longer exists" : "they no longer exist") +
             " or your account may not read " + (r.omitted === 1 ? "it" : "them") + ".";
+        }
+        if (r.skipped > 0) {
+          msg +=
+            " " + r.skipped + " selected " + (r.skipped === 1 ? "entry" : "entries") +
+            " had no value in the chosen columns and " + (r.skipped === 1 ? "is" : "are") +
+            " not in the file.";
         }
         setStatus(msg);
       })
@@ -370,6 +377,21 @@
     if (summary) summary.focus();
   }
 
+  // fitExportPanel limits the open picker's panel to the space below it.
+  // The list shell does not scroll the page (overflow: hidden on html and
+  // body), so a panel taller than that space scrolls on its own instead.
+  function fitExportPanel() {
+    var pickers = document.querySelectorAll("[data-export-options][open]");
+    for (var i = 0; i < pickers.length; i++) {
+      var panel = pickers[i].querySelector(".list-page__export-panel");
+      if (!panel) continue;
+      var room = window.innerHeight - panel.getBoundingClientRect().top - 8;
+      panel.style.maxHeight = Math.max(room, 96) + "px";
+    }
+  }
+
+  document.addEventListener("toggle", fitExportPanel, true);
+  window.addEventListener("resize", fitExportPanel);
   document.addEventListener("change", onExportChoice);
   document.addEventListener("keydown", onExportPickerKey);
   document.addEventListener("input", onSearchInput);
