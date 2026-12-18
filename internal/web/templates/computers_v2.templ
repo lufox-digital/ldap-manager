@@ -50,7 +50,7 @@ templ ComputersListV2(computers []ldap.Computer, ouFilter string, ous []string, 
 				</div>
 				<div class="list-page__head-controls">
 					if exportAllowed(ctx) {
-						@exportLink("/export/computers.csv", ComputersFilterQS(ouFilter), "computers")
+						@exportLink("/export/computers.csv", ComputersFilterQS(ouFilter), "computers", ComputerExportColumns)
 					}
 					@listGraphToggle("/computers", currentView, ComputersFilterQS(ouFilter))
 				</div>

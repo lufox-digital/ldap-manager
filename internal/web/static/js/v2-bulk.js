@@ -13,9 +13,10 @@
  *     on Active Directory, where it also sets `data-bulk-disable` (issue
  *     #796). Export only when it sets `data-bulk-export` to the server's
  *     request body limit (issue #755).
- *   - The "Export CSV" link of the list header ([data-export-link]): adds
- *     the typed text filter as "q" when activated, so the file holds the
- *     rows the list shows.
+ *   - The "Export CSV" link of the list header ([data-export-link]) and its
+ *     format and column picker ([data-export-options]): keeps the href
+ *     current with the typed text filter as "q", the chosen format and
+ *     the chosen columns, so the file holds the rows the list shows.
  *
  * The scope comes from `[data-bulk-scope]` on <main> (emitted by the list
  * templates). If no scope is declared we fall back to "users".
@@ -194,13 +195,42 @@
     if (el) el.textContent = text;
   }
 
-  // exportBody is the form body of the selection export: the CSRF token
-  // and one target_dn per selected DN.
+  // Media types of the export formats; a response must carry the one of
+  // the format asked for.
+  var EXPORT_TYPES = { csv: "text/csv", json: "application/json", ldif: "text/x-ldif" };
+
+  // exportChoice reads the export picker of the list header
+  // ([data-export-options]): the format, and the chosen column keys as
+  // the columns parameter. columns is "" while every column is checked,
+  // which is the server's default.
+  function exportChoice() {
+    var picker = document.querySelector("[data-export-options]");
+    var choice = { format: "csv", columns: "" };
+    if (!picker) return choice;
+    // The format comes from this fixed list, never from the DOM value
+    // itself, because it becomes part of the link's path.
+    var f = picker.querySelector("input[data-export-format]:checked");
+    var value = f ? f.value : "";
+    if (value === "json") choice.format = "json";
+    else if (value === "ldif") choice.format = "ldif";
+    var boxes = picker.querySelectorAll("input[data-export-column]");
+    var keys = [];
+    for (var i = 0; i < boxes.length; i++) {
+      if (boxes[i].checked) keys.push(boxes[i].value);
+    }
+    if (keys.length < boxes.length) choice.columns = keys.join(",");
+    return choice;
+  }
+
+  // exportBody is the form body of the selection export: the CSRF token,
+  // the chosen columns and one target_dn per selected DN.
   function exportBody() {
     var body = new URLSearchParams();
     var main = document.querySelector("main[data-bulk-scope]");
     var csrf = main ? main.getAttribute("data-csrf") : null;
     if (csrf) body.append("csrf_token", csrf);
+    var columns = exportChoice().columns;
+    if (columns) body.append("columns", columns);
     selected.forEach(function (dn) {
       body.append("target_dn", dn);
     });
@@ -218,7 +248,8 @@
     btn.disabled = tooLarge;
     if (tooLarge) {
       setStatus(
-        "Too many entries selected to export. Use \u201cExport CSV\u201d at the top of the page to export the filtered list instead."
+        "Too many entries selected to export. Use \u201cExport " + exportChoice().format.toUpperCase() +
+          "\u201d at the top of the page to export the filtered list instead."
       );
     } else {
       setStatus("");
@@ -234,28 +265,30 @@
     // The selection can change while the request is pending; the status
     // counts the entries that were sent.
     var sent = selected.size;
+    var format = exportChoice().format;
     setStatus("Exporting\u2026");
-    fetch("/export/" + scope + ".csv", {
+    fetch("/export/" + scope + "." + format, {
       method: "POST",
       body: exportBody(),
       credentials: "same-origin",
-      headers: { Accept: "text/csv" },
+      headers: { Accept: EXPORT_TYPES[format] },
     })
       .then(function (res) {
         var type = res.headers.get("Content-Type") || "";
-        if (!res.ok || type.indexOf("text/csv") !== 0) {
+        if (!res.ok || type.indexOf(EXPORT_TYPES[format]) !== 0) {
           throw new Error("HTTP " + res.status);
         }
         var omitted = parseInt(res.headers.get("X-Export-Omitted") || "0", 10) || 0;
+        var skipped = parseInt(res.headers.get("X-Export-Skipped") || "0", 10) || 0;
         return res.blob().then(function (blob) {
-          return { blob: blob, omitted: omitted };
+          return { blob: blob, omitted: omitted, skipped: skipped };
         });
       })
       .then(function (r) {
         var url = URL.createObjectURL(r.blob);
         var a = document.createElement("a");
         a.href = url;
-        a.download = scope + ".csv";
+        a.download = scope + "." + format;
         a.hidden = true;
         document.body.appendChild(a);
         a.click();
@@ -263,7 +296,7 @@
         setTimeout(function () {
           URL.revokeObjectURL(url);
         }, 1000);
-        var exported = sent - r.omitted;
+        var exported = sent - r.omitted - r.skipped;
         var msg =
           "Exported " + exported + " " + (exported === 1 ? noun : noun + "s") + ".";
         if (r.omitted > 0) {
@@ -272,6 +305,12 @@
             " left out: " + (r.omitted === 1 ? "it no longer exists" : "they no longer exist") +
             " or your account may not read " + (r.omitted === 1 ? "it" : "them") + ".";
         }
+        if (r.skipped > 0) {
+          msg +=
+            " " + r.skipped + " selected " + (r.skipped === 1 ? "entry" : "entries") +
+            " had no value in the chosen columns and " + (r.skipped === 1 ? "is" : "are") +
+            " not in the file.";
+        }
         setStatus(msg);
       })
       .catch(function (err) {
@@ -279,8 +318,9 @@
       });
   }
 
-  // The filter export link carries the list's filters in its href, and
-  // the typed text filter as "q". The href follows the filter input on
+  // The filter export link carries the list's filters in its href, the
+  // typed text filter as "q", and the picker's format (the extension)
+  // and columns. The href follows the filter input and the picker on
   // every change, so a middle click, "Open in new tab", "Copy link" and
   // dragging get the same file as a click. Escape clears the input
   // without an input event (v2-search-filter.js), so keydown is watched
@@ -288,16 +328,37 @@
   function syncExportLinks() {
     var input = document.querySelector("[data-search-input]");
     var q = input ? input.value.trim() : "";
+    var choice = exportChoice();
     var links = document.querySelectorAll("a[data-export-link]");
     for (var i = 0; i < links.length; i++) {
       var url = new URL(links[i].href, window.location.href);
+      url.pathname = url.pathname.replace(/\.(csv|json|ldif)$/, "." + choice.format);
       if (q) {
         url.searchParams.set("q", q);
       } else {
         url.searchParams.delete("q");
       }
+      if (choice.columns) {
+        url.searchParams.set("columns", choice.columns);
+      } else {
+        url.searchParams.delete("columns");
+      }
       links[i].href = url.pathname + url.search;
+      links[i].textContent = "Export " + choice.format.toUpperCase();
     }
+  }
+
+  // onExportChoice follows a change in the picker. The last checked
+  // column cannot be unchecked: a file without columns has no use.
+  function onExportChoice(ev) {
+    var t = ev.target;
+    if (!t || !t.matches || !t.matches("input[data-export-format], input[data-export-column]")) return;
+    if (t.matches("input[data-export-column]") && !t.checked &&
+        !document.querySelector("input[data-export-column]:checked")) {
+      t.checked = true;
+    }
+    syncExportLinks();
+    syncExportAction();
   }
 
   function onSearchInput(ev) {
@@ -306,6 +367,33 @@
     syncExportLinks();
   }
 
+  // Escape closes the open picker and puts focus back on its summary.
+  function onExportPickerKey(ev) {
+    if (ev.key !== "Escape" || !ev.target || !ev.target.closest) return;
+    var picker = ev.target.closest("[data-export-options][open]");
+    if (!picker) return;
+    picker.removeAttribute("open");
+    var summary = picker.querySelector("summary");
+    if (summary) summary.focus();
+  }
+
+  // fitExportPanel limits the open picker's panel to the space below it.
+  // The list shell does not scroll the page (overflow: hidden on html and
+  // body), so a panel taller than that space scrolls on its own instead.
+  function fitExportPanel() {
+    var pickers = document.querySelectorAll("[data-export-options][open]");
+    for (var i = 0; i < pickers.length; i++) {
+      var panel = pickers[i].querySelector(".list-page__export-panel");
+      if (!panel) continue;
+      var room = window.innerHeight - panel.getBoundingClientRect().top - 8;
+      panel.style.maxHeight = Math.max(room, 96) + "px";
+    }
+  }
+
+  document.addEventListener("toggle", fitExportPanel, true);
+  window.addEventListener("resize", fitExportPanel);
+  document.addEventListener("change", onExportChoice);
+  document.addEventListener("keydown", onExportPickerKey);
   document.addEventListener("input", onSearchInput);
   document.addEventListener("keydown", onSearchInput);
   document.addEventListener("DOMContentLoaded", syncExportLinks);

@@ -57,7 +57,7 @@ templ UsersListV2(users []ldap.User, showDisabled bool, ouFilter string, lastLog
 				</div>
 				<div class="list-page__head-controls">
 					if exportAllowed(ctx) {
-						@exportLink("/export/users.csv", UsersFilterQS(showDisabled, ouFilter, lastLogon, memberOfDN), "users")
+						@exportLink("/export/users.csv", UsersFilterQS(showDisabled, ouFilter, lastLogon, memberOfDN), "users", UserExportColumns)
 					}
 					@listGraphToggle("/users", currentView, UsersFilterQS(showDisabled, ouFilter, lastLogon, memberOfDN))
 				</div>

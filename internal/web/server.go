@@ -49,7 +49,7 @@ type App struct {
 	directoryLoader directoryLoader
 	adminGroupDN    string // Group whose members may see the password-expiry roster (empty => adminCount only)
 	readOnlyMode    bool
-	exportDisabled  bool // DISABLE_EXPORT: the list pages offer no CSV export
+	exportDisabled  bool // DISABLE_EXPORT: the list pages offer no export
 
 	// adminCheck resolves whether a viewer DN is an admin. Nil in production,
 	// where isAdmin is used. Tests inject it to exercise the admit path and

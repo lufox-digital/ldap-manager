@@ -51,13 +51,13 @@ Set `LDAP_READ_ONLY_MODE=true` or pass `--read-only-mode` to disable LDAP writes
 users with write access in the directory. The default is `false`.
 
 The app hides LDAP write controls and rejects requests to its LDAP write routes with HTTP 403. Sign-in, browsing,
-searching, personal pins and the CSV export stay available; the list pages keep their row selection, with export as
+searching, personal pins and the export stay available; the list pages keep their row selection, with export as
 its only action. This setting works with either service-account configuration.
 
-### CSV Export
+### Export
 
-Every signed-in user can download the users, groups, and computers lists as CSV. Set `DISABLE_EXPORT=true` or pass
-`--disable-export` to turn the export off; the default is `false`. When it is off, the list pages show no export
+Every signed-in user can download the users, groups, and computers lists as CSV, JSON or LDIF. Set `DISABLE_EXPORT=true`
+or pass `--disable-export` to turn the export off; the default is `false`. When it is off, the list pages show no export
 controls and the export routes answer HTTP 403.
 
 The export reads the signed-in user's own directory view, like every page, so the file never holds an entry or a group
@@ -65,26 +65,49 @@ membership that user cannot read. Two controls produce a file:
 
 - **Export CSV** in the header of the list view downloads the rows the list shows: its filters and the text typed into
   the filter field. Its address is `/export/users.csv`, `/export/groups.csv` or `/export/computers.csv` with the
-  list's query parameters, plus `q` for the typed text.
-- **Export selected** in the selection bar downloads the selected rows. Selected entries that no longer exist or that
-  the user may not read are left out, and the bar says how many. A selection must fit the server's 4 KiB request
-  limit, which holds a few dozen entries depending on the length of their DNs; for more, the bar points to the filter
-  export.
+  list's query parameters, plus `q` for the typed text. **Options** beside it chooses the format (CSV, JSON or LDIF;
+  the link's label and address follow, as `.json` or `.ldif` in place of `.csv`) and the columns, all checked by
+  default. A column choice is sent as `columns` with the column keys listed below, separated by commas; a key the list
+  has no column for is refused with HTTP 400.
+- **Export selected** in the selection bar downloads the selected rows, in the format and with the columns chosen under
+  **Options**. Selected entries that no longer exist or that the user may not read are left out, and the bar says how
+  many. A selection must fit the server's 4 KiB request limit, which holds a few dozen entries depending on the length
+  of their DNs; for more, the bar points to the filter export.
 
-The columns are fixed. Users: name, username, display name, email, title, department, description, enabled, last
-logon (UTC, RFC 3339), member of, DN. Groups: name, description, member count, member of, DN. Computers: name, account
-name, DNS host name, operating system, OS version, description, enabled, last logon, member of, DN. Group DNs in
-"member of" are separated by `;`. The file is UTF-8 with a byte order mark, and every field is quoted. Text that starts
-with `=`, `+`, `-`, `@`, a tab or a line break, after any spaces and double quotes, gets an apostrophe right before that
-character so that spreadsheets show it as text. This applies in every column, at the start of a cell and after a `;` or
-a line break inside it: a spreadsheet whose list separator is `;` (Excel in a German locale) may split the file at every
-`;` and line break, inside quotes too, so text after either can become a cell of its own. A comma is left alone, because
-a spreadsheet that splits at commas keeps a quoted field whole; `50,-` and a DN with an escaped comma stay exact. The
-cost: a value or DN that holds a `;` or a line break followed by such a character (`cn=a\;=b,...`) is exported with the
-apostrophe and no longer matches the directory character for character.
+The columns, with their keys: Users: name (`cn`), username (`username`: `sAMAccountName` on Active Directory, `uid` or
+else `cn` on other servers), display name (`displayName`), email (`mail`), title (`title`), department (`department`),
+description (`description`), enabled (`enabled`), last logon (`lastLogon`, UTC, RFC 3339), member of (`memberOf`), DN
+(`dn`). Groups: name, description, member count (`memberCount`), member of, DN. Computers: name, account name
+(`accountName`: `sAMAccountName` on Active Directory, else `cn`), DNS host name (`dNSHostName`), operating system
+(`operatingSystem`), OS version (`operatingSystemVersion`), description, enabled, last logon, member of, DN. "Member of"
+lists the groups whose `memberOf` value or member list names the entry, limited to groups the user can read. The member
+DNs of a group are not exported, because the list can name entries the user may not read.
 
-Each export writes one log line at info level with the user's DN, the list type, the row count, the number of left-out
-entries and the names of the filters used. It records no filter values and no exported data.
+**CSV.** Group DNs in "member of" are separated by `;`. The file is UTF-8 with a byte order mark, and every field is
+quoted. Text that starts with `=`, `+`, `-`, `@`, a tab or a line break, after any spaces and double quotes, gets an
+apostrophe right before that character so that spreadsheets show it as text. This applies in every column, at the start
+of a cell and after a `;` or a line break inside it: a spreadsheet whose list separator is `;` (Excel in a German
+locale) may split the file at every `;` and line break, inside quotes too, so text after either can become a cell of its
+own. A comma is left alone, because a spreadsheet that splits at commas keeps a quoted field whole; `50,-` and a DN with
+an escaped comma stay exact. The cost: a value or DN that holds a `;` or a line break followed by such a character
+(`cn=a\;=b,...`) is exported with the apostrophe and no longer matches the directory character for character.
+
+**JSON.** An array with one object per entry, in list order, with the chosen column keys. `memberOf` is an array,
+`enabled` is true or false, `lastLogon` is RFC 3339 or null, `memberCount` is a number; the other values are strings.
+Values are not changed for spreadsheets: there is no CSV apostrophe.
+
+**LDIF.** One content record per entry (RFC 2849) with the `dn` and the chosen columns that are directory attributes,
+under their LDAP names; empty values are left out. The DN and the name (`cn`) are always there, chosen or not, so that
+every record has an attribute; an entry without even a name gets no record, and "Export selected" says how many were
+left out that way. A value that is not plain printable ASCII, or that starts with a space, `:` or `<`, or ends with a
+space, is written base64-encoded (`attribute:: ...`), the DN included. The username and account name (no single
+attribute on every server) and the derived columns (enabled, last logon, member count) are not in the file. It is a
+report for tools that read LDIF, not a copy of the entries: it holds no `objectClass` and no group members, so `ldapadd`
+cannot recreate the entries from it.
+
+Each export writes one log line at info level with the format, the chosen column keys, the user's DN, the list type, the
+row count, the number of left-out entries and the names of the filters used. It records no filter values and no exported
+data.
 
 ### LDAP Server URI Format
 
