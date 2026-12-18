@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unsafe"
 
 	goldap "github.com/go-ldap/ldap/v3"
 	ldap "github.com/netresearch/simple-ldap-go"
@@ -780,4 +781,75 @@ func TestUserPage_LateRejectionNoteExpiresWithTheSessionLifetime(t *testing.T) {
 	require.Eventually(t, func() bool { return noteCount(app) == 1 }, 2*time.Second, 10*time.Millisecond)
 	assert.Eventually(t, func() bool { return noteCount(app) == 0 }, 3*time.Second, 20*time.Millisecond,
 		"the note outlived the session lifetime")
+}
+
+// Fiber reuses request buffers, so a string taken from the request must be
+// copied before the worker outlives the handler with it.
+func TestAccountSecurityFor_WorkerKeepsACopyOfTheRequestStrings(t *testing.T) {
+	app, cookies := securityApp(t, false, nil)
+	app.securityClient = nil
+	app.securityTimeout = 100 * time.Millisecond
+
+	f := newFakeSecurityClient()
+	f.put(fxAliceDN, map[string][]string{"badPwdCount": {"1"}})
+
+	release := make(chan struct{})
+	app.securityDial = func(_, _ string) (securityClient, func(), error) {
+		<-release
+
+		return f, func() {}, nil
+	}
+
+	buf := []byte(fxAliceDN)
+	probe := fiber.New()
+	probe.Get("/aliased", func(c fiber.Ctx) error {
+		// a string that aliases a buffer, as c.Params does
+		vm := app.accountSecurityFor(c, unsafe.String(&buf[0], len(buf))) //nolint:gosec // simulates a request buffer
+
+		return c.SendString(vm.Note)
+	})
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/aliased", http.NoBody)
+	for _, ck := range cookies {
+		req.AddCookie(ck)
+	}
+
+	resp, err := probe.Test(req)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	require.NoError(t, resp.Body.Close())
+
+	for i := range buf {
+		buf[i] = 'x' // Fiber reuses the buffer for the next request
+	}
+
+	close(release)
+
+	require.Eventually(t, func() bool {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+
+		return len(f.requests) > 0
+	}, 2*time.Second, 10*time.Millisecond)
+
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	assert.Equal(t, fxAliceDN, f.requests[0].BaseDN)
+}
+
+// An older timer must not remove the note of a later rejection of the same
+// session.
+func TestNoteRejectedSession_OlderTimerKeepsTheNewerNote(t *testing.T) {
+	app, _ := securityApp(t, false, nil)
+	app.sessionLifetime = 200 * time.Millisecond
+
+	app.noteRejectedSession("sid")
+	time.Sleep(120 * time.Millisecond)
+	app.noteRejectedSession("sid")     // expires at about 320 ms
+	time.Sleep(150 * time.Millisecond) // the first timer fired at 200 ms
+
+	assert.True(t, app.sessionRejected("sid"), "the first timer removed the newer note")
+
+	assert.Eventually(t, func() bool { return !app.sessionRejected("sid") }, 2*time.Second, 10*time.Millisecond,
+		"the newer note still expires")
 }

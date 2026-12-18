@@ -638,6 +638,15 @@ func TestAccountSecurityPpolicy_Expiry(t *testing.T) {
 		assert.Contains(t, row.Detail, "cannot read")
 	})
 
+	t.Run("an empty pwdMaxAge is no number and reads unknown", func(t *testing.T) {
+		empty := lockingPolicy("3600")
+		empty["pwdMaxAge"] = []string{""}
+
+		row := rowOf(t, buildPpolicy(t, policyClient(user(), empty)), labelExpires)
+		assert.Equal(t, "Unknown", row.Value)
+		assert.Contains(t, row.Detail, "pwdMaxAge")
+	})
+
 	t.Run("an unreadable policy reads unknown", func(t *testing.T) {
 		assert.Equal(t, "Unknown", rowOf(t, buildPpolicy(t, policyClient(user(), nil)), labelExpires).Value)
 	})

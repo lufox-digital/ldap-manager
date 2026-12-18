@@ -40,7 +40,7 @@ const fileTimeEpochSeconds = 11644473600
 // back only when they are named.
 var (
 	adSecurityAttrs = []string{
-		"msDS-User-Account-Control-Computed", "lockoutTime", "badPwdCount", "badPasswordTime",
+		adComputedAttr, "lockoutTime", "badPwdCount", "badPasswordTime",
 		"pwdLastSet", "msDS-UserPasswordExpiryTimeComputed",
 	}
 	ppolicyUserAttrs = []string{
@@ -58,6 +58,11 @@ const (
 	labelMustChange    = "Password change required"
 	labelExpires       = "Password expires"
 	securityTimeLayout = "2006-01-02 15:04 UTC"
+
+	adComputedAttr    = "msDS-User-Account-Control-Computed"
+	msgNoAnswer       = "The directory did not answer in time."
+	msgSignInUnusable = "Your sign-in could not be used to read the directory just now."
+	lockedSincePrefix = "Locked since "
 )
 
 // securityClient is the part of an LDAP client the section needs: reading one
@@ -77,6 +82,10 @@ type securityClient interface {
 // Unknown rows and the rest of the page renders; the goroutine closes its
 // client when it ends.
 func (a *App) accountSecurityFor(c fiber.Ctx, userDN string) *templates.AccountSecurityVM {
+	// Fiber reuses request buffers: what the worker goroutine outlives the
+	// handler with must be a copy.
+	userDN = strings.Clone(userDN)
+
 	if !dnUnderBase(userDN, a.ldapConfig.BaseDN) {
 		return unknownSecurity("This entry lies outside the directory base this application reads.")
 	}
@@ -85,17 +94,17 @@ func (a *App) accountSecurityFor(c fiber.Ctx, userDN string) *templates.AccountS
 	if err != nil {
 		log.Warn().Err(err).Msg("account security: session error")
 
-		return unknownSecurity("Your sign-in could not be used to read the directory just now.")
+		return unknownSecurity(msgSignInUnusable)
 	}
 
 	defer sess.Release()
 
 	dn, _ := sess.Get("dn").(string)
 	password, _ := sess.Get("password").(string)
-	sessionID := sess.ID()
+	sessionID := strings.Clone(sess.ID())
 
 	if dn == "" || password == "" {
-		return unknownSecurity("Your sign-in could not be used to read the directory just now.")
+		return unknownSecurity(msgSignInUnusable)
 	}
 
 	timeout := a.securityTimeout
@@ -139,7 +148,7 @@ func (a *App) accountSecurityFor(c fiber.Ctx, userDN string) *templates.AccountS
 	case <-ctx.Done():
 		// A rejection that arrives after the request ended cannot touch the
 		// session safely; the worker notes it and the next request ends it.
-		return unknownSecurity("The directory did not answer in time.")
+		return unknownSecurity(msgNoAnswer)
 	}
 }
 
@@ -290,7 +299,7 @@ func (a *App) readAccountSecurity(ctx context.Context, sessionID, dn, password, 
 	}
 
 	if ctx.Err() != nil {
-		return securityRead{vm: unknownSecurity("The directory did not answer in time.")}
+		return securityRead{vm: unknownSecurity(msgNoAnswer)}
 	}
 
 	client, release := a.securityClient, func() {
@@ -321,7 +330,7 @@ func (a *App) readAccountSecurity(ctx context.Context, sessionID, dn, password, 
 			log.Warn().Err(err).Msg("account security: no user-bound client")
 
 			return securityRead{
-				vm:       unknownSecurity("Your sign-in could not be used to read the directory just now."),
+				vm:       unknownSecurity(msgSignInUnusable),
 				rejected: isRejectedCredentials(err),
 			}
 		}
@@ -375,14 +384,17 @@ func (w *rejectionWatch) PasswordExpiryFor(ctx context.Context, user *ldap.User)
 // credentials. It is dropped after the session lifetime if the session never
 // returns.
 func (a *App) noteRejectedSession(id string) {
-	a.rejectedSessions.Store(id, struct{}{})
+	// The timer removes only the note it belongs to: a later rejection of the
+	// same session stores a new token, which an older timer leaves alone.
+	token := new(int)
+	a.rejectedSessions.Store(id, token)
 
 	lifetime := a.sessionLifetime
 	if lifetime <= 0 {
 		lifetime = time.Hour
 	}
 
-	time.AfterFunc(lifetime, func() { a.rejectedSessions.Delete(id) })
+	time.AfterFunc(lifetime, func() { a.rejectedSessions.CompareAndDelete(id, token) })
 }
 
 // forgetRejectedSession drops the note of a session that is gone. A request
@@ -394,7 +406,12 @@ func (a *App) forgetRejectedSession(id string) {
 		grace = accountSecurityTimeout
 	}
 
-	time.AfterFunc(grace+250*time.Millisecond, func() { a.rejectedSessions.Delete(id) })
+	token, found := a.rejectedSessions.Load(id)
+	if !found {
+		return
+	}
+
+	time.AfterFunc(grace+250*time.Millisecond, func() { a.rejectedSessions.CompareAndDelete(id, token) })
 }
 
 // sessionRejected reports whether session id carries a note. The note stays
@@ -446,7 +463,7 @@ func readFailureReason(err error) string {
 	case errors.Is(err, errEntryNotVisible):
 		return "Your account cannot read this entry's security attributes."
 	case errors.Is(err, context.DeadlineExceeded):
-		return "The directory did not answer in time."
+		return msgNoAnswer
 	default:
 		return "The directory could not be read just now."
 	}
@@ -516,7 +533,7 @@ func activeDirectorySecurity(
 }
 
 func adLockedRow(entry *goldap.Entry) templates.AccountSecurityRow {
-	const attr = "msDS-User-Account-Control-Computed"
+	const attr = adComputedAttr
 
 	if !hasValue(entry, attr) {
 		return unknownRow(labelLocked, "The lock state is not readable with your account.")
@@ -533,7 +550,7 @@ func adLockedRow(entry *goldap.Entry) templates.AccountSecurityRow {
 
 	row := templates.AccountSecurityRow{Label: labelLocked, Value: "Yes", Level: templates.SecurityAlert}
 	if at, ok := fileTimeToTime(entry.GetEqualFoldAttributeValue("lockoutTime")); ok {
-		row.Detail = "Locked since " + formatSecurityTime(at) + "."
+		row.Detail = lockedSincePrefix + formatSecurityTime(at) + "."
 	}
 
 	return row
@@ -595,7 +612,7 @@ func adPasswordRows(entry *goldap.Entry) (changed, required templates.AccountSec
 const adExpiredBit = 0x800000
 
 func adMustChangeRow(entry *goldap.Entry) templates.AccountSecurityRow {
-	const attr = "msDS-User-Account-Control-Computed"
+	const attr = adComputedAttr
 
 	if !hasValue(entry, attr) {
 		return unknownRow(labelMustChange, "The computed account state is not readable with your account.")
@@ -721,7 +738,8 @@ func readPpolicy(ctx context.Context, client securityClient, policyDN string) (p
 		mustChange:    strings.ToUpper(entry.GetEqualFoldAttributeValue("pwdMustChange")),
 	}
 
-	if raw := entry.GetEqualFoldAttributeValue("pwdMaxAge"); raw != "" {
+	// An empty value is no integer (INTEGER syntax), so it is unreadable, not 0.
+	if raw := entry.GetEqualFoldAttributeValue("pwdMaxAge"); policy.maxAgeVisible {
 		var ok bool
 		if policy.maxAge, ok = policySeconds(raw); !ok {
 			policy.maxAgeVisible = false
@@ -923,32 +941,14 @@ func ppolicyLockedRow(
 	}
 
 	raw := entry.GetEqualFoldAttributeValue("pwdAccountLockedTime")
-	recorded := ""
 
-	if raw != "" {
-		at, permanent, ok := parsePpolicyTime(raw)
-		if !ok {
-			return unknownRow(labelLocked, "A lock is recorded, but its time cannot be read.")
-		}
-
-		recorded = "recorded as permanent (time 0)"
-		if !permanent {
-			recorded = "recorded at " + formatSecurityTime(at)
-		}
+	recorded, unreadable := recordedLock(raw)
+	if unreadable {
+		return unknownRow(labelLocked, "A lock is recorded, but its time cannot be read.")
 	}
 
 	if policy == nil || policy.lockoutWhy != "" {
-		why := policyWhy
-		if policy != nil {
-			why = policy.lockoutWhy
-		}
-
-		known := ""
-		if recorded != "" {
-			known = "A lock is " + recorded + ". "
-		}
-
-		return unknownRow(labelLocked, known+"Whether the account is locked depends on the password policy. "+why)
+		return policyUnknownLockRow(recorded, policy, policyWhy)
 	}
 
 	if !policy.lockout {
@@ -979,6 +979,41 @@ func ppolicyLockedRow(
 	return row
 }
 
+// recordedLock words the lock stamp for the details; unreadable is set when it
+// is there but cannot be parsed.
+func recordedLock(raw string) (recorded string, unreadable bool) {
+	if raw == "" {
+		return "", false
+	}
+
+	at, permanent, ok := parsePpolicyTime(raw)
+
+	switch {
+	case !ok:
+		return "", true
+	case permanent:
+		return "recorded as permanent (time 0)", false
+	default:
+		return "recorded at " + formatSecurityTime(at), false
+	}
+}
+
+// policyUnknownLockRow is the lock row where the policy that decides is
+// unreadable; it names the stamp when there is one.
+func policyUnknownLockRow(recorded string, policy *ppolicyPolicy, policyWhy string) templates.AccountSecurityRow {
+	why := policyWhy
+	if policy != nil {
+		why = policy.lockoutWhy
+	}
+
+	known := ""
+	if recorded != "" {
+		known = "A lock is " + recorded + ". "
+	}
+
+	return unknownRow(labelLocked, known+"Whether the account is locked depends on the password policy. "+why)
+}
+
 // lockStampRow evaluates the pwdAccountLockedTime check of account_locked().
 func lockStampRow(raw string, policy *ppolicyPolicy, now time.Time) templates.AccountSecurityRow {
 	at, permanent, _ := parsePpolicyTime(raw)
@@ -989,9 +1024,9 @@ func lockStampRow(raw string, policy *ppolicyPolicy, now time.Time) templates.Ac
 	case now.Before(at):
 		return lockedNo("No", "A lock starts at "+formatSecurityTime(at)+".")
 	case policy.lockoutDuration == 0:
-		return lockedYes("Locked since " + formatSecurityTime(at) + ", until an administrator removes the lock.")
+		return lockedYes(lockedSincePrefix + formatSecurityTime(at) + ", until an administrator removes the lock.")
 	case now.Before(at.Add(policy.lockoutDuration)):
-		return lockedYes("Locked since " + formatSecurityTime(at) + ". It ends by itself at " +
+		return lockedYes(lockedSincePrefix + formatSecurityTime(at) + ". It ends by itself at " +
 			formatSecurityTime(at.Add(policy.lockoutDuration)) + ".")
 	default:
 		return lockedNo("No", "The lock from "+formatSecurityTime(at)+" ended at "+

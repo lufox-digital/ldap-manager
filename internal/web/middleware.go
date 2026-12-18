@@ -19,6 +19,20 @@ func (a *App) RequireAuth() fiber.Handler { return a.requireAuth(true) }
 // does not read it and must not wait for its (re)load.
 func (a *App) requireSession() fiber.Handler { return a.requireAuth(false) }
 
+// checkViewer refuses a session whose credentials the directory rejected and,
+// unless the route needs only the session, loads the viewer snapshot.
+func (a *App) checkViewer(c fiber.Ctx, sess *session.Session, userDN, password string, loadDirectory bool) error {
+	if a.sessionRejected(sess.ID()) {
+		return fiber.NewError(fiber.StatusUnauthorized, "LDAP credentials rejected, please re-login")
+	}
+
+	if !loadDirectory {
+		return nil
+	}
+
+	return a.attachViewerDirectory(c, userDN, password)
+}
+
 func (a *App) requireAuth(loadDirectory bool) fiber.Handler {
 	return func(c fiber.Ctx) error {
 		sess, err := a.sessionStore.Get(c)
@@ -56,15 +70,8 @@ func (a *App) requireAuth(loadDirectory bool) fiber.Handler {
 		// does not bind with a stale password on every request and lock the
 		// account out.
 		password, _ := sess.Get("password").(string)
-		if a.sessionRejected(sess.ID()) {
-			return a.failViewerDirectory(c, sess, userDN,
-				fiber.NewError(fiber.StatusUnauthorized, "LDAP credentials rejected, please re-login"))
-		}
-
-		if loadDirectory {
-			if err := a.attachViewerDirectory(c, userDN, password); err != nil {
-				return a.failViewerDirectory(c, sess, userDN, err)
-			}
+		if err := a.checkViewer(c, sess, userDN, password, loadDirectory); err != nil {
+			return a.failViewerDirectory(c, sess, userDN, err)
 		}
 
 		log.Debug().
