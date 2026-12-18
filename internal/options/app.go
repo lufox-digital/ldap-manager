@@ -27,6 +27,7 @@ type Opts struct {
 	ReadonlyPassword string
 	ReadOnlyMode     bool // Disables directory writes throughout the web app.
 	DisableExport    bool // Removes the export of the list pages and its routes.
+	ExportMaxEntries int  // Refuses an export of more entries; 0 means no cap.
 
 	// AdminGroupDN gates the password-expiry roster. A viewer is treated as an
 	// admin when they are a member of this group OR carry AD's adminCount=1.
@@ -130,6 +131,25 @@ func (e ValidationError) Error() string {
 }
 
 // validateRequired checks if a required value is provided.
+// validateRequiredFields checks the options Parse requires: the server and
+// the base DN, and the session path when sessions are persisted.
+// readonly-user and readonly-password are optional. When not configured,
+// the app uses per-user LDAP credentials and the background cache is
+// disabled.
+func validateRequiredFields(server, baseDN *string, persistSessions bool, sessionPath *string) error {
+	if err := validateRequired("ldap-server", server); err != nil {
+		return err
+	}
+	if err := validateRequired("base-dn", baseDN); err != nil {
+		return err
+	}
+	if persistSessions {
+		return validateRequired("session-path", sessionPath)
+	}
+
+	return nil
+}
+
 func validateRequired(name string, value *string) error {
 	if *value == "" {
 		return ValidationError{Field: name, Message: "this option is required"}
@@ -356,6 +376,10 @@ func Parse() (*Opts, error) {
 	if err != nil {
 		return nil, err
 	}
+	exportMaxEntries, err := envIntOrDefault("EXPORT_MAX_ENTRIES", 0)
+	if err != nil {
+		return nil, err
+	}
 
 	persistSessions, err := envBoolOrDefault("PERSIST_SESSIONS", false)
 	if err != nil {
@@ -429,6 +453,8 @@ func Parse() (*Opts, error) {
 		fReadOnlyMode  = flag.Bool("read-only-mode", readOnlyMode, "Disable all LDAP write operations in the web app.")
 		fDisableExport = flag.Bool("disable-export", disableExport,
 			"Turn off the export of the user, group and computer lists.")
+		fExportMaxEntries = flag.Int("export-max-entries", exportMaxEntries,
+			"Refuse an export of more entries than this. 0 means no cap.")
 		fAdminGroup = flag.String("admin-group", envStringOrDefault("LDAP_ADMIN_GROUP", ""),
 			"DN of the group whose members may view the password-expiry roster. "+
 				"Members of this group, or accounts with AD adminCount=1, are admins. "+
@@ -505,21 +531,12 @@ func Parse() (*Opts, error) {
 		return nil, ValidationError{Field: "log-level", Message: err.Error()}
 	}
 
-	// Validate required fields
-	if err := validateRequired("ldap-server", fLdapServer); err != nil {
-		return nil, err
+	if *fExportMaxEntries < 0 {
+		return nil, ValidationError{Field: "export-max-entries", Message: "must be 0 (no cap) or more"}
 	}
-	if err := validateRequired("base-dn", fBaseDN); err != nil {
-		return nil, err
-	}
-	// readonly-user and readonly-password are optional.
-	// When not configured, the app uses per-user LDAP credentials
-	// and the background cache is disabled.
 
-	if *fPersistSessions {
-		if err := validateRequired("session-path", fSessionPath); err != nil {
-			return nil, err
-		}
+	if err := validateRequiredFields(fLdapServer, fBaseDN, *fPersistSessions, fSessionPath); err != nil {
+		return nil, err
 	}
 
 	trustedProxies, err := parseTrustedProxies(*fTrustedProxies)
@@ -576,6 +593,7 @@ func Parse() (*Opts, error) {
 		ReadonlyPassword: *fReadonlyPassword,
 		ReadOnlyMode:     *fReadOnlyMode,
 		DisableExport:    *fDisableExport,
+		ExportMaxEntries: *fExportMaxEntries,
 		AdminGroupDN:     *fAdminGroup,
 
 		PersistSessions: *fPersistSessions,

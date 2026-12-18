@@ -135,29 +135,30 @@ Three settings have to agree, or logins fail with a CSRF error:
 All options can be set via environment variables, a `.env` file, or command-line flags. Run `./ldap-manager --help` for
 the full list.
 
-| Environment Variable     | Flag                  | Default                             | Description                                                |
-| ------------------------ | --------------------- | ----------------------------------- | ---------------------------------------------------------- |
-| `LDAP_SERVER`            | `--ldap-server`       | (required)                          | LDAP URI (`ldap://` or `ldaps://`)                         |
-| `LDAP_BASE_DN`           | `--base-dn`           | (required)                          | Base DN for LDAP searches                                  |
-| `LDAP_IS_AD`             | `--active-directory`  | `false`                             | Enable Active Directory mode                               |
-| `LDAP_READONLY_USER`     | `--readonly-user`     |                                     | Service account DN for background cache                    |
-| `LDAP_READ_ONLY_MODE`    | `--read-only-mode`    | `false`                             | Disable all LDAP writes through the web app                |
-| `DISABLE_EXPORT`         | `--disable-export`    | `false`                             | Turn off the export of the list pages                      |
-| `LDAP_READONLY_PASSWORD` | `--readonly-password` |                                     | Service account password                                   |
-| `LDAP_ADMIN_GROUP`       | `--admin-group`       |                                     | Group DN whose members may view the password-expiry roster |
-| `LDAP_TLS_SKIP_VERIFY`   | `--tls-skip-verify`   | `false`                             | Skip TLS certificate verification                          |
-| `LDAP_TLS_MIN_VERSION`   | `--tls-min-version`   | `1.2`                               | Minimum TLS version for LDAPS (`1.0` to `1.3`)             |
-| `LDAP_TLS_MAX_VERSION`   | `--tls-max-version`   | highest supported                   | Maximum TLS version for LDAPS (`1.0` to `1.3`)             |
-| `LDAP_TLS_CIPHER_SUITES` | `--tls-cipher-suites` | Go defaults                         | TLS 1.0 to 1.2 cipher suites, comma-separated IANA names   |
-| `LDAP_TLS_CA_FILE`       | `--tls-ca-file`       |                                     | PEM CA file, trusted in addition to the system store       |
-| `LDAP_TLS_SERVER_NAME`   | `--tls-server-name`   | host of `LDAP_SERVER`               | Host name for SNI and certificate verification             |
-| `PORT`                   |                       | `3000`                              | HTTP listen port                                           |
-| `COOKIE_SECURE`          | `--cookie-secure`     | `true`                              | Require HTTPS for cookies                                  |
-| `TRUSTED_PROXIES`        | `--trusted-proxies`   | `127.0.0.0/8,::1/128,172.16.0.0/12` | Peers whose `X-Forwarded-*` headers are believed           |
-| `PERSIST_SESSIONS`       | `--persist-sessions`  | `false`                             | Persist sessions to BoltDB                                 |
-| `SESSION_DURATION`       | `--session-duration`  | `30m`                               | Session lifetime                                           |
-| `LOG_LEVEL`              | `--log-level`         | `info`                              | Log level (trace, debug, info, warn, error)                |
-| `UI_BRAND`               | `--ui-brand`          | `default`                           | Look of the web UI: `default` or `lufox` (see below)       |
+| Environment Variable     | Flag                   | Default                             | Description                                                |
+| ------------------------ | ---------------------- | ----------------------------------- | ---------------------------------------------------------- |
+| `LDAP_SERVER`            | `--ldap-server`        | (required)                          | LDAP URI (`ldap://` or `ldaps://`)                         |
+| `LDAP_BASE_DN`           | `--base-dn`            | (required)                          | Base DN for LDAP searches                                  |
+| `LDAP_IS_AD`             | `--active-directory`   | `false`                             | Enable Active Directory mode                               |
+| `LDAP_READONLY_USER`     | `--readonly-user`      |                                     | Service account DN for background cache                    |
+| `LDAP_READ_ONLY_MODE`    | `--read-only-mode`     | `false`                             | Disable all LDAP writes through the web app                |
+| `DISABLE_EXPORT`         | `--disable-export`     | `false`                             | Turn off the export of the list pages                      |
+| `EXPORT_MAX_ENTRIES`     | `--export-max-entries` | `0`                                 | Refuse an export of more entries (`0`: no cap)             |
+| `LDAP_READONLY_PASSWORD` | `--readonly-password`  |                                     | Service account password                                   |
+| `LDAP_ADMIN_GROUP`       | `--admin-group`        |                                     | Group DN whose members may view the password-expiry roster |
+| `LDAP_TLS_SKIP_VERIFY`   | `--tls-skip-verify`    | `false`                             | Skip TLS certificate verification                          |
+| `LDAP_TLS_MIN_VERSION`   | `--tls-min-version`    | `1.2`                               | Minimum TLS version for LDAPS (`1.0` to `1.3`)             |
+| `LDAP_TLS_MAX_VERSION`   | `--tls-max-version`    | highest supported                   | Maximum TLS version for LDAPS (`1.0` to `1.3`)             |
+| `LDAP_TLS_CIPHER_SUITES` | `--tls-cipher-suites`  | Go defaults                         | TLS 1.0 to 1.2 cipher suites, comma-separated IANA names   |
+| `LDAP_TLS_CA_FILE`       | `--tls-ca-file`        |                                     | PEM CA file, trusted in addition to the system store       |
+| `LDAP_TLS_SERVER_NAME`   | `--tls-server-name`    | host of `LDAP_SERVER`               | Host name for SNI and certificate verification             |
+| `PORT`                   |                        | `3000`                              | HTTP listen port                                           |
+| `COOKIE_SECURE`          | `--cookie-secure`      | `true`                              | Require HTTPS for cookies                                  |
+| `TRUSTED_PROXIES`        | `--trusted-proxies`    | `127.0.0.0/8,::1/128,172.16.0.0/12` | Peers whose `X-Forwarded-*` headers are believed           |
+| `PERSIST_SESSIONS`       | `--persist-sessions`   | `false`                             | Persist sessions to BoltDB                                 |
+| `SESSION_DURATION`       | `--session-duration`   | `30m`                               | Session lifetime                                           |
+| `LOG_LEVEL`              | `--log-level`          | `info`                              | Log level (trace, debug, info, warn, error)                |
+| `UI_BRAND`               | `--ui-brand`           | `default`                           | Look of the web UI: `default` or `lufox` (see below)       |
 
 The `LDAP_TLS_*` options apply to `ldaps://` connections; see
 [SSL/TLS for LDAPS](docs/user-guide/configuration.md#ssltls-for-ldaps).

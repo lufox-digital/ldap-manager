@@ -33,7 +33,7 @@ import (
 // (periodicCacheLogging, template-cache cleanup, rate-limiter cleanup) are
 // shut down when the test ends. This prevents goroutine leaks that could
 // cause flakes in -race mode across the test binary's lifetime.
-func newAppForCoverage(t *testing.T) (*App, string) {
+func newAppForCoverage(t *testing.T, adjust ...func(*options.Opts)) (*App, string) {
 	t.Helper()
 
 	tmp := t.TempDir()
@@ -61,6 +61,9 @@ func newAppForCoverage(t *testing.T) (*App, string) {
 		PoolHealthCheckInterval: 30 * time.Second,
 		PoolConnectionTimeout:   time.Second,
 		PoolAcquireTimeout:      time.Second,
+	}
+	for _, fn := range adjust {
+		fn(opts)
 	}
 
 	app, err := NewApp(opts)

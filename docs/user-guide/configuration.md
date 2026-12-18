@@ -60,6 +60,14 @@ Every signed-in user can download the users, groups, and computers lists as CSV,
 or pass `--disable-export` to turn the export off; the default is `false`. When it is off, the list pages show no export
 controls and the export routes answer HTTP 403.
 
+Set `EXPORT_MAX_ENTRIES` or pass `--export-max-entries` to cap how many entries one export may hold; the default `0`
+sets no cap, and a negative value stops the start. An export of more entries, from the list header or from a
+selection and in any format, is refused with HTTP 422 and a message to narrow the filters or select fewer entries; the
+server never sends part of the file. The log records the refusal as `directory export refused: too many entries`, with
+the number of entries (`rows`) and the cap (`max`). 422 and not 413, because 413 here means a request body that is too
+large, and the filter export has no body. Without a cap, an export holds what the list shows, so the directory
+server's size limit bounds it as it bounds the list (see [Directory Size Limits](#directory-size-limits)).
+
 The export reads the signed-in user's own directory view, like every page, so the file never holds an entry or a group
 membership that user cannot read. Two controls produce a file:
 
@@ -543,7 +551,9 @@ ERR error="reading the directory with the user's credentials failed: LDAP Result
 
 The error page shows a reference; the `ERR` line with the same `request_id` belongs to that request.
 
-The limit has to allow the full lists for the service account **and for every user who signs in**.
+The limit has to allow the full lists for the service account **and for every user who signs in**. An export reads
+the same lists, so it never holds more entries than this limit allows; `EXPORT_MAX_ENTRIES` sets a lower cap for
+exports alone (see [Export](#export)).
 
 ### Active Directory
 

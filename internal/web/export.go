@@ -217,6 +217,10 @@ func runExport[T any](a *App, c fiber.Ctx, format exportFormat, spec listExport[
 		}
 	}
 
+	if a.exportMax > 0 && len(rows) > a.exportMax {
+		return refuseOversizedExport(c, a.exportMax, len(rows), format, viewerDN, spec.kind, filters)
+	}
+
 	columns, chosen, ok := chooseExportColumns(spec.columns(dir), exportColumnsParam(c), format)
 	if !ok {
 		return sendError(c, fiber.StatusBadRequest, "Unknown column",
@@ -259,6 +263,27 @@ func runExport[T any](a *App, c fiber.Ctx, format exportFormat, spec listExport[
 	c.Set(fiber.HeaderContentType, format.contentType())
 
 	return c.Send(buf.Bytes())
+}
+
+// refuseOversizedExport answers an export of more entries than
+// EXPORT_MAX_ENTRIES allows with 422 and logs the count. It never sends
+// part of the file. 422 rather than 413: the app's 413 means the request
+// body is too large, and a filter export has no body.
+func refuseOversizedExport(c fiber.Ctx, maxEntries, entries int, format exportFormat,
+	viewerDN, kind string, filters []string,
+) error {
+	log.Warn().
+		Str("format", string(format)).
+		Str("user", viewerDN).
+		Str("type", kind).
+		Int("rows", entries).
+		Int("max", maxEntries).
+		Strs("filters", filters).
+		Msg("directory export refused: too many entries")
+
+	return sendError(c, fiber.StatusUnprocessableEntity, "Too many entries",
+		"This export holds "+strconv.Itoa(entries)+" entries; this server exports at most "+
+			strconv.Itoa(maxEntries)+" at once. Narrow the filters or select fewer entries.")
 }
 
 // exportColumnsParam is the columns parameter: from the form body of a
