@@ -90,6 +90,7 @@ func (a *App) accountSecurityFor(c fiber.Ctx, userDN string) *templates.AccountS
 
 	dn, _ := sess.Get("dn").(string)
 	password, _ := sess.Get("password").(string)
+	sessionID := sess.ID()
 
 	if dn == "" || password == "" {
 		return unknownSecurity("Your sign-in could not be used to read the directory just now.")
@@ -121,7 +122,7 @@ func (a *App) accountSecurityFor(c fiber.Ctx, userDN string) *templates.AccountS
 		// session safely; it is noted and the next request ends the session.
 		go func() {
 			if got := <-done; got.rejected {
-				a.rejectedLogins.Store(loginKey{dn, password}, struct{}{})
+				a.noteRejectedSession(sessionID)
 			}
 		}()
 
@@ -212,15 +213,26 @@ func (w *rejectionWatch) PasswordExpiryFor(ctx context.Context, user *ldap.User)
 	return expiry, err
 }
 
-// loginKey identifies a session's credentials. The map lives in memory only,
-// as the session itself does.
-type loginKey struct{ dn, password string }
+// noteRejectedSession records that a read of the section found the credentials
+// of session id rejected after its request had ended. The session ID changes
+// with every sign-in, so the note cannot hit a later session, and it holds no
+// credentials. It is dropped after the session lifetime if the session never
+// returns.
+func (a *App) noteRejectedSession(id string) {
+	a.rejectedSessions.Store(id, struct{}{})
 
-// takeRejectedLogin reports whether a read of the section noted, after its
-// request had ended, that the directory rejected these credentials. It reports
-// each note once.
-func (a *App) takeRejectedLogin(dn, password string) bool {
-	_, found := a.rejectedLogins.LoadAndDelete(loginKey{dn, password})
+	lifetime := a.sessionLifetime
+	if lifetime <= 0 {
+		lifetime = time.Hour
+	}
+
+	time.AfterFunc(lifetime, func() { a.rejectedSessions.Delete(id) })
+}
+
+// takeRejectedSession reports whether session id carries a note, and removes
+// it.
+func (a *App) takeRejectedSession(id string) bool {
+	_, found := a.rejectedSessions.LoadAndDelete(id)
 
 	return found
 }

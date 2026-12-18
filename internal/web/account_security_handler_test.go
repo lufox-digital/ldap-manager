@@ -5,6 +5,7 @@ import (
 	"errors"
 	"iter"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"sync/atomic"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/netresearch/ldap-manager/internal/ldap_cache/cachetest"
 
+	"github.com/gofiber/fiber/v3/middleware/session"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -307,25 +309,80 @@ func TestUserPage_RejectedBindOnTheSecondConnectionEndsTheSession(t *testing.T) 
 	assert.NotEqual(t, http.StatusOK, status, "the session ended")
 }
 
-// A rejection that arrives after the deadline cannot touch the finished
-// request; the next request ends the session.
-func TestUserPage_LateRejectedBindEndsTheSessionOnTheNextRequest(t *testing.T) {
-	app, cookies, g := gatedSectionApp(t, 100*time.Millisecond, goldap.NewError(goldap.LDAPResultInvalidCredentials, errors.New("rejected")))
-	path := "/users/" + url.PathEscape(fxAliceDN)
+func noteCount(app *App) int {
+	n := 0
 
-	status, body := getBody(t, app, path, cookies, nil)
+	app.rejectedSessions.Range(func(_, _ any) bool { n++; return true })
+
+	return n
+}
+
+// lateRejection drives a rejection that arrives after the deadline and waits
+// until it is noted.
+func lateRejection(t *testing.T) (*App, *session.Store, []*http.Cookie) {
+	t.Helper()
+
+	app, cookies, g := gatedSectionApp(t, 100*time.Millisecond,
+		goldap.NewError(goldap.LDAPResultInvalidCredentials, errors.New("rejected")))
+
+	status, body := getBody(t, app, "/users/"+url.PathEscape(fxAliceDN), cookies, nil)
 	require.Equal(t, http.StatusOK, status)
 	has(t, body, "The directory did not answer in time.")
 
 	close(g.gate)
-	require.Eventually(t, func() bool {
-		found := false
+	require.Eventually(t, func() bool { return noteCount(app) == 1 }, 2*time.Second, 10*time.Millisecond,
+		"the late rejection was noted")
 
-		app.rejectedLogins.Range(func(_, _ any) bool { found = true; return false })
+	return app, app.sessionStore, cookies
+}
 
-		return found
-	}, 2*time.Second, 10*time.Millisecond, "the late rejection was noted")
+// A rejection that arrives after the deadline cannot touch the finished
+// request; the next request of that session ends it.
+func TestUserPage_LateRejectedBindEndsTheSessionOnTheNextRequest(t *testing.T) {
+	app, _, cookies := lateRejection(t)
 
-	status, _ = getBody(t, app, path, cookies, nil)
+	status, _ := getBody(t, app, "/users/"+url.PathEscape(fxAliceDN), cookies, nil)
 	assert.NotEqual(t, http.StatusOK, status, "the next request ends the session")
+	assert.Zero(t, noteCount(app), "the note is used up")
+}
+
+// The note belongs to the session, not to the credentials: whoever signs in
+// again with the same password gets a new session and is not thrown out.
+func TestUserPage_LateRejectionNoteDoesNotHitANewSession(t *testing.T) {
+	app, store, _ := lateRejection(t)
+
+	fresh := createAuthSession(t, app, store)
+
+	status, _ := getBody(t, app, "/users/"+url.PathEscape(fxAliceDN), fresh, nil)
+	assert.Equal(t, http.StatusOK, status, "the first request of the new session succeeds")
+}
+
+// A note for a session that logs out is removed with it.
+func TestUserPage_LateRejectionNoteEndsWithLogout(t *testing.T) {
+	app, _, cookies := lateRejection(t)
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/logout", http.NoBody)
+	for _, ck := range cookies {
+		req.AddCookie(ck)
+	}
+
+	resp, err := app.fiber.Test(req)
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+
+	assert.Zero(t, noteCount(app))
+}
+
+// A note for a session that never returns is gone after the session lifetime.
+func TestUserPage_LateRejectionNoteExpiresWithTheSessionLifetime(t *testing.T) {
+	app, cookies, g := gatedSectionApp(t, 50*time.Millisecond,
+		goldap.NewError(goldap.LDAPResultInvalidCredentials, errors.New("rejected")))
+	app.sessionLifetime = 300 * time.Millisecond
+
+	getBody(t, app, "/users/"+url.PathEscape(fxAliceDN), cookies, nil)
+	close(g.gate)
+
+	require.Eventually(t, func() bool { return noteCount(app) == 1 }, 2*time.Second, 10*time.Millisecond)
+	assert.Eventually(t, func() bool { return noteCount(app) == 0 }, 3*time.Second, 20*time.Millisecond,
+		"the note outlived the session lifetime")
 }

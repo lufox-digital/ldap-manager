@@ -68,18 +68,21 @@ type App struct {
 	// securityDial and securityTimeout replace the user-bound dial and the 6 s
 	// section deadline in tests.
 	securityDial securityDialer
-	// rejectedLogins holds credentials a section read found rejected after its
-	// request had ended; the next request with them ends the session.
-	rejectedLogins  sync.Map
-	securityTimeout time.Duration
-	sessionStore    *session.Store
-	templateCache   *TemplateCache
-	csrfHandler     fiber.Handler
-	fiber           *fiber.App
-	rateLimiter     *RateLimiter  // Rate limiter for authentication endpoints
-	stopCacheLog    chan struct{} // Stops periodicCacheLogging goroutine
-	pinnedStore     *PinnedStore  // Per-user pinned-items store (spec §6.5)
-	pinnedDB        *bolt.DB      // Underlying bbolt handle for pinnedStore (nil when in-memory)
+	// rejectedSessions holds the IDs of sessions whose credentials a section
+	// read found rejected after its request had ended; the next request of such
+	// a session ends it. A note ends with its session (logout) or after
+	// sessionLifetime, whichever comes first.
+	rejectedSessions sync.Map
+	sessionLifetime  time.Duration
+	securityTimeout  time.Duration
+	sessionStore     *session.Store
+	templateCache    *TemplateCache
+	csrfHandler      fiber.Handler
+	fiber            *fiber.App
+	rateLimiter      *RateLimiter  // Rate limiter for authentication endpoints
+	stopCacheLog     chan struct{} // Stops periodicCacheLogging goroutine
+	pinnedStore      *PinnedStore  // Per-user pinned-items store (spec §6.5)
+	pinnedDB         *bolt.DB      // Underlying bbolt handle for pinnedStore (nil when in-memory)
 }
 
 // pinnedStorePath returns the bbolt file path for the per-user pinned
@@ -318,23 +321,24 @@ func NewApp(opts *options.Opts) (*App, error) {
 	}
 
 	a := &App{
-		ldapConfig:     opts.LDAP,
-		ldapOpts:       ldapOpts,
-		ldapReadonly:   ldapReadonly,
-		ldapCache:      ldapCache,
-		viewerDirs:     newViewerDirectories(viewerDirectoryTTL),
-		adminGroupDN:   opts.AdminGroupDN,
-		readOnlyMode:   opts.ReadOnlyMode,
-		exportDisabled: opts.DisableExport,
-		exportMax:      opts.ExportMaxEntries,
-		templateCache:  templateCache,
-		sessionStore:   sessionStore,
-		csrfHandler:    csrfHandler,
-		fiber:          f,
-		rateLimiter:    NewRateLimiter(DefaultRateLimiterConfig()),
-		stopCacheLog:   make(chan struct{}),
-		pinnedStore:    pinnedStore,
-		pinnedDB:       pinnedDB,
+		ldapConfig:      opts.LDAP,
+		ldapOpts:        ldapOpts,
+		ldapReadonly:    ldapReadonly,
+		ldapCache:       ldapCache,
+		viewerDirs:      newViewerDirectories(viewerDirectoryTTL),
+		adminGroupDN:    opts.AdminGroupDN,
+		readOnlyMode:    opts.ReadOnlyMode,
+		exportDisabled:  opts.DisableExport,
+		exportMax:       opts.ExportMaxEntries,
+		templateCache:   templateCache,
+		sessionStore:    sessionStore,
+		sessionLifetime: opts.SessionDuration,
+		csrfHandler:     csrfHandler,
+		fiber:           f,
+		rateLimiter:     NewRateLimiter(DefaultRateLimiterConfig()),
+		stopCacheLog:    make(chan struct{}),
+		pinnedStore:     pinnedStore,
+		pinnedDB:        pinnedDB,
 	}
 
 	// Setup all routes

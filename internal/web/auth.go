@@ -25,6 +25,8 @@ func (a *App) logoutHandler(c fiber.Ctx) error {
 		a.viewerDirs.invalidate(dn)
 	}
 
+	a.rejectedSessions.Delete(sess.ID())
+
 	if err := sess.Destroy(); err != nil {
 		return handle500(c, err)
 	}
