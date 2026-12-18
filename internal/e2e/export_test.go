@@ -477,6 +477,45 @@ func TestExport_StatusCountsSkippedRecords(t *testing.T) {
 	assert.Equal(t, "Exported 1 user. 1 selected entry had no value in the chosen columns and is not in the file.", text)
 }
 
+// TestExport_StatusShowsRefusal answers the selection export the way the
+// server refuses one over EXPORT_MAX_ENTRIES: 422 with a plain-text
+// reason. The bar must show that reason, not a generic failure.
+func TestExport_StatusShowsRefusal(t *testing.T) {
+	cfg := DefaultTestConfig()
+	tb := NewTestBrowser(t, cfg)
+	defer tb.Close()
+
+	page := tb.NewPage(t)
+	tp := NewTestPage(t, page, cfg)
+	require.NoError(t, tp.LoginAsAdmin())
+	tp.Navigate("/users")
+
+	const reason = "This export holds 2 entries; this server exports at most 1 at once. " +
+		"Narrow the filters or select fewer entries."
+	require.NoError(t, page.Route("**/export/users.csv", func(route playwright.Route) {
+		_ = route.Fulfill(playwright.RouteFulfillOptions{
+			Status:      playwright.Int(422),
+			ContentType: playwright.String("text/plain; charset=utf-8"),
+			Body:        reason,
+		})
+	}))
+
+	checks := page.Locator("input[data-bulk]")
+	for i := range 2 {
+		require.NoError(t, checks.Nth(i).Focus())
+		require.NoError(t, page.Keyboard().Press("Space"))
+	}
+
+	require.NoError(t, page.Locator(".bulk-bar button[data-bulk-export-action]").Focus())
+	require.NoError(t, page.Keyboard().Press("Enter"))
+
+	_, err := page.WaitForFunction(`() => !(document.querySelector(".bulk-bar__status").textContent || "").startsWith("Exporting")`, nil)
+	require.NoError(t, err)
+	text, err := page.Locator(".bulk-bar__status").TextContent()
+	require.NoError(t, err)
+	assert.Equal(t, reason, text)
+}
+
 // TestExport_PickerFitsShortViewport opens the picker in a window too
 // short for its options. The page itself does not scroll (the list shell
 // sets overflow: hidden), so the panel must end inside the window and

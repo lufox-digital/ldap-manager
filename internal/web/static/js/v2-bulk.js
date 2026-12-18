@@ -275,6 +275,14 @@
     })
       .then(function (res) {
         var type = res.headers.get("Content-Type") || "";
+        if (res.status === 422) {
+          // Over EXPORT_MAX_ENTRIES: the server says why, in plain text.
+          return res.text().then(function (text) {
+            var refused = new Error(text);
+            refused.refused = true;
+            throw refused;
+          });
+        }
         if (!res.ok || type.indexOf(EXPORT_TYPES[format]) !== 0) {
           throw new Error("HTTP " + res.status);
         }
@@ -314,6 +322,10 @@
         setStatus(msg);
       })
       .catch(function (err) {
+        if (err.refused) {
+          setStatus(err.message);
+          return;
+        }
         setStatus("Export failed (" + err.message + "). Reload the page and try again.");
       });
   }

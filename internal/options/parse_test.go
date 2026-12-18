@@ -74,6 +74,8 @@ func TestParse_InvalidEnvVars(t *testing.T) {
 		{"InvalidLDAPIsAD", "LDAP_IS_AD", notABool},
 		{"InvalidLDAPReadOnlyMode", "LDAP_READ_ONLY_MODE", notABool},
 		{"InvalidDisableExport", "DISABLE_EXPORT", notABool},
+		{"InvalidExportMaxEntries", "EXPORT_MAX_ENTRIES", notAnInt},
+		{"NegativeExportMaxEntries", "EXPORT_MAX_ENTRIES", "-1"},
 		{"InvalidPersistSessions", "PERSIST_SESSIONS", notABool},
 		{"InvalidSessionDuration", "SESSION_DURATION", notADuration},
 		{"InvalidCookieSecure", "COOKIE_SECURE", notABool},
@@ -169,7 +171,7 @@ func TestParse_DefaultValues(t *testing.T) {
 
 	// Clear all optional env vars that might be set by .env files
 	optionalVars := []string{
-		"LOG_LEVEL", "LDAP_IS_AD", "LDAP_READ_ONLY_MODE", "DISABLE_EXPORT", "PERSIST_SESSIONS", "SESSION_PATH", "SESSION_DURATION",
+		"LOG_LEVEL", "LDAP_IS_AD", "LDAP_READ_ONLY_MODE", "DISABLE_EXPORT", "EXPORT_MAX_ENTRIES", "PERSIST_SESSIONS", "SESSION_PATH", "SESSION_DURATION",
 		"COOKIE_SECURE", "LDAP_TLS_SKIP_VERIFY",
 		"LDAP_TLS_MIN_VERSION", "LDAP_TLS_MAX_VERSION", "LDAP_TLS_CIPHER_SUITES",
 		"LDAP_TLS_CA_FILE", "LDAP_TLS_SERVER_NAME",
@@ -210,6 +212,9 @@ func assertDefaultFlagValues(t *testing.T, opts *Opts) {
 	}
 	if opts.DisableExport {
 		t.Error("DisableExport: expected false (default): exports are on unless turned off")
+	}
+	if opts.ExportMaxEntries != 0 {
+		t.Errorf("ExportMaxEntries = %d, want 0 (default): no cap unless one is set", opts.ExportMaxEntries)
 	}
 	if opts.PersistSessions {
 		t.Error("PersistSessions: expected false (default)")
@@ -306,6 +311,34 @@ func TestParse_DisableExport(t *testing.T) {
 			}
 			if opts.DisableExport != tc.want {
 				t.Errorf("DisableExport = %t, want %t", opts.DisableExport, tc.want)
+			}
+		})
+	}
+}
+
+func TestParse_ExportMaxEntries(t *testing.T) {
+	defer setEnvVars(t, validEnvVarsForParse())()
+	t.Setenv("EXPORT_MAX_ENTRIES", "500")
+	args := os.Args
+	t.Cleanup(func() { os.Args = args })
+
+	for _, tc := range []struct {
+		name string
+		args []string
+		want int
+	}{
+		{name: "environment", want: 500},
+		{name: "flag overrides environment", args: []string{"--export-max-entries=0"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resetFlags()
+			os.Args = append([]string{args[0]}, tc.args...)
+			opts, err := Parse()
+			if err != nil {
+				t.Fatalf("Parse: %v", err)
+			}
+			if opts.ExportMaxEntries != tc.want {
+				t.Errorf("ExportMaxEntries = %d, want %d", opts.ExportMaxEntries, tc.want)
 			}
 		})
 	}

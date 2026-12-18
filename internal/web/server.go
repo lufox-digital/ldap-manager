@@ -50,6 +50,7 @@ type App struct {
 	adminGroupDN    string // Group whose members may see the password-expiry roster (empty => adminCount only)
 	readOnlyMode    bool
 	exportDisabled  bool // DISABLE_EXPORT: the list pages offer no export
+	exportMax       int  // EXPORT_MAX_ENTRIES: largest export; 0 means no cap
 
 	// adminCheck resolves whether a viewer DN is an admin. Nil in production,
 	// where isAdmin is used. Tests inject it to exercise the admit path and
@@ -314,6 +315,7 @@ func NewApp(opts *options.Opts) (*App, error) {
 		adminGroupDN:   opts.AdminGroupDN,
 		readOnlyMode:   opts.ReadOnlyMode,
 		exportDisabled: opts.DisableExport,
+		exportMax:      opts.ExportMaxEntries,
 		templateCache:  templateCache,
 		sessionStore:   sessionStore,
 		csrfHandler:    csrfHandler,
