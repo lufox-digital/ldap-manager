@@ -75,11 +75,11 @@ The columns are fixed. Users: name, username, display name, email, title, depart
 logon (UTC, RFC 3339), member of, DN. Groups: name, description, member count, member of, DN. Computers: name, account
 name, DNS host name, operating system, OS version, description, enabled, last logon, member of, DN. Group DNs in
 "member of" are separated by `;`. The file is UTF-8 with a byte order mark, and every field is quoted. Text that starts
-with `=`, `+`, `-`, `@`, a tab or a line break, after any spaces, gets an apostrophe right before that character so that
-spreadsheets show it as text. This applies in every column, at the start of a cell and after a `;` or a line break
-inside it: a spreadsheet whose list separator is `;` (Excel in a German locale) may split the file at every `;` and line
-break, inside quotes too, so text after either can become a cell of its own. A comma is left alone, because a
-spreadsheet that splits at commas keeps a quoted field whole; `50,-` and a DN with an escaped comma stay exact. The
+with `=`, `+`, `-`, `@`, a tab or a line break, after any spaces and double quotes, gets an apostrophe right before that
+character so that spreadsheets show it as text. This applies in every column, at the start of a cell and after a `;` or
+a line break inside it: a spreadsheet whose list separator is `;` (Excel in a German locale) may split the file at every
+`;` and line break, inside quotes too, so text after either can become a cell of its own. A comma is left alone, because
+a spreadsheet that splits at commas keeps a quoted field whole; `50,-` and a DN with an escaped comma stay exact. The
 cost: a value or DN that holds a `;` or a line break followed by such a character (`cn=a\;=b,...`) is exported with the
 apostrophe and no longer matches the directory character for character.
 

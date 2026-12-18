@@ -159,6 +159,13 @@ func TestCSVSafeCell(t *testing.T) {
 		"line1\r\n =cmd()": "line1\r\n '=cmd()",
 		"x;\n-1":           "x;\n'-1",
 		"line1\nline2":     "line1\nline2",
+		// A quote in a value is written doubled, and a reader that ignores
+		// the quotes may drop it, so quotes are skipped like spaces.
+		"x;\"=1":     "x;\"'=1",
+		"a\n\"=1":    "a\n\"'=1",
+		"\"=1":       "\"'=1",
+		"x; \" \"-1": "x; \" \"'-1",
+		"say \"hi\"": "say \"hi\"",
 	} {
 		assert.Equal(t, want, csvSafeCell(in), "%q", in)
 	}
@@ -467,6 +474,7 @@ func TestWriteExportCSV_NoFormulaAfterSeparator(t *testing.T) {
 		"x;=1+1;", "a;+1", "a;-1", "a;@SUM(A1)", "a;\tx", "a;\rx", "a;\nx",
 		"a;\uFF1D1", "=1;=2,+3", "x;;=y", "x; =1+1", "a;  -1", " =y",
 		`cn=a\;=b,dc=test`, "line1\n=cmd()", "line1\r\n =cmd()", "x;\r+1",
+		"x;\"=1", "a\n\"=1", "\"=1",
 	}
 
 	var buf bytes.Buffer

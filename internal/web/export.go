@@ -278,8 +278,10 @@ func writeCSVRecord(buf *bytes.Buffer, fields []string) {
 // full-width forms, which some spreadsheets fold), a tab or a line break.
 // It puts an apostrophe, which makes the spreadsheet show the value as
 // text, right before such a character at the start of the value and at
-// every place where a reader that ignores the quotes starts a new cell,
-// skipping spaces in both places.
+// every place where a reader that ignores the quotes starts a new cell.
+// Spaces and double quotes before the formula character are skipped in
+// both places: a quote in a value is written doubled, and a reader that
+// ignores the quotes may drop it, so the apostrophe goes after them.
 //
 // Every field of the file is quoted. A spreadsheet that splits at ","
 // keeps a quoted field whole, so a comma inside it never starts a cell.
@@ -297,7 +299,7 @@ func csvSafeCell(s string) string {
 
 	cellStart := true
 	for i, r := range s {
-		if cellStart && r != ' ' && (i == 0 || !isQuoteBlindDelimiter(r)) {
+		if cellStart && r != ' ' && r != '"' && (i == 0 || !isQuoteBlindDelimiter(r)) {
 			if isFormulaRune(r) {
 				b.WriteByte('\'')
 			}
