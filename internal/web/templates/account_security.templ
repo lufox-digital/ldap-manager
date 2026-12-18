@@ -1,0 +1,39 @@
+package templates
+
+// accountSecuritySection renders the read-only account security section of
+// the user drawer and the full user page. A nil section renders nothing.
+//
+// Every value is spelled out in words, so the section reads the same without
+// the badge colours. A real heading names the section and a description list
+// pairs each label with its value.
+templ accountSecuritySection(sec *AccountSecurityVM) {
+	if sec != nil {
+		<section class="drawer__section" aria-labelledby="account-security-title" data-account-security>
+			<h3 class="drawer__section-title" id="account-security-title">Account security</h3>
+			<p class="drawer__empty-inline">
+				Read just now with your own sign-in. "Unknown" means the directory did not answer or your account may not read that value; it does not mean the value is fine.
+			</p>
+			if sec.Note != "" {
+				<p class="drawer__empty-inline" data-account-security-note>{ sec.Note }</p>
+			}
+			<dl class="account-security__list">
+				for _, row := range sec.Rows {
+					<dt>{ row.Label }</dt>
+					<dd>
+						switch row.Level {
+							case SecurityAlert:
+								<span class="drawer__badge drawer__badge--danger">{ row.Value }</span>
+							case SecurityWarn:
+								<span class="drawer__badge drawer__badge--warn">{ row.Value }</span>
+							default:
+								<span>{ row.Value }</span>
+						}
+						if row.Detail != "" {
+							<span class="drawer__kv-detail">{ row.Detail }</span>
+						}
+					</dd>
+				}
+			</dl>
+		</section>
+	}
+}

@@ -61,6 +61,9 @@ type App struct {
 	// expiryResolver overrides ldapReadonly as the roster's data source. Nil in
 	// production; tests inject a fake to drive the handler without a directory.
 	expiryResolver expiryResolver
+	// securityClient overrides the user-bound client that reads the account
+	// security section. Nil in production; tests inject a fake reader.
+	securityClient securityClient
 	sessionStore   *session.Store
 	templateCache  *TemplateCache
 	csrfHandler    fiber.Handler

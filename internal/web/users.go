@@ -85,6 +85,7 @@ func (a *App) userModifyHandler(c fiber.Ctx) error {
 
 		vm.CSRFToken = a.GetCSRFToken(c)
 		vm.FlashError = flashErr
+		vm.Security = a.accountSecurityFor(c, userDN)
 
 		c.Set(fiber.HeaderContentType, fiber.MIMETextHTMLCharsetUTF8)
 

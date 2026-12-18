@@ -17,6 +17,7 @@ For end users and system administrators:
 
 - **[Installation Guide](user-guide/installation.md)** - Setup and deployment instructions
 - **[Configuration Reference](user-guide/configuration.md)** - Complete configuration options and examples
+- **[Account Security Section](user-guide/account-security.md)** - Lock and password state on the user page
 - **[API Documentation](user-guide/api.md)** - REST API endpoints and usage
 - **[Implementation Examples](user-guide/implementation-examples.md)** - Practical tutorials and real-world scenarios
 

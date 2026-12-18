@@ -236,6 +236,7 @@ func (a *App) handleUserV2(c fiber.Ctx) error {
 	}
 
 	vm.CSRFToken = a.GetCSRFToken(c)
+	vm.Security = a.accountSecurityFor(c, userDN)
 
 	c.Set(fiber.HeaderContentType, fiber.MIMETextHTMLCharsetUTF8)
 
