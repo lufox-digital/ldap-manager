@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/url"
@@ -149,7 +150,7 @@ func (a *App) handleUnlock(c fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusUnauthorized, refusal.message)
 	}
 
-	return a.respondToUnlock(c, target, refusal, status, deadline)
+	return a.respondToUnlock(c, target, refusal, deadline)
 }
 
 // unlockAccount runs the checks and the write. A nil refusal means the
@@ -368,36 +369,59 @@ func (a *App) privilegedTargetRefusal(ctx context.Context, client entrySearcher,
 		return &unlockRefusal{unlockTargetUnreadable, "Your account cannot read this account, so the unlock was not attempted."}
 	}
 
-	privileged := entry.GetEqualFoldAttributeValue("adminCount") == "1"
+	isAdmin := a.resolveAdminCheck()(actor)
+	memberOf := entry.GetEqualFoldAttributeValues("memberOf")
+	adminCount := entry.GetEqualFoldAttributeValue("adminCount")
+
+	// A privileged target needs an administrator, so what the acting user's
+	// bind cannot read counts against the unlock, not for it. An administrator
+	// may unlock either way and needs none of these reads to succeed.
+	if !isAdmin && a.ldapConfig.IsActiveDirectory && len(memberOf) == 0 && adminCount == "" {
+		return &unlockRefusal{unlockTargetUnreadable, hiddenPrivilegeText}
+	}
+
+	privileged := adminCount == "1"
 
 	if a.adminGroupDN != "" && !privileged {
-		for _, group := range entry.GetEqualFoldAttributeValues("memberOf") {
+		for _, group := range memberOf {
 			privileged = privileged || sameDN(group, a.adminGroupDN)
 		}
 
 		if !privileged {
-			privileged, err = listedInGroup(ctx, client, a.adminGroupDN, target)
-			if err != nil {
+			var readable bool
+
+			privileged, readable, err = listedInGroup(ctx, client, a.adminGroupDN, target)
+
+			switch {
+			case err != nil:
 				return &unlockRefusal{
 					unlockTargetUnreadable,
 					"The group membership of this account cannot be checked right now, so the unlock was not attempted.",
 				}
+			case !readable && !isAdmin:
+				return &unlockRefusal{unlockTargetUnreadable, hiddenPrivilegeText}
 			}
 		}
 	}
 
-	if privileged && !a.resolveAdminCheck()(actor) {
+	if privileged && !isAdmin {
 		return &unlockRefusal{unlockRefusedPriv, "This account is privileged. Only administrators may unlock it here."}
 	}
 
 	return nil
 }
 
+// hiddenPrivilegeText is the refusal when the acting user's bind cannot read
+// what decides whether the target is privileged.
+const hiddenPrivilegeText = "Your account cannot read whether this account is privileged, so the unlock was not attempted. " +
+	"Only an administrator may unlock an account whose privilege cannot be read."
+
 // listedInGroup reports whether the group lists member, asked as a filter on
 // the group entry with the caller's own bind. A filter, not the member list:
-// Active Directory returns a long list in ranges. A group the bind cannot see
-// lists nobody.
-func listedInGroup(ctx context.Context, client entrySearcher, groupDN, member string) (bool, error) {
+// Active Directory returns a long list in ranges. readable is false when the
+// bind cannot see the group (no such object, or no access): the answer "not
+// listed" is then no answer.
+func listedInGroup(ctx context.Context, client entrySearcher, groupDN, member string) (listed, readable bool, err error) {
 	escaped := goldap.EscapeFilter(member)
 	req := goldap.NewSearchRequest(
 		groupDN, goldap.ScopeBaseObject, goldap.NeverDerefAliases,
@@ -409,17 +433,18 @@ func listedInGroup(ctx context.Context, client entrySearcher, groupDN, member st
 
 	for _, err := range client.SearchIter(ctx, req) {
 		if err != nil {
-			if goldap.IsErrorWithCode(err, goldap.LDAPResultNoSuchObject) {
-				return false, nil
+			if goldap.IsErrorWithCode(err, goldap.LDAPResultNoSuchObject) ||
+				goldap.IsErrorWithCode(err, goldap.LDAPResultInsufficientAccessRights) {
+				return false, false, nil
 			}
 
-			return false, err
+			return false, false, err
 		}
 
 		found = true
 	}
 
-	return found, nil
+	return found, true, nil
 }
 
 // classifyUnlockError turns the error of the library into a refusal for the
@@ -461,13 +486,17 @@ func classifyUnlockError(err error) (*unlockRefusal, uint16) {
 	}
 }
 
-// respondToUnlock reads the section again with the user's own bind and answers
-// with it and the outcome of the request. An htmx request always gets status
-// 200, because htmx drops the body of an error status; a plain form post gets
-// the status of the outcome and the whole user page.
-func (a *App) respondToUnlock(c fiber.Ctx, target string, refusal *unlockRefusal, status int, deadline time.Time) error {
-	htmx := c.Get("HX-Request") == "true"
-	userDN := GetUserDN(c)
+// respondToUnlock answers an htmx request with the section read again with the
+// user's own bind and the outcome above it, always with status 200, because
+// htmx drops the body of an error status. A plain form post is answered with a
+// redirect to the user page and the outcome kept once in the session, so that
+// a reload of the page does not send the unlock again.
+func (a *App) respondToUnlock(c fiber.Ctx, target string, refusal *unlockRefusal, deadline time.Time) error {
+	if c.Get("HX-Request") != "true" {
+		a.setUnlockOutcome(c, target, refusal)
+
+		return c.Redirect().Status(fiber.StatusSeeOther).To("/users/" + url.PathEscape(target) + "?security=inline")
+	}
 
 	// The state is shown even when the write used the whole limit.
 	vm := a.accountSecurityWithin(c, target, max(time.Until(deadline), unlockFinalReadFloor))
@@ -476,24 +505,87 @@ func (a *App) respondToUnlock(c fiber.Ctx, target string, refusal *unlockRefusal
 	c.Set(fiber.HeaderContentType, fiber.MIMETextHTMLCharsetUTF8)
 	c.Set(fiber.HeaderCacheControl, "no-store")
 
-	if htmx {
-		return templates.AccountSecurityFragment(vm).Render(c.Context(), c.Response().BodyWriter())
+	return templates.AccountSecurityFragment(vm).Render(c.Context(), c.Response().BodyWriter())
+}
+
+// unlockOutcomeKey is the session key of the outcome of a plain form post. Like
+// the flash message it is shown once, by the next page of the account.
+const unlockOutcomeKey = "unlock_outcome"
+
+// unlockOutcome is what the session keeps of a finished unlock request. The
+// text of the result is made when it is shown, from the state read then.
+type unlockOutcome struct {
+	Target  string `json:"target"`
+	Refused bool   `json:"refused"`
+	Result  string `json:"result"`
+	Message string `json:"message"`
+}
+
+// setUnlockOutcome keeps the outcome for the page the request redirects to. A
+// failure is logged and costs only the message: the page shows the state.
+func (a *App) setUnlockOutcome(c fiber.Ctx, target string, refusal *unlockRefusal) {
+	outcome := unlockOutcome{Target: target}
+	if refusal != nil {
+		outcome.Refused, outcome.Result, outcome.Message = true, refusal.result, refusal.message
 	}
 
-	dir := viewerDirectoryFor(c)
+	raw, err := json.Marshal(outcome)
+	if err != nil {
+		log.Warn().Err(err).Msg("unlock outcome: marshal failed")
 
-	page, ok := a.buildUserDrawerVM(dir, target, userDN)
+		return
+	}
+
+	sess, err := a.sessionStore.Get(c)
+	if err != nil {
+		log.Warn().Err(err).Msg("unlock outcome: session.Get failed")
+
+		return
+	}
+	defer sess.Release()
+
+	sess.Set(unlockOutcomeKey, string(raw))
+
+	if err := sess.Save(); err != nil {
+		log.Warn().Err(err).Msg("unlock outcome: session.Save failed")
+	}
+}
+
+// takeUnlockOutcome returns the kept outcome and forgets it. An outcome of
+// another account is dropped without being shown.
+func (a *App) takeUnlockOutcome(c fiber.Ctx, target string) (outcome unlockOutcome, found bool) {
+	sess, err := a.sessionStore.Get(c)
+	if err != nil {
+		return unlockOutcome{}, false
+	}
+	defer sess.Release()
+
+	raw, ok := sess.Get(unlockOutcomeKey).(string)
 	if !ok {
-		return c.Redirect().Status(fiber.StatusSeeOther).To("/users/" + url.PathEscape(target))
+		return unlockOutcome{}, false
 	}
 
-	page.CSRFToken = a.GetCSRFToken(c)
-	page.Security = vm
+	sess.Delete(unlockOutcomeKey)
 
-	c.Status(status)
+	if err := sess.Save(); err != nil {
+		log.Warn().Err(err).Msg("unlock outcome: session.Save after Delete failed")
+	}
 
-	return templates.UserFullV2(page, a.paletteContextFor(dir, userDN)).
-		Render(c.Context(), c.Response().BodyWriter())
+	if err := json.Unmarshal([]byte(raw), &outcome); err != nil || !sameDN(outcome.Target, target) {
+		return unlockOutcome{}, false
+	}
+
+	return outcome, true
+}
+
+// refusal is the outcome as the refusal it was made from, nil for an unlock
+// the directory accepted.
+func (o unlockOutcome) refusal() *unlockRefusal {
+	if !o.Refused {
+		return nil
+	}
+
+	return &unlockRefusal{result: o.Result, message: o.Message}
 }
 
 // unlockResultFor words the outcome for the section. After an accepted unlock

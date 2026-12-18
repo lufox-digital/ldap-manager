@@ -212,6 +212,12 @@ func (a *App) attachSecurity(c fiber.Ctx, vm *templates.UserDrawerVM, userDN str
 	if inline {
 		vm.Security = a.accountSecurityFor(c, userDN)
 
+		// The page that a plain unlock form post redirects to shows its outcome
+		// once.
+		if outcome, found := a.takeUnlockOutcome(c, userDN); found {
+			vm.Security.Result = unlockResultFor(outcome.refusal(), vm.Security)
+		}
+
 		return
 	}
 

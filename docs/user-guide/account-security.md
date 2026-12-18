@@ -74,9 +74,14 @@ Three checks of the application come before the directory:
   acting user's own sign-in reads of the target, never from the service account's cache. Membership counts when
   the target's `memberOf` names the admin group, or the admin group entry lists the target in `member` or
   `uniqueMember`; nested groups are not followed. An account that the acting user cannot read is not unlocked.
-  The acting user's sign-in must be allowed to read the `member` attribute of the admin group, and `memberOf` and
-  `adminCount` of the target: a directory that hides them from that user shows no membership, and the check cannot
-  tell that from "not a member". The unlock is then sent to the directory, which decides by its own rules.
+  What the acting user's sign-in cannot read counts against the unlock, because a privileged target needs an
+  administrator: if `LDAP_ADMIN_GROUP` is set and the sign-in cannot read that group (no such object, or no
+  access) the unlock is refused with `refused_target_not_readable`, and on Active Directory the same happens when
+  neither `memberOf` nor `adminCount` of the target comes back. Administrators are not affected. The cost: the
+  sign-in of a helpdesk user needs read access to the admin group (it is asked whether the group lists the target
+  in `member` or `uniqueMember`), and on Active Directory to `memberOf` or `adminCount` of the accounts it
+  unlocks. An account without any group membership beyond the primary group, and without `adminCount`, is
+  therefore left to administrators there.
   Active Directory keeps `adminCount` after an account has left a protected group, so a former administrator stays
   covered. OpenLDAP has no `adminCount`; there the check works only if `LDAP_ADMIN_GROUP` is set.
 
@@ -118,6 +123,9 @@ The signed-in user needs these rights in the directory, in addition to reading t
   limit when the unlock used all of it, so that a request can take about 12 seconds in the worst case. The sign-in on
   that connection (the bind) has no limit of its own, as in the section read: a directory that accepts the connection
   and then does not answer the bind can keep that one request longer.
+- A form post without JavaScript is answered with a redirect (303) to the user page, with the section read in the same
+  request, and the outcome is shown once, kept in the session like a flash message. A reload of that page asks for the
+  page again, shows no outcome and does not send the unlock again.
 - A page that was open too long shows "Not unlocked." with the reason in the section (an expired security token: reload
   the page), and an ended session leads to the sign-in page, instead of showing nothing.
 - On Active Directory the failed attempt count is kept per domain controller. The re-read goes to the server the

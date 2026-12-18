@@ -123,6 +123,8 @@ func (f *fakeUnlockClient) unlockCalls() []string {
 // lockedAlice is a locked Active Directory account that the fake unlocks.
 func lockedAlice() *fakeUnlockClient {
 	base := lockedAliceFixture()
+	// Active Directory returns the groups of an ordinary account.
+	base.entries[strings.ToLower(fxAliceDN)]["memberOf"] = []string{fxMidDN}
 	u := &fakeUnlockClient{fakeSecurityClient: base}
 	u.onUnlock = func() {
 		base.put(fxAliceDN, map[string][]string{
@@ -183,6 +185,20 @@ func postFormResponse(t *testing.T, app *App, path string, cookies []*http.Cooki
 }
 
 var htmxHeader = map[string]string{"HX-Request": "true"}
+
+// postPlain sends the form without htmx, as a browser without JavaScript does.
+// The answer must be a redirect to the user page, whatever the outcome, so that
+// a reload does not send the unlock again. It returns the status and body of
+// the page the redirect leads to, requested with the same session.
+func postPlain(t *testing.T, app *App, cookies []*http.Cookie, form url.Values) (int, string) {
+	t.Helper()
+
+	resp, body := postFormResponse(t, app, "/users/unlock", cookies, form, nil)
+	require.Equal(t, http.StatusSeeOther, resp.StatusCode, "a plain form post is answered with a redirect: %s", body)
+	require.Equal(t, "/users/"+url.PathEscape(form.Get("target_dn"))+"?security=inline", resp.Header.Get("Location"))
+
+	return getBody(t, app, resp.Header.Get("Location"), append(append([]*http.Cookie{}, cookies...), resp.Cookies()...), nil)
+}
 
 func unlockForm(dn string) url.Values { return url.Values{"target_dn": {dn}} }
 
@@ -281,6 +297,7 @@ func TestUnlock_AccountThatDoesNotReadAsLockedIsNotUnlocked(t *testing.T) {
 		"msDS-User-Account-Control-Computed": {"0"},
 		"lockoutTime":                        {"0"},
 		"badPwdCount":                        {"0"},
+		"memberOf":                           {fxMidDN},
 	})
 	app, cookies := unlockApp(t, false, u)
 	logged := captureLog(t)
@@ -298,8 +315,9 @@ func TestUnlock_AccountThatDoesNotReadAsLockedIsNotUnlocked(t *testing.T) {
 	assert.Contains(t, lines[0], `"level":"warn"`)
 	assert.Contains(t, lines[0], `"result":"refused_not_locked"`)
 
-	status, _ = postForm(t, app, "/users/unlock", cookies, unlockForm(fxAliceDN), nil)
-	assert.Equal(t, http.StatusForbidden, status)
+	status, body = postPlain(t, app, cookies, unlockForm(fxAliceDN))
+	assert.Equal(t, http.StatusOK, status)
+	has(t, body, "does not read this account as locked")
 	assert.Empty(t, u.unlockCalls())
 }
 
@@ -414,8 +432,9 @@ func TestUnlock_RefusalOfTheDirectoryIsShownAndNotRetried(t *testing.T) {
 	assert.Contains(t, lines[0], `"ldap_result":50`)
 	assert.NotContains(t, lines[0], "lockoutTime")
 
-	status, _ = postForm(t, app, "/users/unlock", cookies, unlockForm(fxAliceDN), nil)
-	assert.Equal(t, http.StatusForbidden, status, "a plain form post gets the status of the refusal")
+	status, body = postPlain(t, app, cookies, unlockForm(fxAliceDN))
+	assert.Equal(t, http.StatusOK, status)
+	has(t, body, "The directory refused the unlock for your account", "the page the redirect leads to shows the refusal")
 }
 
 func TestUnlock_OtherOutcomes(t *testing.T) {
@@ -423,40 +442,39 @@ func TestUnlock_OtherOutcomes(t *testing.T) {
 		err    error
 		result string
 		text   string
-		status int
 		title  string // the lead of the result; "Not unlocked." when empty
 	}{
 		"administrative lock": {
 			err:    fmt.Errorf("unlock %q: pwdAccountLockedTime %q is no time: %w", fxAliceDN, "SECRET-STAMP", ldap.ErrAccountAdministrativelyLocked),
-			result: unlockAdminLock, text: "An administrator set this lock on purpose", status: http.StatusForbidden,
+			result: unlockAdminLock, text: "An administrator set this lock on purpose",
 		},
 		"unsupported server": {
 			err: ldap.ErrUnlockNotSupported, result: unlockUnsupported,
-			text: "does not support unlocking", status: http.StatusForbidden,
+			text: "does not support unlocking",
 		},
 		"account not found": {
 			err: fmt.Errorf("%w: %s", ldap.ErrUserNotFound, fxAliceDN), result: unlockNotFound,
-			text: "not found, or your account cannot read it", status: http.StatusForbidden,
+			text: "not found, or your account cannot read it",
 		},
 		"no answer in time": {
 			err: fmt.Errorf("unlock: %w", context.DeadlineExceeded), result: unlockTimedOut,
-			text: "may still have been applied", status: http.StatusBadGateway, title: "Outcome unknown.",
+			text: "may still have been applied", title: "Outcome unknown.",
 		},
 		"any other failure": {
 			err: errors.New("connection reset by SECRET-HOST"), result: unlockFailed,
-			text: "The unlock failed.", status: http.StatusBadGateway,
+			text: "The unlock failed.",
 		},
 		"client side error code: connection lost": {
 			err:    fmt.Errorf("unlock: %w", goldap.NewError(goldap.ErrorNetwork, errors.New("SECRET connection closed"))),
-			result: "outcome_unknown_connection", text: "may still have been applied", status: http.StatusBadGateway, title: "Outcome unknown.",
+			result: "outcome_unknown_connection", text: "may still have been applied", title: "Outcome unknown.",
 		},
 		"a DN the library refuses": {
 			err:    fmt.Errorf("unlock: %w: %w", ldap.ErrInvalidDN, errors.New("SECRET DN format invalid")),
-			result: unlockInvalidDN, text: "cannot use the name of this account", status: http.StatusForbidden,
+			result: unlockInvalidDN, text: "cannot use the name of this account",
 		},
 		"other result code of the directory": {
 			err:    goldap.NewError(goldap.LDAPResultConstraintViolation, errors.New("SECRET-DETAIL")),
-			result: unlockRefusedDir, text: "The directory refused the unlock.", status: http.StatusForbidden,
+			result: unlockRefusedDir, text: "The directory refused the unlock.",
 		},
 	}
 
@@ -467,9 +485,9 @@ func TestUnlock_OtherOutcomes(t *testing.T) {
 			app, cookies := unlockApp(t, false, u)
 			logged := captureLog(t)
 
-			status, body := postForm(t, app, "/users/unlock", cookies, unlockForm(fxAliceDN), nil)
+			status, body := postPlain(t, app, cookies, unlockForm(fxAliceDN))
 
-			assert.Equal(t, tc.status, status)
+			assert.Equal(t, http.StatusOK, status)
 
 			if tc.title == "" {
 				has(t, body, "Not unlocked.")
@@ -661,21 +679,42 @@ func TestUnlock_PrivilegedTarget(t *testing.T) {
 		cache    []string            // members of the admin group in the service account's cache
 		admin    bool                // the acting user is an administrator
 		failList error               // the group read fails
+		hide     bool                // the admin group is not visible to the user's bind
 		want     string
 	}{
 		"adminCount 1": {target: map[string][]string{"adminCount": {"1"}}, want: unlockRefusedPriv},
 		"adminCount 1, acting user is an admin": {
 			target: map[string][]string{"adminCount": {"1"}}, admin: true, want: unlockOK,
 		},
-		"adminCount 0":                 {target: map[string][]string{"adminCount": {"0"}}, want: unlockOK},
-		"adminCount unreadable":        {target: map[string][]string{}, want: unlockOK},
-		"memberOf the admin group":     {target: map[string][]string{"memberOf": {strings.ToUpper(unlockAdminGroup)}}, want: unlockRefusedPriv},
-		"memberOf another group":       {target: map[string][]string{"memberOf": {fxMidDN}}, want: unlockOK},
-		"listed by member":             {target: map[string][]string{}, group: adminGroupEntry(fxAliceDN), want: unlockRefusedPriv},
-		"listed by uniqueMember":       {target: map[string][]string{}, group: map[string][]string{"uniqueMember": {fxAliceDN}}, want: unlockRefusedPriv},
-		"listed, acting user is admin": {target: map[string][]string{}, group: adminGroupEntry(fxAliceDN), admin: true, want: unlockOK},
-		"group lists others":           {target: map[string][]string{}, group: adminGroupEntry(fxBobDN), want: unlockOK},
-		"admin group not visible":      {target: map[string][]string{}, want: unlockOK},
+		"adminCount 0": {target: map[string][]string{"adminCount": {"0"}}, want: unlockOK},
+		// What decides the privilege cannot be read: the unlock is refused
+		// unless the acting user is an administrator.
+		"adminCount and memberOf hidden": {
+			target: map[string][]string{"memberOf": nil}, want: unlockTargetUnreadable,
+		},
+		"adminCount and memberOf hidden, acting user is an admin": {
+			target: map[string][]string{"memberOf": nil}, admin: true, want: unlockOK,
+		},
+		"memberOf hidden, adminCount 0":                 {target: map[string][]string{"memberOf": nil, "adminCount": {"0"}}, want: unlockOK},
+		"memberOf the admin group":                      {target: map[string][]string{"memberOf": {strings.ToUpper(unlockAdminGroup)}}, want: unlockRefusedPriv},
+		"memberOf another group":                        {target: map[string][]string{"memberOf": {fxMidDN}}, want: unlockOK},
+		"listed by member":                              {target: map[string][]string{}, group: adminGroupEntry(fxAliceDN), want: unlockRefusedPriv},
+		"listed by uniqueMember":                        {target: map[string][]string{}, group: map[string][]string{"uniqueMember": {fxAliceDN}}, want: unlockRefusedPriv},
+		"listed, acting user is admin":                  {target: map[string][]string{}, group: adminGroupEntry(fxAliceDN), admin: true, want: unlockOK},
+		"group lists others":                            {target: map[string][]string{}, group: adminGroupEntry(fxBobDN), want: unlockOK},
+		"admin group not visible":                       {target: map[string][]string{}, hide: true, want: unlockTargetUnreadable},
+		"admin group not visible, acting user is admin": {target: map[string][]string{}, hide: true, admin: true, want: unlockOK},
+		"admin group: access denied": {
+			target: map[string][]string{}, failList: goldap.NewError(goldap.LDAPResultInsufficientAccessRights, errors.New("denied")),
+			want: unlockTargetUnreadable,
+		},
+		"admin group: access denied, acting user is admin": {
+			target: map[string][]string{}, failList: goldap.NewError(goldap.LDAPResultInsufficientAccessRights, errors.New("denied")),
+			admin: true, want: unlockOK,
+		},
+		"memberOf names another group, admin group not visible": {
+			target: map[string][]string{"memberOf": {fxMidDN}}, hide: true, want: unlockTargetUnreadable,
+		},
 		// The service account's cache lists the target, the acting user's bind
 		// does not see it: a refusal on the cache's word would tell a user
 		// that a hidden account is privileged.
@@ -690,8 +729,11 @@ func TestUnlock_PrivilegedTarget(t *testing.T) {
 			u := lockedAlice()
 			u.entries[strings.ToLower(fxAliceDN)] = mergeAttrs(u.entries[strings.ToLower(fxAliceDN)], tc.target)
 
-			if tc.group != nil {
+			switch {
+			case tc.group != nil:
 				u.put(unlockAdminGroup, tc.group)
+			case !tc.hide:
+				u.put(unlockAdminGroup, adminGroupEntry(fxBobDN))
 			}
 
 			if tc.failList != nil {
@@ -705,20 +747,19 @@ func TestUnlock_PrivilegedTarget(t *testing.T) {
 				append(fixtureGroups(), cachetest.NewGroupWithDN(unlockAdminGroup, "admins", tc.cache)), []ldap.Computer{})
 			logged := captureLog(t)
 
-			status, body := postForm(t, app, "/users/unlock", cookies, unlockForm(fxAliceDN), nil)
+			status, body := postPlain(t, app, cookies, unlockForm(fxAliceDN))
 
 			lines := auditLines(logged.String())
 			require.Len(t, lines, 1)
 			assert.Contains(t, lines[0], `"result":"`+tc.want+`"`)
+			assert.Equal(t, http.StatusOK, status)
 
 			if tc.want == unlockOK {
-				assert.Equal(t, http.StatusOK, status)
 				assert.Len(t, u.unlockCalls(), 1)
 
 				return
 			}
 
-			assert.Equal(t, http.StatusForbidden, status)
 			assert.Empty(t, u.unlockCalls(), "the directory was not asked to unlock")
 			has(t, body, "Not unlocked.")
 		})
@@ -759,7 +800,7 @@ func TestListedInGroup_EscapesTheDNInTheFilter(t *testing.T) {
 	f := newFakeSecurityClient()
 	f.put(unlockAdminGroup, map[string][]string{})
 
-	_, err := listedInGroup(t.Context(), f, unlockAdminGroup, "cn=Smith\\, J (a)*,ou=people,dc=test,dc=local")
+	_, _, err := listedInGroup(t.Context(), f, unlockAdminGroup, "cn=Smith\\, J (a)*,ou=people,dc=test,dc=local")
 	require.NoError(t, err)
 	require.Len(t, f.requests, 1)
 
@@ -777,9 +818,9 @@ func TestUnlock_TargetThatCannotBeReadIsNotUnlocked(t *testing.T) {
 	delete(u.entries, strings.ToLower(fxAliceDN))
 	logged := captureLog(t)
 
-	status, body := postForm(t, app, "/users/unlock", cookies, unlockForm(fxAliceDN), nil)
+	status, body := postPlain(t, app, cookies, unlockForm(fxAliceDN))
 
-	assert.Equal(t, http.StatusForbidden, status)
+	assert.Equal(t, http.StatusOK, status)
 	assert.Empty(t, u.unlockCalls())
 	has(t, body, "cannot read this account")
 	assert.Contains(t, logged.String(), `"result":"refused_target_not_readable"`)
@@ -830,17 +871,48 @@ func TestUnlock_NeverUsesTheServiceAccount(t *testing.T) {
 	assert.Len(t, u.unlockCalls(), 1, "one attempt, no second one")
 }
 
-func TestUnlock_PlainFormPostRendersTheUserPage(t *testing.T) {
+// A plain form post is answered with a redirect to the user page, and the
+// outcome is shown once there: a reload of the page, which asks for the page
+// again and does not post the form, neither unlocks again nor repeats the
+// outcome.
+func TestUnlock_PlainFormPostRedirectsAndShowsTheOutcomeOnce(t *testing.T) {
 	u := lockedAlice()
 	app, cookies := unlockApp(t, false, u)
 
-	status, body := postForm(t, app, "/users/unlock", cookies, unlockForm(fxAliceDN), nil)
+	resp, _ := postFormResponse(t, app, "/users/unlock", cookies, unlockForm(fxAliceDN), nil)
+	require.Equal(t, http.StatusSeeOther, resp.StatusCode)
 
+	location := resp.Header.Get("Location")
+	require.Equal(t, "/users/"+url.PathEscape(fxAliceDN)+"?security=inline", location)
+	assert.Len(t, u.unlockCalls(), 1)
+
+	all := append(append([]*http.Cookie{}, cookies...), resp.Cookies()...)
+
+	status, body := getBody(t, app, location, all, nil)
 	require.Equal(t, http.StatusOK, status)
 	has(t, body, "<!doctype html>")
 	has(t, body, "drawer--full")
 	has(t, body, "Unlock sent.")
 	lacks(t, body, "data-account-security-loading")
+
+	status, body = getBody(t, app, location, all, nil)
+	require.Equal(t, http.StatusOK, status)
+	lacks(t, body, "Unlock sent.", "a reload does not repeat the outcome")
+	assert.Len(t, u.unlockCalls(), 1, "and does not unlock again")
+}
+
+// The outcome that a plain post keeps belongs to the account it was made for.
+func TestUnlock_OutcomeOfAnotherAccountIsNotShown(t *testing.T) {
+	u := lockedAlice()
+	app, cookies := unlockApp(t, false, u)
+
+	resp, _ := postFormResponse(t, app, "/users/unlock", cookies, unlockForm(fxAliceDN), nil)
+	require.Equal(t, http.StatusSeeOther, resp.StatusCode)
+
+	all := append(append([]*http.Cookie{}, cookies...), resp.Cookies()...)
+
+	_, body := getBody(t, app, "/users/"+url.PathEscape(fxBobDN)+"?security=inline", all, nil)
+	lacks(t, body, "Unlock sent.")
 }
 
 func TestAccountSecurityFragment_OffersTheUnlockOnlyForALiftableLock(t *testing.T) {
