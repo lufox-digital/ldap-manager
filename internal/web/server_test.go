@@ -151,6 +151,7 @@ func setupFullTestApp(t *testing.T) (*App, *session.Store) {
 	app.registerExportRoutes(protected)
 	protected.Get("/compare", app.handleCompare)
 	app.registerDirectoryPage(protected)
+	app.registerDirectoryViews(protected)
 	protected.Get("/users/*", app.handleUserV2)
 	protected.Get("/groups/*", app.handleGroupV2)
 	protected.Get("/computers/*", app.handleComputerV2)

@@ -59,9 +59,57 @@ on the two fragment routes anything else is answered with 400 and nothing is rea
 viewer snapshot is loaded). A directory that does not answer within 8 seconds gives a gateway timeout, and one that
 rejects your sign-in ends the session.
 
+## Navigation entries
+
+An operator can add entries to the top bar that open a table of the entries matching a filter. The file is read once
+at startup from `LDAP_DIRECTORY_VIEWS_FILE`; without the setting there are no entries. A change needs a restart.
+
+```yaml
+directory_views:
+  - id: printers
+    label: Printers
+    icon: computer
+    base_dn: "ou=Printer,dc=example,dc=com"
+    filter: "(objectClass=*)"
+    columns:
+      - cn
+      - description
+
+  - id: field-employees
+    label: Field Employees
+    icon: user
+    base_dn: "ou=FieldEmployees,dc=example,dc=com"
+    filter: "(objectClass=person)"
+    columns:
+      - cn
+      - attribute: mail
+        label: E-mail
+```
+
+| Field     | Meaning                                                                                    |
+| --------- | ------------------------------------------------------------------------------------------ |
+| `id`      | Required. a-z, 0-9 and `-`, up to 32 characters, unique. Address: `/directory/views/<id>`. |
+| `label`   | Required. Text in the top bar and the page title, up to 40 characters.                     |
+| `icon`    | Optional: `user`, `group`, `computer` or `container` (default).                            |
+| `base_dn` | Required. The search covers this entry and all below; `LDAP_BASE_DN` or below it.          |
+| `filter`  | Optional, default `(objectClass=*)`. An LDAP filter of up to 1024 characters.              |
+| `columns` | Optional, up to 8, default `cn`. An attribute name, or `attribute` with a `label`.         |
+
+The table lists up to 200 entries, sorted by name, with a link to each entry in the browser. A cell shows up to five
+values and counts the rest. The search runs with the signed-in user's own bind, so the table shows what that account
+may read, within 8 seconds.
+
+The filter is the operator's own and may be any LDAP filter. The file is trusted; the denylist of secret attributes
+still applies: the file is refused if a filter names one of them (`userPassword`, `unicodePwd` and the others listed
+above) or a column is one, and a secret value is never shown. The filter check reads attribute names by their
+spelling; it does not know an attribute by its OID.
+
+A file that is missing, is no valid YAML, has an unknown field, or breaks a rule above stops the server at startup with
+a message such as `directory views file views.yaml: entry 2 (id "field-employees"), field base_dn: must be
+dc=example,dc=com or below`. At most 12 entries are accepted.
+
 ## Not included yet
 
 A search with its own filter and scope (a typed filter would let a yes-or-no answer reveal attributes that the entry
-view hides), navigation entries and table views
-defined in a configuration file, attribute labels and columns, and opening the tree down to a linked
-entry.
+view hides), sorting and attribute labels in the entry view, an attribute filter in the entry view, and opening the tree
+down to a linked entry.

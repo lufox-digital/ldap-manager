@@ -3457,6 +3457,7 @@ button.kv-edit__save {
 .dir-results__item { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.1rem 0.5rem; padding: 0.2rem 0.4rem; margin: 0; list-style: none; }
 .dir-results__link { color: var(--fg); text-decoration: underline; overflow-wrap: anywhere; font-size: 0.9rem; }
 .dir-results__dn { flex-basis: 100%; padding-left: 1.5rem; color: var(--fg-muted); font-family: var(--font-mono, monospace); font-size: 0.8rem; overflow-wrap: anywhere; }
+.dir-view__link { color: var(--fg); text-decoration: underline; overflow-wrap: anywhere; }
 .dir-note { list-style: none; margin: 0; padding: 0.25rem 0.4rem; color: var(--fg-muted); font-size: 0.9rem; }
 .dir-entry__title { margin: 0; overflow-wrap: anywhere; }
 .dir-entry__dn { margin: 0.25rem 0 1rem; color: var(--fg-muted); font-family: var(--font-mono, monospace); font-size: 0.85rem; overflow-wrap: anywhere; }

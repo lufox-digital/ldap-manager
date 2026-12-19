@@ -54,6 +54,12 @@ type Opts struct {
 	// pinning becomes a no-op).
 	PinnedPath string
 
+	// DirectoryViewsFile is the YAML file that defines the extra navigation
+	// entries of the directory browser (--directory-views-file /
+	// LDAP_DIRECTORY_VIEWS_FILE). Empty means none: the navigation stays as it
+	// is. The file is read once at startup, and an invalid file stops the start.
+	DirectoryViewsFile string
+
 	// Cookie security settings
 	CookieSecure bool
 
@@ -481,6 +487,11 @@ func Parse() (*Opts, error) {
 				"otherwise 'pinned.bbolt' in cwd). Set to 'none' to disable pinning entirely "+
 				"(useful on read-only filesystems).")
 
+		fDirectoryViewsFile = flag.String("directory-views-file", envStringOrDefault("LDAP_DIRECTORY_VIEWS_FILE", ""),
+			"Path of a YAML file that defines extra navigation entries of the directory browser "+
+				"(id, label, icon, base_dn, filter, columns). Empty means none. "+
+				"An invalid file stops the start.")
+
 		// Cookie security configuration
 		fCookieSecure = flag.Bool("cookie-secure", cookieSecure,
 			"Require HTTPS for session and CSRF cookies. "+
@@ -610,6 +621,8 @@ func Parse() (*Opts, error) {
 		SessionPath:     *fSessionPath,
 		SessionDuration: *fSessionDuration,
 		PinnedPath:      *fPinnedPath,
+
+		DirectoryViewsFile: *fDirectoryViewsFile,
 
 		CookieSecure:   *fCookieSecure,
 		TrustedProxies: trustedProxies,

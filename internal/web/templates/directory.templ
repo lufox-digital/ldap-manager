@@ -135,6 +135,92 @@ func directorySearchBase(vm DirectoryPageVM) string {
 	return vm.Root.DN
 }
 
+// DirectoryViewColumn is one column of a directory view.
+type DirectoryViewColumn struct {
+	Attribute string
+	Label     string
+}
+
+// DirectoryViewRow is one entry of a directory view: its name, its address in
+// the browser and one list of display values per column.
+type DirectoryViewRow struct {
+	DN    string
+	Label string
+	Kind  string
+	URL   string
+	Cells [][]string
+}
+
+// DirectoryViewVM is the page of one directory view. Unreadable means the bind
+// may not read the base; Truncated means more than Cap entries match.
+type DirectoryViewVM struct {
+	ID         string
+	Label      string
+	Kind       string
+	Base       string
+	Columns    []DirectoryViewColumn
+	Rows       []DirectoryViewRow
+	Truncated  bool
+	Unreadable bool
+	Cap        int
+}
+
+// DirectoryViewPage renders one directory view as a table.
+templ DirectoryViewPage(vm DirectoryViewVM, palettePinned []PinnedEntry) {
+	@baseV2PageScroll(vm.Label) {
+		@topnavV2(DirectoryViewPath(vm.ID))
+		<main id="main-content" class="list-table-page directory-page">
+			<header class="list-table-page__head">
+				<h1 class="list-table-page__title">
+					<span class="dir-node__icon" aria-hidden="true">@iconForEntity(vm.Kind)</span>
+					{ vm.Label }
+				</h1>
+				<p class="list-table-page__count">{ "Entries below " + vm.Base + ", read with your own sign-in." }</p>
+			</header>
+			<div data-directory-view>
+				if vm.Unreadable {
+					<p class="dir-note" data-dir-state="unreadable">This entry does not exist, or your account may not read it. The directory does not tell the two apart.</p>
+				} else if len(vm.Rows) == 0 {
+					<p class="dir-note" data-dir-state="empty">No entries match this view.</p>
+				} else {
+					<table class="list-table dir-attrs dir-view">
+						<caption class="sr-only">{ vm.Label }</caption>
+						<thead>
+							<tr>
+								<th scope="col">Entry</th>
+								for _, col := range vm.Columns {
+									<th scope="col">{ col.Label }</th>
+								}
+							</tr>
+						</thead>
+						<tbody>
+							for _, row := range vm.Rows {
+								<tr data-kind={ row.Kind }>
+									<th scope="row" class="dir-attrs__name">
+										<span class="dir-node__icon" aria-hidden="true">@iconForEntity(row.Kind)</span>
+										<a href={ templ.SafeURL(row.URL) } class="dir-view__link">{ row.Label }</a>
+									</th>
+									for _, cell := range row.Cells {
+										<td>
+											for _, v := range cell {
+												<div class="dir-value"><span class="dir-value__text">{ v }</span></div>
+											}
+										</td>
+									}
+								</tr>
+							}
+						</tbody>
+					</table>
+					if vm.Truncated {
+						<p class="dir-note" data-dir-state="truncated">{ "Showing the first " + strconv.Itoa(len(vm.Rows)) + " entries. More match this view." }</p>
+					}
+				}
+			</div>
+			@paletteV2WithPinned(palettePinned)
+		</main>
+	}
+}
+
 // DirectoryPageV2 renders the directory browser.
 templ DirectoryPageV2(vm DirectoryPageVM, palettePinned []PinnedEntry) {
 	@baseV2PageScroll("Directory") {

@@ -145,6 +145,20 @@ serialNumber: SN-0001
 description: Laser printer, first floor
 `
 
+// directoryViewsE2E is the navigation entries file of the e2e app.
+const directoryViewsE2E = `
+directory_views:
+  - id: printers
+    label: Printers
+    icon: computer
+    base_dn: "ou=printers,dc=example,dc=com"
+    filter: "(objectClass=device)"
+    columns:
+      - cn
+      - attribute: description
+        label: Notes
+`
+
 // TestMain boots the e2e harness:
 //
 //  1. chdir to repo root so NewApp can load internal/web/static/manifest.json
@@ -197,7 +211,20 @@ func TestMain(m *testing.M) {
 		log.Fatalf("e2e bootstrap: free port: %v", err)
 	}
 
+	viewsDir, err := os.MkdirTemp("", "ldap-manager-e2e-views-")
+	if err != nil {
+		log.Fatalf("e2e bootstrap: views dir: %v", err)
+	}
+
+	defer func() { _ = os.RemoveAll(viewsDir) }()
+
+	viewsFile := filepath.Join(viewsDir, "views.yaml")
+	if err := os.WriteFile(viewsFile, []byte(directoryViewsE2E), 0o600); err != nil {
+		log.Fatalf("e2e bootstrap: views file: %v", err)
+	}
+
 	app, err := web.NewApp(&options.Opts{
+		DirectoryViewsFile: viewsFile,
 		LDAP: ldap.Config{
 			Server:            ldapURI,
 			BaseDN:            bootstrapBaseDN,
