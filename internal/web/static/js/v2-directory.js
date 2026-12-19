@@ -167,6 +167,8 @@
         p.setAttribute("data-dir-state", "error");
         p.textContent = "The entry could not be loaded (" + err.message + ").";
         replaceChildren(panel, [p]);
+        // The panel is no live region and focus stays in the tree.
+        if (status) status.textContent = p.textContent;
       });
   }
 

@@ -41,8 +41,9 @@ account read. An entry that does not exist and one you may not read look the sam
 account may not read it"), and an attribute you may not read is missing from the list. Whether an entry has children is
 read from `hasSubordinates`, which Active Directory does not have and OpenLDAP may hide from you; such an entry can be
 opened and then reads "No entries below this one". The `dn` parameter must be a valid DN at or below `LDAP_BASE_DN`;
-anything else is answered with 400 and nothing is read. A directory that does not answer within 8 seconds gives a
-gateway timeout, and one that rejects your sign-in ends the session.
+on the two fragment routes anything else is answered with 400 and nothing is read (the page route validates after the
+viewer snapshot is loaded). A directory that does not answer within 8 seconds gives a gateway timeout, and one that
+rejects your sign-in ends the session.
 
 ## Not included yet
 

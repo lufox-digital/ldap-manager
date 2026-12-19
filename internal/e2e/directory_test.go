@@ -196,3 +196,30 @@ func TestDirectory_FailedLoadIsAnnounced(t *testing.T) {
 	_, err := page.WaitForFunction("() => document.querySelector('[data-directory-status]').textContent.startsWith('The children could not be loaded')", nil)
 	require.NoError(t, err, "the failure note is also in the status line")
 }
+
+// TestDirectory_FailedEntryLoadIsAnnounced checks that a failed entry load is
+// also written to the status line, which would otherwise still name the entry
+// that was shown before.
+func TestDirectory_FailedEntryLoadIsAnnounced(t *testing.T) {
+	cfg := DefaultTestConfig()
+	tb := NewTestBrowser(t, cfg)
+	defer tb.Close()
+
+	page := tb.NewPage(t)
+	tp := NewTestPage(t, page, cfg)
+	require.NoError(t, tp.LoginAsTestUser())
+	require.NoError(t, page.SetViewportSize(1280, 900))
+	tp.Navigate("/directory")
+
+	require.NoError(t, page.Route("**/directory/entry*", func(route playwright.Route) {
+		_ = route.Fulfill(playwright.RouteFulfillOptions{Status: playwright.Int(500), Body: "failed"})
+	}))
+
+	root := treeItem(page, bootstrapBaseDN)
+	require.NoError(t, root.WaitFor())
+	require.NoError(t, root.Focus())
+	require.NoError(t, page.Keyboard().Press("Enter"))
+
+	_, err := page.WaitForFunction("() => document.querySelector('[data-directory-status]').textContent.startsWith('The entry could not be loaded')", nil)
+	require.NoError(t, err, "the failure is also in the status line")
+}

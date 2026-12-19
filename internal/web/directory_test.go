@@ -261,6 +261,39 @@ func TestDirectory_ChildrenKeepWhatAServerLimitLeft(t *testing.T) {
 	require.Equal(t, http.StatusOK, status)
 	has(t, body, `aria-label="cn=a"`)
 	has(t, body, `data-dir-state="truncated"`)
+	has(t, body, "Showing the first 1 entries.")
+	lacks(t, body, "first 500 entries")
+}
+
+// A cut-off list with nothing in it does not claim the entry has no children.
+func TestDirectory_CutEmptyListIsNotEmpty(t *testing.T) {
+	f := newFakeDirectory()
+	f.errs[dirBase] = &goldap.Error{ResultCode: goldap.LDAPResultSizeLimitExceeded}
+	app, cookies := directoryApp(t, f)
+
+	status, body := dirGet(t, app, cookies, "/directory/children", url.Values{"dn": {dirBase}})
+	require.Equal(t, http.StatusOK, status)
+	lacks(t, body, "No entries below this one")
+	has(t, body, `data-dir-state="truncated"`)
+}
+
+// A worker that starts after its deadline binds nothing.
+func TestDirectoryRead_NoBindAfterTheDeadline(t *testing.T) {
+	app, _ := directoryApp(t, newFakeDirectory())
+	dials := 0
+	app.directoryDial = func(context.Context, string, string) (directoryReader, func(), error) {
+		dials++
+
+		return nil, func() {}, errors.New("must not be called")
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	got := directoryRead(ctx, app, "sid-late", "cn=a", "pw", func(context.Context, directoryReader) (int, error) { return 1, nil })
+	require.Error(t, got.err)
+	assert.False(t, got.rejected)
+	assert.Zero(t, dials)
 }
 
 // An entry the bind cannot see, and one that does not exist, read the same:
@@ -557,10 +590,12 @@ func TestDirectory_ClientTimeoutsAnswer504(t *testing.T) {
 		err  error
 		want int
 	}{
-		"deadline error":  {context.DeadlineExceeded, http.StatusGatewayTimeout},
-		"wrapped":         {fmt.Errorf("search: %w", context.DeadlineExceeded), http.StatusGatewayTimeout},
-		"network timeout": {&net.OpError{Op: "read", Err: netTimeout{}}, http.StatusGatewayTimeout},
-		"other failure":   {errors.New("connection reset"), http.StatusBadGateway},
+		"deadline error":    {context.DeadlineExceeded, http.StatusGatewayTimeout},
+		"wrapped":           {fmt.Errorf("search: %w", context.DeadlineExceeded), http.StatusGatewayTimeout},
+		"network timeout":   {&net.OpError{Op: "read", Err: netTimeout{}}, http.StatusGatewayTimeout},
+		"server time limit": {fmt.Errorf("list: %w", &goldap.Error{ResultCode: goldap.LDAPResultTimeLimitExceeded}), http.StatusGatewayTimeout},
+		"other ldap error":  {&goldap.Error{ResultCode: goldap.LDAPResultBusy}, http.StatusBadGateway},
+		"other failure":     {errors.New("connection reset"), http.StatusBadGateway},
 	}
 
 	for name, tc := range cases {

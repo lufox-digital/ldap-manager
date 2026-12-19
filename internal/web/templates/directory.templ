@@ -135,11 +135,11 @@ templ DirectoryChildren(vm DirectoryChildrenVM) {
 	}
 	if vm.Unreadable {
 		<li role="none" class="dir-note" data-dir-state="unreadable">This entry does not exist, or your account may not read it. The directory does not tell the two apart.</li>
-	} else if len(vm.Nodes) == 0 {
+	} else if len(vm.Nodes) == 0 && !vm.Truncated {
 		<li role="none" class="dir-note" data-dir-state="empty">No entries below this one.</li>
 	}
 	if vm.Truncated {
-		<li role="none" class="dir-note" data-dir-state="truncated">{ "Showing the first " + strconv.Itoa(vm.Cap) + " entries. More exist below this one and are not listed." }</li>
+		<li role="none" class="dir-note" data-dir-state="truncated">{ "Showing the first " + strconv.Itoa(len(vm.Nodes)) + " entries. More exist below this one and are not listed." }</li>
 	}
 }
 

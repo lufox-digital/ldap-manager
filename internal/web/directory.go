@@ -279,6 +279,12 @@ func directoryRead[T any](
 		return directoryOutcome[T]{err: errDirectoryRejected, rejected: true}
 	}
 
+	// A worker that starts after the deadline must not open a connection the
+	// request no longer waits for.
+	if err := ctx.Err(); err != nil {
+		return directoryOutcome[T]{err: err}
+	}
+
 	reader, release, err := a.directoryReaderFor(ctx, dn, password)
 	if err != nil {
 		return directoryOutcome[T]{err: err, rejected: isRejectedCredentials(err)}
@@ -301,6 +307,11 @@ func isTimeout(err error) bool {
 	}
 
 	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+
+	// The server's own time limit is a timeout too.
+	if resultCode(err) == int(goldap.LDAPResultTimeLimitExceeded) {
 		return true
 	}
 
