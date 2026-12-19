@@ -96,6 +96,13 @@
     });
   }
 
+  // A note in a group (empty, cut off, failed) is not focusable: say it in the
+  // status line, or a screen reader user hears only "expanded".
+  function announceNote(group) {
+    var n = group.querySelector(":scope > .dir-note");
+    if (n && status) status.textContent = n.textContent;
+  }
+
   function open(item) {
     var group = groupOf(item);
     if (!group || isOpen(item)) return;
@@ -114,6 +121,7 @@
         item.setAttribute("data-loaded", "true");
         group.hidden = false;
         item.setAttribute("aria-expanded", "true");
+        announceNote(group);
       })
       .catch(function (err) {
         if (err.message === "signed out") return;
@@ -121,6 +129,7 @@
         group.hidden = false;
         item.setAttribute("aria-expanded", "true");
         item.removeAttribute("data-loaded");
+        announceNote(group);
       })
       .then(function () {
         item.removeAttribute("aria-busy");

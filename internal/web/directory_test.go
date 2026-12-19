@@ -3,7 +3,9 @@ package web
 import (
 	"context"
 	"errors"
+	"fmt"
 	"iter"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -470,4 +472,105 @@ func TestResultCodeAndHidden(t *testing.T) {
 	assert.True(t, hidden(errors.Join(errors.New("x"), &goldap.Error{ResultCode: goldap.LDAPResultInsufficientAccessRights})))
 	assert.False(t, hidden(&goldap.Error{ResultCode: goldap.LDAPResultBusy}))
 	assert.False(t, hidden(errors.New("plain")))
+}
+
+// An attribute with many values (a large group's members) shows the first
+// directoryValueCap values and counts the rest.
+func TestDirectory_LongValueListsAreCut(t *testing.T) {
+	f := newFakeDirectory()
+	dn := "cn=everyone," + dirOU
+	members := make([]string, 0, directoryValueCap+7)
+
+	for i := range directoryValueCap + 7 {
+		members = append(members, "cn=m"+itoa(i)+","+dirOU)
+	}
+
+	f.entries[strings.ToLower(dn)] = dirEntry(dn, map[string][]string{"objectClass": {"groupOfNames"}, "member": members})
+	app, cookies := directoryApp(t, f)
+
+	status, body := dirGet(t, app, cookies, "/directory/entry", url.Values{"dn": {dn}})
+	require.Equal(t, http.StatusOK, status)
+
+	has(t, body, "cn=m0,"+dirOU)
+	has(t, body, "cn=m"+itoa(directoryValueCap-1)+",")
+	lacks(t, body, "cn=m"+itoa(directoryValueCap)+",")
+	has(t, body, "7 more values are not shown.")
+}
+
+// Credential attributes stay hidden under their option-carrying names and
+// under the names directory servers use besides userPassword.
+func TestDirectory_SensitiveAttributesStayHidden(t *testing.T) {
+	f := newFakeDirectory()
+	dn := "cn=pc01," + dirOU
+	f.entries[strings.ToLower(dn)] = dirEntry(dn, map[string][]string{
+		"objectClass":        {"computer"},
+		"ms-Mcs-AdmPwd":      {"Zx-laps-one"},
+		"msLAPS-Password":    {"Zx-laps-two"},
+		"userPassword;x-opt": {"Zx-option-value"},
+		"krbPrincipalKey":    {"Zx-kerberos-value"},
+		"description":        {"visible text"},
+	})
+	app, cookies := directoryApp(t, f)
+
+	_, body := dirGet(t, app, cookies, "/directory/entry", url.Values{"dn": {dn}})
+
+	has(t, body, "visible text")
+
+	for _, value := range []string{"Zx-laps-one", "Zx-laps-two", "Zx-option-value", "Zx-kerberos-value"} {
+		lacks(t, body, value)
+	}
+
+	assert.Equal(t, 4, strings.Count(body, "hidden: sensitive attribute"))
+}
+
+// A value with a bidirectional override is shown as binary, not as text that
+// reorders its surroundings.
+func TestIsDisplayTextRefusesBidiOverrides(t *testing.T) {
+	assert.True(t, isDisplayText([]byte("plain \u00e4 text\n")))
+	assert.False(t, isDisplayText([]byte("ab\u202ecd")))
+	assert.False(t, isDisplayText([]byte("ab\u2066cd")))
+}
+
+// failingReader fails every paged read at once with err, as a client does
+// when its own timeout, set to the time left, fires before the request's.
+type failingReader struct {
+	*fakeDirectory
+	err error
+}
+
+func (r failingReader) SearchPagedIter(context.Context, *goldap.SearchRequest, uint32) iter.Seq2[*goldap.Entry, error] {
+	return func(yield func(*goldap.Entry, error) bool) { yield(nil, r.err) }
+}
+
+type netTimeout struct{}
+
+func (netTimeout) Error() string   { return "i/o timeout" }
+func (netTimeout) Timeout() bool   { return true }
+func (netTimeout) Temporary() bool { return false }
+
+// A timeout the client reports itself is a 504 like the request's own deadline,
+// not a 502; any other failure stays a 502.
+func TestDirectory_ClientTimeoutsAnswer504(t *testing.T) {
+	cases := map[string]struct {
+		err  error
+		want int
+	}{
+		"deadline error":  {context.DeadlineExceeded, http.StatusGatewayTimeout},
+		"wrapped":         {fmt.Errorf("search: %w", context.DeadlineExceeded), http.StatusGatewayTimeout},
+		"network timeout": {&net.OpError{Op: "read", Err: netTimeout{}}, http.StatusGatewayTimeout},
+		"other failure":   {errors.New("connection reset"), http.StatusBadGateway},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeDirectory()
+			app, cookies := directoryApp(t, f)
+			app.directoryDial = func(context.Context, string, string) (directoryReader, func(), error) {
+				return failingReader{f, tc.err}, func() {}, nil
+			}
+
+			status, _ := dirGet(t, app, cookies, "/directory/children", url.Values{"dn": {dirBase}})
+			assert.Equal(t, tc.want, status)
+		})
+	}
 }

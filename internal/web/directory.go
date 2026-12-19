@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"iter"
+	"net"
 	"net/url"
 	"slices"
 	"sort"
@@ -28,6 +29,9 @@ const (
 	// directoryChildCap is the most children one expansion lists. A container
 	// with more entries shows the first directoryChildCap and says so.
 	directoryChildCap = 500
+	// directoryValueCap is how many values of one attribute the entry view
+	// shows; a large group lists its members in one attribute.
+	directoryValueCap = 200
 	// directoryTimeout bounds one request of the directory browser, dial and
 	// bind included.
 	directoryTimeout = 8 * time.Second
@@ -51,17 +55,35 @@ var directoryEntryAttrs = []string{"*", "+"}
 // directorySensitive lists attributes whose values are never shown, even
 // when the bind may read them (lower case).
 var directorySensitive = map[string]bool{
-	"userpassword":            true,
-	"unicodepwd":              true,
-	"ntpassword":              true,
-	"sambantpassword":         true,
-	"sambalmpassword":         true,
-	"supplementalcredentials": true,
-	"msds-managedpassword":    true,
-	"pwdhistory":              true,
-	"dbcspwd":                 true,
-	"lmpwdhistory":            true,
-	"ntpwdhistory":            true,
+	"userpassword":                    true,
+	"unicodepwd":                      true,
+	"ntpassword":                      true,
+	"sambantpassword":                 true,
+	"sambalmpassword":                 true,
+	"supplementalcredentials":         true,
+	"msds-managedpassword":            true,
+	"pwdhistory":                      true,
+	"dbcspwd":                         true,
+	"lmpwdhistory":                    true,
+	"ntpwdhistory":                    true,
+	"authpassword":                    true,
+	"unixuserpassword":                true,
+	"userpkcs12":                      true,
+	"ms-mcs-admpwd":                   true,
+	"mslaps-password":                 true,
+	"mslaps-encryptedpassword":        true,
+	"mslaps-encryptedpasswordhistory": true,
+	"krbprincipalkey":                 true,
+	"krbextradata":                    true,
+	"ipanthash":                       true,
+}
+
+// isSensitiveAttribute compares the name without its options, so that
+// "userPassword;binary" is as hidden as "userPassword".
+func isSensitiveAttribute(name string) bool {
+	base, _, _ := strings.Cut(name, ";")
+
+	return directorySensitive[strings.ToLower(base)]
 }
 
 var (
@@ -147,6 +169,12 @@ func readDirectory[T any](a *App, c fiber.Ctx, work func(ctx context.Context, r 
 
 	select {
 	case got := <-done:
+		// Deadline and answer can become ready together, and the client has its
+		// own timeout set to the time left: both read as a timeout.
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) || isTimeout(got.err) {
+			return zero, errDirectoryTimeout
+		}
+
 		if got.err != nil && isRejectedCredentials(got.err) {
 			return zero, a.endSessionOnRejectedCredentials(sess)
 		}
@@ -155,6 +183,23 @@ func readDirectory[T any](a *App, c fiber.Ctx, work func(ctx context.Context, r 
 	case <-ctx.Done():
 		return zero, errDirectoryTimeout
 	}
+}
+
+// isTimeout reports a deadline or network timeout error.
+func isTimeout(err error) bool {
+	if err == nil {
+		return false
+	}
+
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+
+	if ne, ok := errors.AsType[net.Error](err); ok {
+		return ne.Timeout()
+	}
+
+	return false
 }
 
 // directoryReaderFor opens the user-bound client, or returns the injected one.
@@ -466,13 +511,19 @@ func buildDirectoryEntry(ctx context.Context, r directoryReader, dn string) (tem
 func directoryAttribute(attr *goldap.EntryAttribute) templates.DirectoryAttribute {
 	out := templates.DirectoryAttribute{Name: attr.Name}
 
-	if directorySensitive[strings.ToLower(attr.Name)] {
+	if isSensitiveAttribute(attr.Name) {
 		out.Values = []templates.DirectoryValue{{Hidden: true}}
 
 		return out
 	}
 
-	for _, raw := range attr.ByteValues {
+	for i, raw := range attr.ByteValues {
+		if i >= directoryValueCap {
+			out.More = len(attr.ByteValues) - directoryValueCap
+
+			break
+		}
+
 		if isDisplayText(raw) {
 			out.Values = append(out.Values, templates.DirectoryValue{Text: string(raw)})
 		} else {
@@ -492,6 +543,11 @@ func isDisplayText(raw []byte) bool {
 
 	for _, r := range string(raw) {
 		if unicode.IsControl(r) && r != '\n' && r != '\r' && r != '\t' {
+			return false
+		}
+
+		// Bidirectional overrides and isolates reorder the text around them.
+		if (r >= 0x202A && r <= 0x202E) || (r >= 0x2066 && r <= 0x2069) {
 			return false
 		}
 	}

@@ -170,3 +170,29 @@ func TestDirectory_DeepLinkAndNarrowScreen(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 400, resp.Status())
 }
+
+// TestDirectory_FailedLoadIsAnnounced checks that a note inside the tree, which
+// cannot take focus, is also written to the status line a screen reader reads.
+func TestDirectory_FailedLoadIsAnnounced(t *testing.T) {
+	cfg := DefaultTestConfig()
+	tb := NewTestBrowser(t, cfg)
+	defer tb.Close()
+
+	page := tb.NewPage(t)
+	tp := NewTestPage(t, page, cfg)
+	require.NoError(t, tp.LoginAsTestUser())
+	require.NoError(t, page.SetViewportSize(1280, 900))
+	tp.Navigate("/directory")
+
+	require.NoError(t, page.Route("**/directory/children*", func(route playwright.Route) {
+		_ = route.Fulfill(playwright.RouteFulfillOptions{Status: playwright.Int(500), Body: "failed"})
+	}))
+
+	root := treeItem(page, bootstrapBaseDN)
+	require.NoError(t, root.WaitFor())
+	require.NoError(t, root.Focus())
+	require.NoError(t, page.Keyboard().Press("ArrowRight"))
+
+	_, err := page.WaitForFunction("() => document.querySelector('[data-directory-status]').textContent.startsWith('The children could not be loaded')", nil)
+	require.NoError(t, err, "the failure note is also in the status line")
+}

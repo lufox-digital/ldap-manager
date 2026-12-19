@@ -39,6 +39,9 @@ type DirectoryValue struct {
 type DirectoryAttribute struct {
 	Name   string
 	Values []DirectoryValue
+	// More counts the values left out because the attribute has more than
+	// the page shows.
+	More int
 }
 
 // DirectoryEntryVM is the attribute view of one entry. Unreadable means the
@@ -177,6 +180,9 @@ templ DirectoryEntry(vm DirectoryEntryVM) {
 											{ v.Text }
 										}
 									</div>
+								}
+								if attr.More > 0 {
+									<div class="dir-value"><em class="dir-value__note">{ strconv.Itoa(attr.More) + " more values are not shown." }</em></div>
 								}
 							</td>
 						</tr>

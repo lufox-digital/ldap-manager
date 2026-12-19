@@ -12,9 +12,10 @@ the entry you choose. It only reads. It is also available in [read-only mode](co
   and says so; the rest is not listed.
 - **Attributes.** Choosing an entry shows its DN, its object classes and every attribute the directory returns, with
   multi-valued attributes value by value. Operational attributes (`createTimestamp`, `entryUUID`) are shown where the
-  directory returns them. Values that are no text show their size (`binary, 4 bytes`). Password attributes
-  (`userPassword`, `unicodePwd`, `ntPassword`, `sambaNTPassword`, `supplementalCredentials` and a few more) never show
-  their value, also where the directory would return it.
+  directory returns them. An attribute with more than 200 values (a large group) shows the first 200 and counts the
+  rest. Values that are no text show their size (`binary, 4 bytes`). Password and secret attributes (`userPassword`,
+  `unicodePwd`, `ntPassword`, `sambaNTPassword`, `supplementalCredentials`, the LAPS password attributes and a few
+  more) never show their value, also where the directory would return it.
 - **Address.** `/directory?dn=<DN>` shows the attributes of that entry without JavaScript. The tree starts closed;
   opening it down to that entry is not done yet.
 
