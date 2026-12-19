@@ -147,6 +147,7 @@ the full list.
 | `EXPORT_MAX_ENTRIES`     | `--export-max-entries` | `0`                                 | Refuse an export of more entries (`0`: no cap)             |
 | `LDAP_READONLY_PASSWORD` | `--readonly-password`  |                                     | Service account password                                   |
 | `LDAP_ADMIN_GROUP`       | `--admin-group`        |                                     | Group DN whose members may view the password-expiry roster |
+| `LDAP_UNLOCK_GROUP`      | `--unlock-group`       |                                     | Group DN whose members may unlock locked accounts          |
 | `LDAP_TLS_SKIP_VERIFY`   | `--tls-skip-verify`    | `false`                             | Skip TLS certificate verification                          |
 | `LDAP_TLS_MIN_VERSION`   | `--tls-min-version`    | `1.2`                               | Minimum TLS version for LDAPS (`1.0` to `1.3`)             |
 | `LDAP_TLS_MAX_VERSION`   | `--tls-max-version`    | highest supported                   | Maximum TLS version for LDAPS (`1.0` to `1.3`)             |

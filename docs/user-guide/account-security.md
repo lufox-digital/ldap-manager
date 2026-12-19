@@ -1,8 +1,9 @@
 # Account security on the user page
 
 The user page shows an "Account security" section: whether the account is locked, failed sign-in attempts, the last
-password change, whether a change is required, and when the password expires. The section is read-only. It is also
-shown in [read-only mode](configuration.md#global-read-only-mode).
+password change, whether a change is required, and when the password expires. The rows are read-only and are also
+shown in [read-only mode](configuration.md#global-read-only-mode). A locked account can be [unlocked](#unlocking-a-locked-account)
+from the section, outside read-only mode.
 
 Every signed-in user sees the section. The user page and the drawer open at once with a short placeholder ("Reading
 the account security with your own sign-in"). The browser then loads the section on its own, from `/account-security/`
@@ -23,6 +24,134 @@ failure of the request shows the section with "Unknown" rows. If the directory r
 of these steps, the section ends the session as every other page does, so an old tab does not keep signing in with a
 stale password and lock the account. A rejection that arrives after the 6 seconds ends the session on the next
 request. A user sees only what the directory lets that user read.
+
+## Unlocking a locked account
+
+When the section reads "Locked: Yes" and the lock is one that an unlock removes, it shows the failed sign-in attempts
+and an **Unlock account** button. The button opens a confirmation: **Confirm unlock** sends the request. The
+confirmation is a disclosure, so it works with the keyboard, with a screen reader and without JavaScript. One request
+unlocks one account; there is no bulk unlock.
+
+The unlock removes the lock and starts the failed attempts again. It never enables a disabled account and never
+changes a password. Afterwards the section is read again and shows the state that was read, with the outcome above it.
+If the account still reads as locked, the page says so.
+
+What is unlocked, per directory:
+
+| Directory | Lock the button removes | Not removed, no button |
+| --- | --- | --- |
+| Active Directory | the lockout (`lockoutTime` is set to 0) | |
+| OpenLDAP with ppolicy | the lock stamp `pwdAccountLockedTime`; the overlay then also clears `pwdFailureTime` | a permanent administrative lock (stamp `000001010000Z`, shown as set by an administrator), a temporary lock after failed attempts (`pwdAccountTmpLockoutEnd`, ends by itself) and a validity window (`pwdStartTime`, `pwdEndTime`) |
+
+A directory that does not support the unlock (neither Active Directory nor OpenLDAP with ppolicy) refuses it, and the
+page says so.
+
+### Who may unlock
+
+The unlock runs with the signed-in user's own directory sign-in, the same as every other write of the application. The
+directory decides. If it refuses, the page shows the refusal and nothing else happens: the application does not retry
+with the service account, and the service account never unlocks. A user who may not change the lock in the directory
+cannot unlock here, whatever the settings below say.
+
+Three checks of the application come before the directory:
+
+- `LDAP_UNLOCK_GROUP` (`--unlock-group`, optional): the DN of a group. If it is set, only its members may unlock.
+  This is separate from `LDAP_ADMIN_GROUP`, which also opens the password expiry overview. A user is a member
+  when the user's own `memberOf` names the group, or when the group's `member` list in the service account's cache
+  lists the user (the same two records as the admin check). The cached list is read from `member` alone, so a group
+  of `groupOfUniqueNames` or one whose members Active Directory returns in ranges shows no members there. If the
+  group is set and neither record names the user, but the group has no readable `member` list (no service account,
+  the group is not in the cache, for example because the DN is mistyped, or its list is empty), the membership cannot be
+  told, and the unlock is refused with the reason "cannot be checked right now". Set `memberOf` (the memberof overlay
+  on OpenLDAP) or use a group with `member` values. A change of the group's members counts after the next refresh of
+  the cache. The button is shown to
+  everyone who sees a removable lock; the refusal names the reason.
+- The lock: just before the write, the section is read once more with the acting user's sign-in, and only a lock it
+  reads as removable is sent on. An account that does not read as locked, or whose lock state cannot be read, is not
+  sent (`refused_not_locked`, `refused_state_not_readable`).
+- Privileged accounts: an account with `adminCount=1`, or that is a member of `LDAP_ADMIN_GROUP`, may be unlocked only
+  by an administrator (the same admin test as the password expiry overview). The application judges this from what the
+  acting user's own sign-in reads of the target, never from the service account's cache. Membership counts when
+  the target's `memberOf` names the admin group, or the admin group entry lists the target in `member` or
+  `uniqueMember`; nested groups are not followed. On Active Directory, membership only through the primary group
+  (`primaryGroupID`) appears in neither `memberOf` nor the member list, so such an account counts as not privileged: do
+  not make `LDAP_ADMIN_GROUP` the primary group of any account, or use a protected built-in group, whose members
+  AdminSDHolder protects. An account that the acting user cannot read is not unlocked.
+  What the acting user's sign-in cannot read counts against the unlock, because a privileged target needs an
+  administrator: if `LDAP_ADMIN_GROUP` is set and the sign-in cannot read that group (no such object, or no
+  access) the unlock is refused with `refused_target_not_readable`, and on Active Directory the same happens when
+  neither `memberOf` nor `adminCount` of the target comes back. Administrators are not affected. The cost: the
+  sign-in of a helpdesk user needs read access to the admin group entry and to its `member` (or `uniqueMember`)
+  values: the application reads them and compares the DNs itself (a `uniqueMember` without its `#...` suffix),
+  and, when no value names the target, also asks the directory whether the group lists it, because visible values may
+  be only part of the list (Active Directory ranges) and the comparison can differ from the directory's. The target
+  counts as listed if either says so; if the directory's answer fails or is refused, the group is not readable. A group
+  whose member list comes back without either attribute counts as not readable, so an empty admin group must be
+  readable as such (a group of `groupOfNames` always lists a member), and
+  on Active Directory to `memberOf` or `adminCount` of the accounts it
+  unlocks. An account without any group membership beyond the primary group, and without `adminCount`, is
+  therefore left to administrators there.
+  Active Directory keeps `adminCount` after an account has left a protected group, so a former administrator stays
+  covered. OpenLDAP has no `adminCount`; there the check works only if `LDAP_ADMIN_GROUP` is set.
+  Limit: an access rule that hides single `member` values of the admin group from some users (a value-level ACL on
+  OpenLDAP) cannot be detected, because the directory's own answer to the filter then misses the value too. The sign-in
+  of every user who may unlock must read the complete member list of the admin group; hiding single values is not
+  supported. For that case the directory's write access rule on the lock attributes stays the control.
+  Limit on Active Directory: an account whose `adminCount=1` is hidden from the user's sign-in, while its `memberOf`
+  is readable and does not name `LDAP_ADMIN_GROUP`, counts as not privileged, because an absent `adminCount` and a
+  hidden one look the same. Documented Active Directory behaviour, not checked by the application: AdminSDHolder
+  normally resets the permissions of protected accounts, so rights delegated to a helpdesk on an OU do not reach them
+  and the directory refuses the write
+  ([Microsoft: protected accounts and groups, AdminSDHolder and SDProp](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/plan/security-best-practices/appendix-c--protected-accounts-and-groups-in-active-directory)).
+
+### Rights the unlock needs
+
+The signed-in user needs these rights in the directory, in addition to reading the section:
+
+- Active Directory: write access to the `lockoutTime` attribute of the user object (the library's documented
+  requirement). Active Directory resets the permissions of protected accounts (`adminCount=1`), so rights delegated
+  on an OU usually do not reach them.
+- OpenLDAP with ppolicy: read and write access to `pwdAccountLockedTime`, and the right to read the entry's
+  `pwdAccountLockedTime` and the schema (the root DSE's subschema) for the check of an account that is not locked. The
+  Relax Rules control is not needed. The overlay itself removes `pwdFailureTime` when the lock stamp is deleted.
+
+### Security notes
+
+- Unlocking an account resets its failed attempt counter, also while a password guessing attack runs against it. The
+  failed attempts are shown next to the button for this reason. Every unlock request is logged.
+- The log line of each unlock request, refused ones included, carries `event=account_unlock`, the acting user's DN
+  (`actor`), the account's DN (`target`), `action=unlock` and a `result` such as `unlocked`,
+  `refused_by_directory`, `refused_not_in_unlock_group`, `refused_unlock_group_not_checkable`,
+  `refused_privileged_target`, `refused_target_not_readable`, `refused_state_not_readable`, `refused_not_locked`,
+  `refused_administrative_lock`, `refused_not_supported`, `refused_invalid_dn`, `refused_target_not_found`,
+  `refused_server_unavailable`, `outcome_unknown_timeout`, `outcome_unknown_connection`,
+  `rejected_bad_request` or `failed`. A request that the application refuses before the unlock handler runs is logged
+  too, with `refused_csrf` (expired or missing security token),
+  `refused_read_only` or `refused_session` (no session; `actor` is then empty), and `target` is the DN the form
+  sent. A directory refusal adds its numeric result code as `ldap_result`. The line never holds a password, an
+  attribute value or the text of an error.
+- The form is not offered for an account whose DN the unlock library rejects (for example one with an empty component such
+  as `cn=Smith\,,ou=people`), and a request for such an account is answered with `refused_invalid_dn` and a readable
+  text instead of a bare failure.
+- The request is a POST with the CSRF token, needs a signed-in session, and is refused with 403 in read-only mode.
+- An unlock that gets no answer within 10 seconds, or whose connection fails after it was sent, may still have been
+  applied. The page then says "Outcome unknown." and shows the state read afterwards. Only an answer of the directory
+  itself counts as a refusal.
+- The 10 seconds apply to the whole request: the read of the target, the read of the lock state and the write share one
+  deadline, and the connection is opened within it. The request stops waiting for the write at that deadline, and the
+  write ends by itself later. The page then shows the state read once more, which may take up to 2 seconds beyond the
+  limit when the unlock used all of it, so that a request can take about 12 seconds in the worst case. The sign-in on
+  that connection (the bind) has no limit of its own, as in the section read: a directory that accepts the connection
+  and then does not answer the bind can keep that one request longer. The library binds every new connection it
+  opens, also those of the reads before the write (the privilege read of the target and the lock state), and checks
+  the deadline only before the dial and before the bind, so each of these has the same limit.
+- A form post without JavaScript is answered with a redirect (303) to the user page, with the section read in the same
+  request, and the outcome is shown once, kept in the session like a flash message. A reload of that page asks for the
+  page again, shows no outcome and does not send the unlock again.
+- A page that was open too long shows "Not unlocked." with the reason in the section (an expired security token: reload
+  the page), and an ended session leads to the sign-in page, instead of showing nothing.
+- On Active Directory the failed attempt count is kept per domain controller. The re-read goes to the server the
+  application is connected to, and it can show the old state until the change has replicated.
 
 ## What "Unknown" means
 

@@ -50,6 +50,16 @@
     focusTitle(target);
   });
 
+  // An unlock swaps the whole security section and detaches the button that
+  // was pressed. Put focus on the result, which names the outcome, so keyboard
+  // and screen reader users hear it and do not fall back to <body>.
+  document.body.addEventListener("htmx:afterSwap", function (ev) {
+    var elt = ev.detail && ev.detail.requestConfig && ev.detail.requestConfig.elt;
+    if (!elt || !elt.hasAttribute || !elt.hasAttribute("data-unlock-form")) return;
+    var result = document.getElementById("account-unlock-result");
+    if (result) result.focus();
+  });
+
   // focusTitle focuses the entry heading of a drawer. The list drawer's h2
   // carries tabindex="-1"; the full-page h1 gets it on first use.
   function focusTitle(drawer) {

@@ -16,6 +16,18 @@ templ accountSecuritySection(sec *AccountSecurityVM) {
 			if sec.Note != "" {
 				<p class="drawer__empty-inline" data-account-security-note>{ sec.Note }</p>
 			}
+			if sec.Result != nil {
+				<p
+					class={ "account-security__result", templ.KV("account-security__result--refused", sec.Result.Refused) }
+					id="account-unlock-result"
+					role="status"
+					tabindex="-1"
+					data-unlock-result
+				>
+					<strong>{ sec.Result.Title }</strong>
+					{ " " + sec.Result.Message }
+				</p>
+			}
 			<dl class="account-security__list">
 				for _, row := range sec.Rows {
 					<dt>{ row.Label }</dt>
@@ -34,8 +46,43 @@ templ accountSecuritySection(sec *AccountSecurityVM) {
 					</dd>
 				}
 			</dl>
+			if sec.Locked && sec.LockKind == LockAdministrative {
+				<p class="drawer__empty-inline" data-unlock-administrative>
+					An administrator set this lock on purpose. LDAP Manager does not remove it; a directory administrator does.
+				</p>
+			}
+			if sec.Unlock != nil {
+				@accountUnlockForm(sec)
+			}
 		</section>
 	}
+}
+
+// accountUnlockForm is the unlock of a locked account. The confirmation is a
+// disclosure: it works with the keyboard, with a screen reader and without
+// JavaScript, and the account is unlocked only by the second button inside it.
+// The failed attempts stand next to the button as text.
+templ accountUnlockForm(sec *AccountSecurityVM) {
+	<form
+		method="post"
+		action="/users/unlock"
+		class="account-security__unlock"
+		data-unlock-form
+		hx-post="/users/unlock"
+		hx-target="closest [data-account-security]"
+		hx-swap="outerHTML"
+	>
+		<input type="hidden" name="csrf_token" value={ sec.Unlock.CSRFToken }/>
+		<input type="hidden" name="target_dn" value={ sec.Unlock.TargetDN }/>
+		<p class="drawer__empty-inline">Failed sign-in attempts: { sec.Failed }.</p>
+		<details class="account-security__confirm">
+			<summary class="drawer__action drawer__action--warn">Unlock account</summary>
+			<p class="drawer__empty-inline">
+				Unlock { sec.Unlock.Name }? This removes the lock and starts the failed attempts again. It does not enable a disabled account and does not change the password. The directory decides whether your account may do this.
+			</p>
+			<button type="submit" class="drawer__action drawer__action--warn">Confirm unlock</button>
+		</details>
+	</form>
 }
 
 // accountSecurityPlaceholder stands in for the section while it loads: the

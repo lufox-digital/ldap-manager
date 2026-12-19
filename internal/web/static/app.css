@@ -2025,6 +2025,39 @@ input[type="text"].list-page__search {
 
 .account-security__list .drawer__badge { margin-left: 0; }
 
+/* Outcome of an unlock request. The text starts with "Unlock sent.", "Not
+ * unlocked." or "Outcome unknown.", so the state never rests on the border
+ * colour. */
+.account-security__result {
+  margin: 0.5rem 0;
+  padding: 0.5rem 0.75rem;
+  border-left: 4px solid var(--border-strong);
+  background: var(--bg-subtle);
+  font-size: 0.875rem;
+}
+
+.account-security__result--refused { border-left-color: #dc2626; }
+
+.account-security__unlock { margin: 0.75rem 0 0; }
+
+.account-security__confirm > summary {
+  list-style: none;
+  width: fit-content;
+}
+
+/* Pico recolours an open, focused or hovered summary (and fades between the
+ * colours); the text of this button keeps one colour so no state, and no frame
+ * of a fade, falls below the contrast of the button. The selector outweighs
+ * Pico's "details[open] > summary:not([role]):not(:focus)". */
+details.account-security__confirm > summary.drawer__action:not([role]):is(:focus, :focus-visible, :hover, :active, :not(:focus)) {
+  color: var(--fg);
+  transition: none;
+}
+
+.account-security__confirm > summary::-webkit-details-marker { display: none; }
+
+.account-security__confirm[open] > summary { margin-bottom: 0.5rem; }
+
 /* Explanation under a value of the account security section. */
 .drawer__kv-detail {
   display: block;

@@ -44,26 +44,46 @@ func (a *App) adminGroupListsMember(userDN string) bool {
 		return false
 	}
 
+	member, _ := a.groupListsMember(a.adminGroupDN, userDN)
+
+	return member
+}
+
+// cachedGroup finds the group in the service account's cache.
+func (a *App) cachedGroup(groupDN string) (*ldap.Group, bool) {
+	if a.ldapCache == nil || groupDN == "" {
+		return nil, false
+	}
+
 	// The DN index answers the usual case without copying the group list;
 	// the scan covers a configured DN whose case differs from the directory's.
-	group, found := a.ldapCache.Groups.FindByDN(a.adminGroupDN)
+	group, found := a.ldapCache.Groups.FindByDN(groupDN)
 	if !found {
 		group, found = a.ldapCache.Groups.Find(func(g ldap.Group) bool {
-			return equalFoldASCII(g.DN(), a.adminGroupDN)
+			return equalFoldASCII(g.DN(), groupDN)
 		})
 	}
 
+	return group, found
+}
+
+// groupListsMember reports whether the cached member list of groupDN names
+// userDN. known is false when the answer cannot be given: no service account
+// cache, or no such group in it. The comparison is the one of
+// adminGroupListsMember.
+func (a *App) groupListsMember(groupDN, userDN string) (member, known bool) {
+	group, found := a.cachedGroup(groupDN)
 	if !found {
-		return false
+		return false, false
 	}
 
-	for _, member := range group.Members {
-		if equalFoldASCII(member, userDN) {
-			return true
+	for _, m := range group.Members {
+		if equalFoldASCII(m, userDN) {
+			return true, true
 		}
 	}
 
-	return false
+	return false, true
 }
 
 // userIsAdmin is the pure admin decision for a resolved user: AD's adminCount

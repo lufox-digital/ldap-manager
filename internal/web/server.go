@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -52,6 +53,17 @@ type App struct {
 	readOnlyMode    bool
 	exportDisabled  bool // DISABLE_EXPORT: the list pages offer no export
 	exportMax       int  // EXPORT_MAX_ENTRIES: largest export; 0 means no cap
+
+	// unlockGroupDN is the group whose members may unlock accounts; empty
+	// means the directory alone decides.
+	unlockGroupDN string
+	// unlockClient overrides the signed-in user's own client for an unlock.
+	// Nil in production; tests inject a fake.
+	unlockClient unlockClient
+	// unlockOpen replaces the opening of the user's client; tests use it.
+	unlockOpen func(fiber.Ctx) (unlockClient, func(), error)
+	// unlockWriteTimeout overrides unlockTimeout; tests shorten it.
+	unlockWriteTimeout time.Duration
 
 	// adminCheck resolves whether a viewer DN is an admin. Nil in production,
 	// where isAdmin is used. Tests inject it to exercise the admit path and
@@ -332,6 +344,7 @@ func NewApp(opts *options.Opts) (*App, error) {
 		ldapCache:       ldapCache,
 		viewerDirs:      newViewerDirectories(viewerDirectoryTTL),
 		adminGroupDN:    opts.AdminGroupDN,
+		unlockGroupDN:   opts.UnlockGroupDN,
 		readOnlyMode:    opts.ReadOnlyMode,
 		exportDisabled:  opts.DisableExport,
 		exportMax:       opts.ExportMaxEntries,
@@ -456,6 +469,9 @@ func createCSRFConfig(opts *options.Opts, sessionStore *session.Store) fiber.Han
 		ErrorHandler: func(c fiber.Ctx, err error) error {
 			log.Warn().Err(err).Msg("CSRF validation failed")
 
+			// The unlock route's guard reports this refusal as its own.
+			c.Locals(guardRefusalKey, unlockRefusedCSRF)
+
 			// Name the actual cause, which "csrf: token invalid" hides. The
 			// operator otherwise has no path from the message to the setting.
 			c.Status(fiber.StatusForbidden)
@@ -502,6 +518,12 @@ func (a *App) setupRoutes() {
 	// The section route is registered before the protected group, which would
 	// otherwise run its middleware first; it applies the same auth itself.
 	a.registerAccountSecurityRoute(f, a.requireSession(), a.csrfHandler)
+
+	// The unlock is registered before the group for the same reason: its guard
+	// has to answer what the group's middleware refuses. It needs the session
+	// only: the handler reads nothing from the viewer snapshot, whose reload
+	// must not run outside the unlock's own time limit.
+	a.registerUnlockRoute(f, a.requireSession(), a.csrfHandler)
 
 	// Protected routes with template caching for GET requests
 	protected := f.Group("/", a.RequireAuth(), a.csrfHandler)
@@ -571,6 +593,8 @@ func (a *App) registerDirectoryWriteRoutes(protected fiber.Router) {
 
 func (a *App) requireDirectoryWrites(c fiber.Ctx) error {
 	if a.readOnlyMode {
+		c.Locals(guardRefusalKey, unlockRefusedReadOnly)
+
 		return c.Status(fiber.StatusForbidden).SendString("LDAP Manager is in read-only mode.")
 	}
 
@@ -640,6 +664,11 @@ func (a *App) Shutdown(ctx context.Context) error {
 // redirect; rejected credentials also end the session. Any other bind failure
 // returns fiber.StatusServiceUnavailable and keeps the session.
 func (a *App) getUserLDAP(c fiber.Ctx) (*ldap.LDAP, error) {
+	return a.getUserLDAPWith(c)
+}
+
+// getUserLDAPWith is getUserLDAP with options added to the dial.
+func (a *App) getUserLDAPWith(c fiber.Ctx, extra ...ldap.Option) (*ldap.LDAP, error) {
 	sess, err := a.sessionStore.Get(c)
 	if err != nil {
 		return nil, fmt.Errorf("getUserLDAP: session error: %w", err)
@@ -653,7 +682,7 @@ func (a *App) getUserLDAP(c fiber.Ctx) (*ldap.LDAP, error) {
 		return nil, fiber.NewError(fiber.StatusUnauthorized, "session expired or missing credentials")
 	}
 
-	client, err := ldap.New(a.ldapConfig, dn, password, a.ldapOpts...)
+	client, err := ldap.New(a.ldapConfig, dn, password, append(slices.Clone(a.ldapOpts), extra...)...)
 	if err != nil {
 		if isRejectedCredentials(err) {
 			return nil, a.endSessionOnRejectedCredentials(sess)

@@ -82,6 +82,12 @@ type securityClient interface {
 // Unknown rows and the rest of the page renders; the goroutine closes its
 // client when it ends.
 func (a *App) accountSecurityFor(c fiber.Ctx, userDN string) *templates.AccountSecurityVM {
+	return a.accountSecurityWithin(c, userDN, 0)
+}
+
+// accountSecurityWithin is accountSecurityFor with a time limit that may only
+// shorten the usual one; 0 keeps it.
+func (a *App) accountSecurityWithin(c fiber.Ctx, userDN string, limit time.Duration) *templates.AccountSecurityVM {
 	// Fiber reuses request buffers: what the worker goroutine outlives the
 	// handler with must be a copy.
 	userDN = strings.Clone(userDN)
@@ -110,6 +116,10 @@ func (a *App) accountSecurityFor(c fiber.Ctx, userDN string) *templates.AccountS
 	timeout := a.securityTimeout
 	if timeout <= 0 {
 		timeout = accountSecurityTimeout
+	}
+
+	if limit > 0 && limit < timeout {
+		timeout = limit
 	}
 
 	ctx, cancel := context.WithTimeout(c.Context(), timeout)
@@ -143,6 +153,8 @@ func (a *App) accountSecurityFor(c fiber.Ctx, userDN string) *templates.AccountS
 
 			return unknownSecurity("The directory rejected your sign-in. Sign in again to see this section.")
 		}
+
+		a.offerUnlock(c, got.vm, userDN)
 
 		return got.vm
 	case <-ctx.Done():
@@ -200,6 +212,12 @@ func (a *App) attachSecurity(c fiber.Ctx, vm *templates.UserDrawerVM, userDN str
 	if inline {
 		vm.Security = a.accountSecurityFor(c, userDN)
 
+		// The page that a plain unlock form post redirects to shows its outcome
+		// once.
+		if outcome, found := a.takeUnlockOutcome(c, userDN); found {
+			vm.Security.Result = unlockResultFor(outcome.refusal(), vm.Security)
+		}
+
 		return
 	}
 
@@ -230,16 +248,32 @@ func (a *App) registerAccountSecurityRoute(r fiber.Router, auth ...fiber.Handler
 // other failure (directory unavailable, bad DN) gets the Unknown section with
 // status 200, which htmx 2 swaps, where it drops 4xx and 5xx bodies.
 func (a *App) accountSecurityGuard(c fiber.Ctx) error {
-	err := c.Next()
-	if c.Get("HX-Request") != "true" {
-		return err
-	}
+	return hxGuard(c, nil, func(int) error {
+		return templates.AccountSecurityFragment(unknownSecurity("The account security could not be loaded just now.")).
+			Render(c.Context(), c.Response().BodyWriter())
+	})
+}
 
+// hxGuard runs the rest of the chain and, for an htmx request, turns what it
+// answered into something htmx swaps: HX-Redirect for an ended session, and for
+// any other failure the body that refuse renders, with status 200. refuse gets
+// the status of the failed answer. observe, when set, sees the status of every
+// failed answer first, htmx or not. A request without htmx is left as it is.
+func hxGuard(c fiber.Ctx, observe func(status int), refuse func(status int) error) error {
+	err := c.Next()
 	status := c.Response().StatusCode()
 
 	var fiberErr *fiber.Error
 	if errors.As(err, &fiberErr) {
 		status = fiberErr.Code
+	}
+
+	if observe != nil && (err != nil || status != fiber.StatusOK) {
+		observe(status)
+	}
+
+	if c.Get("HX-Request") != "true" {
+		return err
 	}
 
 	switch {
@@ -256,8 +290,7 @@ func (a *App) accountSecurityGuard(c fiber.Ctx) error {
 		c.Set(fiber.HeaderContentType, fiber.MIMETextHTMLCharsetUTF8)
 		c.Set(fiber.HeaderCacheControl, "no-store")
 
-		return templates.AccountSecurityFragment(unknownSecurity("The account security could not be loaded just now.")).
-			Render(c.Context(), c.Response().BodyWriter())
+		return refuse(status)
 	}
 
 	return nil
@@ -449,8 +482,17 @@ func buildAccountSecurity(
 	}
 
 	for _, row := range vm.Rows {
-		if row.Label == labelMustChange && row.Value == "Yes" {
+		switch {
+		case row.Label == labelMustChange && row.Value == "Yes":
 			vm.MustChange = true
+		case row.Label == labelFailed:
+			vm.Failed = row.Value
+		case row.Label == labelLocked:
+			vm.LockKnown = row.Level != templates.SecurityUnknown
+
+			if vm.Locked {
+				vm.LockKind = row.Lock
+			}
 		}
 	}
 
@@ -548,7 +590,9 @@ func adLockedRow(entry *goldap.Entry) templates.AccountSecurityRow {
 		return templates.AccountSecurityRow{Label: labelLocked, Value: "No"}
 	}
 
-	row := templates.AccountSecurityRow{Label: labelLocked, Value: "Yes", Level: templates.SecurityAlert}
+	row := templates.AccountSecurityRow{
+		Label: labelLocked, Value: "Yes", Level: templates.SecurityAlert, Lock: templates.LockLiftable,
+	}
 	if at, ok := fileTimeToTime(entry.GetEqualFoldAttributeValue("lockoutTime")); ok {
 		row.Detail = lockedSincePrefix + formatSecurityTime(at) + "."
 	}
@@ -851,8 +895,19 @@ func slapdTime(raw string) (at time.Time, ok bool) {
 	return at, true
 }
 
+// lockedYes is a lock the unlock does not remove: a validity window, a
+// temporary lock, or a stamp that cannot be read. lockStampRow marks the locks
+// an unlock does remove.
 func lockedYes(detail string) templates.AccountSecurityRow {
-	return templates.AccountSecurityRow{Label: labelLocked, Value: "Yes", Level: templates.SecurityAlert, Detail: detail}
+	return templates.AccountSecurityRow{
+		Label: labelLocked, Value: "Yes", Level: templates.SecurityAlert, Detail: detail, Lock: templates.LockOther,
+	}
+}
+
+func withLock(row templates.AccountSecurityRow, kind templates.LockKind) templates.AccountSecurityRow {
+	row.Lock = kind
+
+	return row
 }
 
 func lockedNo(value, detail string) templates.AccountSecurityRow {
@@ -1020,14 +1075,15 @@ func lockStampRow(raw string, policy *ppolicyPolicy, now time.Time) templates.Ac
 
 	switch {
 	case permanent:
-		return lockedYes("Locked until an administrator removes the lock.")
+		return withLock(lockedYes("Locked until an administrator removes the lock."), templates.LockAdministrative)
 	case now.Before(at):
 		return lockedNo("No", "A lock starts at "+formatSecurityTime(at)+".")
 	case policy.lockoutDuration == 0:
-		return lockedYes(lockedSincePrefix + formatSecurityTime(at) + ", until an administrator removes the lock.")
+		return withLock(lockedYes(lockedSincePrefix+formatSecurityTime(at)+", until an administrator removes the lock."),
+			templates.LockLiftable)
 	case now.Before(at.Add(policy.lockoutDuration)):
-		return lockedYes(lockedSincePrefix + formatSecurityTime(at) + ". It ends by itself at " +
-			formatSecurityTime(at.Add(policy.lockoutDuration)) + ".")
+		return withLock(lockedYes(lockedSincePrefix+formatSecurityTime(at)+". It ends by itself at "+
+			formatSecurityTime(at.Add(policy.lockoutDuration))+"."), templates.LockLiftable)
 	default:
 		return lockedNo("No", "The lock from "+formatSecurityTime(at)+" ended at "+
 			formatSecurityTime(at.Add(policy.lockoutDuration))+".")
