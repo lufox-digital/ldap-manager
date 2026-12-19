@@ -68,6 +68,13 @@ func TestDirectory_SavedSearchesSaveRunAndDelete(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "printer-01", value)
 
+	// A refusal shows the server's message, not a status code.
+	_, err = page.Evaluate("() => { const n = document.querySelector('#dir-saved-name'); n.removeAttribute('maxlength'); n.value = 'x'.repeat(65); }")
+	require.NoError(t, err)
+	require.NoError(t, page.Locator("#dir-saved-name").Press("Enter"))
+	_, err = page.WaitForFunction("() => document.querySelector('[data-directory-status]').textContent.startsWith('Give the search a name of up to 64 characters')", nil)
+	require.NoError(t, err, "the status line is the server's message")
+
 	// Delete it with the keyboard.
 	require.NoError(t, page.Locator(".dir-saved__delete").First().Focus())
 	require.NoError(t, page.Keyboard().Press("Enter"))

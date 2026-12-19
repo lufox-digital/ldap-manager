@@ -94,7 +94,9 @@
   }
 
   function fetchHTML(url, init) {
-    var opts = { credentials: "same-origin", headers: { Accept: "text/html" } };
+    // Accept names no HTML: a refusal then comes back as its plain-text message
+    // and not as a whole error page.
+    var opts = { credentials: "same-origin", headers: { Accept: "text/plain, */*;q=0.1" } };
     if (init) opts.method = init.method, opts.body = init.body;
     return fetch(url, opts).then(function (res) {
       if (res.redirected) {
@@ -102,8 +104,15 @@
         window.location.assign("/login");
         throw new Error("signed out");
       }
-      if (!res.ok) throw new Error("status " + res.status);
-      return res.text();
+      if (res.ok) return res.text();
+      // The server's own message, where it sent one; else the status code.
+      var type = res.headers.get("Content-Type") || "";
+      return (type.indexOf("text/plain") === 0 ? res.text() : Promise.resolve("")).then(function (text) {
+        text = text.trim();
+        var e = new Error(text && text.length <= 300 ? text : "status " + res.status);
+        e.fromServer = e.message !== "status " + res.status;
+        throw e;
+      });
     });
   }
 
@@ -317,7 +326,7 @@
         })
         .catch(function (err) {
           if (err.message === "signed out") return;
-          if (status) status.textContent = "The saved searches could not be changed (" + err.message + ").";
+          if (status) status.textContent = err.fromServer ? err.message : "The saved searches could not be changed (" + err.message + ").";
         });
     });
 

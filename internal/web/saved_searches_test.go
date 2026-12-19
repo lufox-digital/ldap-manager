@@ -340,3 +340,24 @@ func recordKeys(m map[string]any) []string {
 
 	return out
 }
+
+// A refusal for a script that accepts no HTML is its plain-text message, which
+// the page shows in the status line.
+func TestSavedSearches_RefusalsAreAPlainTextMessage(t *testing.T) {
+	app, cookies, token := savedSearchApp(t)
+	accept := map[string]string{"Accept": "text/plain, */*;q=0.1"}
+
+	resp, body := postFormResponse(t, app, savedSearchesPath, cookies, saveForm(token, "", dirOU, "printer"), accept)
+	assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+	assert.Contains(t, resp.Header.Get("Content-Type"), "text/plain")
+	assert.Equal(t, "Give the search a name of up to 64 characters, a base below the directory base and a text of 2 to 64 characters.", body)
+
+	for i := range savedSearchMax {
+		status, _ := postForm(t, app, savedSearchesPath, cookies, saveForm(token, "s"+itoa(i), dirOU, "printer"), accept)
+		require.Equal(t, http.StatusOK, status)
+	}
+
+	resp, body = postFormResponse(t, app, savedSearchesPath, cookies, saveForm(token, "one too many", dirOU, "printer"), accept)
+	assert.Equal(t, http.StatusConflict, resp.StatusCode)
+	assert.Equal(t, "You can keep 25 saved searches. Delete one to save another.", body)
+}
