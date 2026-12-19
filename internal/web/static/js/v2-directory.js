@@ -234,31 +234,60 @@
   });
 
   // Copy buttons: hidden by CSS until the page can write to the clipboard.
+  // The text to copy is the JSON string in data-copy-value, which keeps line
+  // breaks exactly as the directory sent them.
   if (navigator.clipboard && window.isSecureContext) {
+    var statusTimer = 0;
+    // A message set twice in a row is announced twice: clear, then set.
+    var announce = function (text) {
+      if (!status) return;
+      status.textContent = "";
+      clearTimeout(statusTimer);
+      statusTimer = setTimeout(function () {
+        status.textContent = text;
+      }, 50);
+    };
+    var showCopy = function (button, what, state) {
+      clearTimeout(button.copyTimer);
+      button.removeAttribute("data-copied");
+      button.removeAttribute("data-failed");
+      if (state === "copied") {
+        button.textContent = "Copied";
+        button.setAttribute("aria-label", "Copied " + what);
+        button.setAttribute("data-copied", "true");
+      } else if (state === "failed") {
+        button.textContent = "Copy failed: copy by hand";
+        button.setAttribute("aria-label", "Copy of " + what + " failed: select the text and copy it by hand");
+        button.setAttribute("data-failed", "true");
+      } else {
+        button.textContent = "Copy";
+        button.setAttribute("aria-label", "Copy " + what);
+        return;
+      }
+      button.copyTimer = setTimeout(function () {
+        showCopy(button, what, "idle");
+      }, state === "failed" ? 4000 : 2000);
+    };
     root.setAttribute("data-copy-ready", "");
     panel.addEventListener("click", function (e) {
       var button = e.target.closest && e.target.closest("[data-copy]");
       if (!button) return;
-      var source = button.parentNode.querySelector("[data-copy-text]");
-      if (!source) return;
       var what = button.getAttribute("data-copy-what");
-      navigator.clipboard.writeText(source.textContent).then(
-        function () {
-          button.textContent = "Copied";
-          button.setAttribute("aria-label", "Copied " + what);
-          button.setAttribute("data-copied", "true");
-          if (status) status.textContent = "Copied " + what + ".";
-          clearTimeout(button.copyTimer);
-          button.copyTimer = setTimeout(function () {
-            button.textContent = "Copy";
-            button.setAttribute("aria-label", "Copy " + what);
-            button.removeAttribute("data-copied");
-          }, 2000);
-        },
-        function () {
-          if (status) status.textContent = "Could not copy " + what + ". Select the text and copy it by hand.";
-        }
-      );
+      var text;
+      try {
+        text = JSON.parse(button.getAttribute("data-copy-value"));
+      } catch (err) {
+        text = null;
+      }
+      var fail = function () {
+        showCopy(button, what, "failed");
+        announce("Could not copy " + what + ". Select the text and copy it by hand.");
+      };
+      if (typeof text !== "string") return fail();
+      navigator.clipboard.writeText(text).then(function () {
+        showCopy(button, what, "copied");
+        announce("Copied " + what + ".");
+      }, fail);
     });
   }
 

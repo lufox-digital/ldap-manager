@@ -35,12 +35,15 @@ func TestDirectory_EntryOffersCopyButtonsForTextOnly(t *testing.T) {
 	status, body := dirGet(t, app, cookies, "/directory/entry", url.Values{"dn": {dn}})
 	require.Equal(t, http.StatusOK, status)
 
-	has(t, body, `<span data-copy-text><code>`+dn+`</code></span>`)
-	has(t, body, `data-copy-what="the DN" aria-label="Copy the DN"`)
+	has(t, body, `<code>`+dn+`</code>`)
+	has(t, body, `data-copy-value="&#34;`+dn+`&#34;"`)
+	has(t, body, `data-copy-what="the DN"`)
+	has(t, body, `aria-label="Copy the DN"`)
 	has(t, body, `aria-label="Copy value 1 of mail"`)
 	has(t, body, `aria-label="Copy value 2 of mail"`)
 	has(t, body, `aria-label="Copy value of description"`)
-	has(t, body, `<span class="dir-value__text" data-copy-text>&lt;script&gt;alert(1)&lt;/script&gt;</span>`)
+	has(t, body, `<span class="dir-value__text">&lt;script&gt;alert(1)&lt;/script&gt;</span>`)
+	has(t, body, `data-copy-value="&#34;\u003cscript\u003ealert(1)\u003c/script\u003e&#34;"`)
 	assert.Equal(t, 4, strings.Count(body, "data-copy-what="), "the DN and the three text values, no more")
 
 	var hiddenBlocks, binaryBlocks int
@@ -57,7 +60,7 @@ func TestDirectory_EntryOffersCopyButtonsForTextOnly(t *testing.T) {
 
 			lacks(t, m[1], "data-copy")
 		default:
-			has(t, m[1], "data-copy-text")
+			has(t, m[1], "data-copy-value")
 			has(t, m[1], "data-copy")
 		}
 	}
@@ -87,4 +90,21 @@ func copyStatic(name string) (string, error) {
 	raw, err := os.ReadFile(filepath.Join("static", filepath.FromSlash(name)))
 
 	return string(raw), err
+}
+
+// The copied text is a JSON string in an attribute: a carriage return in a value
+// survives parsing there, where text content would turn it into a line feed.
+func TestDirectory_CopyValueKeepsCarriageReturns(t *testing.T) {
+	f := newFakeDirectory()
+	dn := "cn=alice," + dirOU
+	f.entries[strings.ToLower(dn)] = dirEntry(dn, map[string][]string{
+		"objectClass": {"inetOrgPerson"},
+		"description": {"Line 1\r\nLine 2\tTab \"q\""},
+	})
+	app, cookies := directoryApp(t, f)
+
+	status, body := dirGet(t, app, cookies, "/directory/entry", url.Values{"dn": {dn}})
+	require.Equal(t, http.StatusOK, status)
+
+	has(t, body, `data-copy-value="&#34;Line 1\r\nLine 2\tTab \&#34;q\&#34;&#34;"`)
 }

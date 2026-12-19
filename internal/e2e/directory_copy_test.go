@@ -5,17 +5,17 @@ package e2e
 import (
 	"testing"
 
+	"github.com/mxschmitt/playwright-go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// TestDirectory_CopyButtonsCopyTheDNAndValues copies the DN with the mouse and a
-// value with the keyboard: the clipboard holds the exact text, the button says
-// "Copied" and the status line names what was copied.
-func TestDirectory_CopyButtonsCopyTheDNAndValues(t *testing.T) {
+func copyPage(t *testing.T) (playwright.Page, func(string), func() string) {
+	t.Helper()
+
 	cfg := DefaultTestConfig()
 	tb := NewTestBrowser(t, cfg)
-	defer tb.Close()
+	t.Cleanup(tb.Close)
 
 	page := tb.NewPage(t)
 	require.NoError(t, page.Context().GrantPermissions([]string{"clipboard-read", "clipboard-write"}))
@@ -25,6 +25,12 @@ func TestDirectory_CopyButtonsCopyTheDNAndValues(t *testing.T) {
 	require.NoError(t, page.SetViewportSize(1280, 900))
 	tp.Navigate("/directory?dn=" + dirE2EPrinter)
 
+	statusHas := func(text string) {
+		t.Helper()
+
+		_, err := page.WaitForFunction("(text) => document.querySelector('[data-directory-status]').textContent.includes(text)", text)
+		require.NoError(t, err, "the status line says %q", text)
+	}
 	clipboard := func() string {
 		t.Helper()
 
@@ -36,12 +42,15 @@ func TestDirectory_CopyButtonsCopyTheDNAndValues(t *testing.T) {
 
 		return text
 	}
-	statusHas := func(text string) {
-		t.Helper()
 
-		_, err := page.WaitForFunction("(text) => document.querySelector('[data-directory-status]').textContent.includes(text)", text)
-		require.NoError(t, err, "the status line says %q", text)
-	}
+	return page, statusHas, clipboard
+}
+
+// TestDirectory_CopyButtonsCopyTheDNAndValues copies the DN with the mouse and a
+// value with the keyboard: the clipboard holds the exact text, the button says
+// "Copied" and the status line names what was copied.
+func TestDirectory_CopyButtonsCopyTheDNAndValues(t *testing.T) {
+	page, statusHas, clipboard := copyPage(t)
 
 	dn := page.Locator("[aria-label='Copy the DN']")
 	require.NoError(t, dn.WaitFor())
@@ -52,7 +61,6 @@ func TestDirectory_CopyButtonsCopyTheDNAndValues(t *testing.T) {
 	_, err := page.WaitForFunction("() => { const b = document.querySelector(\"[data-copy-what='the DN']\"); return b.textContent === 'Copied' && b.getAttribute('aria-label') === 'Copied the DN'; }", nil)
 	require.NoError(t, err, "the button shows the copied state")
 
-	// The state goes back by itself.
 	_, err = page.WaitForFunction("() => { const b = document.querySelector(\"[data-copy-what='the DN']\"); return b.textContent === 'Copy' && b.getAttribute('aria-label') === 'Copy the DN'; }", nil)
 	require.NoError(t, err, "the button returns to Copy")
 
@@ -62,15 +70,77 @@ func TestDirectory_CopyButtonsCopyTheDNAndValues(t *testing.T) {
 	statusHas("Copied value of description.")
 	assert.Equal(t, "Laser printer, first floor", clipboard())
 
-	// A refused write is said in the status line and the button stays as it was.
-	_, err = page.Evaluate("() => { navigator.clipboard.writeText = () => Promise.reject(new Error('denied')); }")
+	requireNoAxeViolations(t, page, "/directory (copy buttons)")
+}
+
+// TestDirectory_CopyFailureIsVisible shows a refused write on the button itself,
+// replaces a "Copied" state that is still on, and is announced like a success.
+func TestDirectory_CopyFailureIsVisible(t *testing.T) {
+	page, statusHas, _ := copyPage(t)
+
+	description := page.Locator("[aria-label='Copy value of description']")
+	require.NoError(t, description.WaitFor())
+	require.NoError(t, description.Click())
+	statusHas("Copied value of description.")
+
+	// A refusal within the two seconds of the "Copied" state.
+	_, err := page.Evaluate("() => { navigator.clipboard.writeText = () => Promise.reject(new Error('denied')); }")
 	require.NoError(t, err)
 	require.NoError(t, description.Click())
+
+	_, err = page.WaitForFunction("() => { const b = document.querySelector(\"[data-copy-what='value of description']\"); return b.textContent === 'Copy failed: copy by hand' && !b.hasAttribute('data-copied') && b.hasAttribute('data-failed') && b.getAttribute('aria-label').startsWith('Copy of value of description failed'); }", nil)
+	require.NoError(t, err, "the button shows the failure, not Copied")
 	statusHas("Could not copy value of description.")
 
-	label, err := description.GetAttribute("aria-label")
+	// It goes back by itself, and the old success timer does not touch it first.
+	_, err = page.WaitForFunction("() => { const b = document.querySelector(\"[data-copy-what='value of description']\"); return b.textContent === 'Copy' && !b.hasAttribute('data-failed'); }", nil)
 	require.NoError(t, err)
-	assert.Equal(t, "Copy value of description", label)
 
-	requireNoAxeViolations(t, page, "/directory (copy buttons)")
+	requireNoAxeViolations(t, page, "/directory (copy failed)")
+}
+
+// TestDirectory_RepeatedCopyIsAnnouncedAgain clears the status line before it
+// sets the same message, so a screen reader hears each copy.
+func TestDirectory_RepeatedCopyIsAnnouncedAgain(t *testing.T) {
+	page, statusHas, _ := copyPage(t)
+
+	dn := page.Locator("[aria-label='Copy the DN']")
+	require.NoError(t, dn.WaitFor())
+
+	_, err := page.Evaluate("() => { window.__said = []; new MutationObserver(() => window.__said.push(document.querySelector('[data-directory-status]').textContent)).observe(document.querySelector('[data-directory-status]'), {childList: true, characterData: true, subtree: true}); }")
+	require.NoError(t, err)
+
+	require.NoError(t, dn.Click())
+	statusHas("Copied the DN.")
+	require.NoError(t, dn.Click())
+
+	_, err = page.WaitForFunction("() => { const s = window.__said; const first = s.indexOf('Copied the DN.'); return first >= 0 && s.indexOf('', first) > first && s.indexOf('Copied the DN.', s.indexOf('', first)) > 0; }", nil)
+	require.NoError(t, err, "the message is set a second time after the line was cleared")
+}
+
+// TestDirectory_CopyKeepsCarriageReturns copies a value with a CRLF from the
+// fragment the server renders: the clipboard gets CRLF, not LF.
+func TestDirectory_CopyKeepsCarriageReturns(t *testing.T) {
+	page, statusHas, clipboard := copyPage(t)
+
+	// The attribute value is what the template writes for "Line 1\r\nLine 2".
+	fragment := `<div class="dir-entry" data-dir-dn="x"><p class="dir-entry__dn"><code>x</code></p>` +
+		`<table><tbody><tr><th scope="row">description</th><td><div class="dir-value"><span class="dir-value__text">Line 1
+Line 2</span>` +
+		`<button type="button" class="dir-copy" data-copy data-copy-what="value of description" data-copy-value="&#34;Line 1\r\nLine 2&#34;" aria-label="Copy value of description">Copy</button></div></td></tr></tbody></table></div>`
+
+	require.NoError(t, page.Route("**/directory/entry?*", func(route playwright.Route) {
+		_ = route.Fulfill(playwright.RouteFulfillOptions{ContentType: playwright.String("text/html"), Body: fragment})
+	}))
+
+	root := treeItem(page, bootstrapBaseDN)
+	require.NoError(t, root.WaitFor())
+	require.NoError(t, root.Focus())
+	require.NoError(t, page.Keyboard().Press("Enter"))
+
+	button := page.Locator("[data-copy-what='value of description']")
+	require.NoError(t, button.WaitFor())
+	require.NoError(t, button.Click())
+	statusHas("Copied value of description.")
+	assert.Equal(t, "Line 1\r\nLine 2", clipboard())
 }

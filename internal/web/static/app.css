@@ -3417,6 +3417,6 @@ button.kv-edit__save {
 .dir-copy { display: none; flex: none; width: auto; margin: 0; padding: 0 0.5rem; min-height: var(--density-touch-size); background: transparent; color: var(--fg); border: 1px solid var(--border-control); font: inherit; font-size: 0.8rem; cursor: pointer; }
 [data-copy-ready] .dir-copy { display: inline-flex; align-items: center; }
 .dir-copy:hover, .dir-copy:focus-visible { background: var(--bg-subtle); }
-.dir-copy[data-copied] { border-color: var(--fg); font-weight: 600; }
+.dir-copy[data-copied], .dir-copy[data-failed] { border-color: var(--fg); font-weight: 600; }
 .dir-entry__dn .dir-copy { margin-left: 0.5rem; }
 .dir-value__note { color: var(--fg-muted); font-family: inherit; }
