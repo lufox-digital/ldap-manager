@@ -31,6 +31,8 @@
   var searchURL = root.getAttribute("data-search-url");
   var form = root.querySelector("[data-directory-search]");
   var results = root.querySelector("[data-directory-results]");
+  var saved = root.querySelector("[data-directory-saved]");
+  var savedURL = root.getAttribute("data-saved-url");
   var selected = null;
   var selectToken = 0;
   var searchToken = 0;
@@ -91,8 +93,10 @@
     for (var i = 0; i < nodes.length; i++) target.appendChild(document.importNode(nodes[i], true));
   }
 
-  function fetchHTML(url) {
-    return fetch(url, { credentials: "same-origin", headers: { Accept: "text/html" } }).then(function (res) {
+  function fetchHTML(url, init) {
+    var opts = { credentials: "same-origin", headers: { Accept: "text/html" } };
+    if (init) opts.method = init.method, opts.body = init.body;
+    return fetch(url, opts).then(function (res) {
       if (res.redirected) {
         // A lapsed session answers with the sign-in page.
         window.location.assign("/login");
@@ -274,6 +278,55 @@
           replaceChildren(results, [p]);
           if (status) status.textContent = p.textContent;
         });
+    });
+  }
+
+  // Saved searches: shown only when the server keeps them (the list answers
+  // 503 when its store is off). Running one fills the search form and submits it.
+  if (form && saved && savedURL) {
+    var showSaved = function (html) {
+      replaceChildren(saved, parse(html, false).childNodes);
+      saved.hidden = false;
+    };
+    var focusName = function () {
+      var name = saved.querySelector('[name="name"]');
+      if (name) name.focus();
+    };
+    fetchHTML(savedURL).then(showSaved).catch(function () {});
+
+    saved.addEventListener("submit", function (e) {
+      var f = e.target;
+      var kind = f.getAttribute && f.getAttribute("data-directory-saved-form");
+      if (!kind) return;
+      e.preventDefault();
+      var text = form.querySelector('[name="q"]').value.trim();
+      if (kind === "save") {
+        if (text.length < 2) {
+          if (status) status.textContent = "Enter at least 2 characters in the search box to save it.";
+          return;
+        }
+        f.querySelector("[data-directory-saved-dn]").value = form.querySelector("[data-directory-search-dn]").value;
+        f.querySelector("[data-directory-saved-q]").value = text;
+      }
+      var done = kind === "save" ? "Search saved." : "Saved search deleted.";
+      fetchHTML(f.getAttribute("action"), { method: "POST", body: new URLSearchParams(new FormData(f)) })
+        .then(function (html) {
+          showSaved(html);
+          if (status) status.textContent = done;
+          focusName();
+        })
+        .catch(function (err) {
+          if (err.message === "signed out") return;
+          if (status) status.textContent = "The saved searches could not be changed (" + err.message + ").";
+        });
+    });
+
+    saved.addEventListener("click", function (e) {
+      var run = e.target.closest && e.target.closest("[data-saved-text]");
+      if (!run) return;
+      setSearchBase(run.getAttribute("data-saved-base"));
+      form.querySelector('[name="q"]').value = run.getAttribute("data-saved-text");
+      form.requestSubmit();
     });
   }
 

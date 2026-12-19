@@ -77,6 +77,22 @@ type DirectorySearchVM struct {
 	Cap        int
 }
 
+// DirectorySavedItem is one saved search of the signed-in user.
+type DirectorySavedItem struct {
+	Name string
+	Base string
+	Text string
+}
+
+// DirectorySavedVM is the saved-searches panel: the user's searches, the
+// limits the forms state, and the token the forms post.
+type DirectorySavedVM struct {
+	Items     []DirectorySavedItem
+	Max       int
+	NameMax   int
+	CSRFToken string
+}
+
 // DirectoryPageVM is the directory page: the tree's root and, when the address
 // names an entry, its attribute view.
 type DirectoryPageVM struct {
@@ -93,7 +109,7 @@ templ DirectoryPageV2(vm DirectoryPageVM, palettePinned []PinnedEntry) {
 				<h1 class="list-table-page__title">Directory</h1>
 				<p class="list-table-page__count">{ "Read-only view of " + vm.Root.DN + ", read with your own sign-in." }</p>
 			</header>
-			<div class="directory" data-directory data-children-url="/directory/children" data-entry-url="/directory/entry" data-search-url="/directory/search">
+			<div class="directory" data-directory data-children-url="/directory/children" data-entry-url="/directory/entry" data-search-url="/directory/search" data-saved-url="/directory/searches">
 				<div class="directory__tree">
 					<form class="dir-search" role="search" action="/directory/search" method="get" data-directory-search hidden>
 						<label for="dir-search-q" class="dir-search__label">Search below the selected entry</label>
@@ -104,6 +120,7 @@ templ DirectoryPageV2(vm DirectoryPageVM, palettePinned []PinnedEntry) {
 						<input type="hidden" name="dn" value={ vm.Root.DN } data-directory-search-dn/>
 						<p class="dir-note" data-directory-search-base>{ "Searching below " + vm.Root.DN }</p>
 					</form>
+					<div class="dir-saved" data-directory-saved hidden></div>
 					<div class="dir-results" id="directory-results" tabindex="-1" data-directory-results></div>
 					<ul class="dir-tree" role="tree" aria-label="Directory tree">
 						@directoryNode(vm.Root, true)
@@ -171,6 +188,43 @@ templ DirectoryChildren(vm DirectoryChildrenVM) {
 	if vm.Truncated {
 		<li role="none" class="dir-note" data-dir-state="truncated">{ "Showing the first " + strconv.Itoa(len(vm.Nodes)) + " entries. More exist below this one and are not listed." }</li>
 	}
+}
+
+// DirectorySavedList renders the saved searches of the signed-in user: the
+// searches to run again, each with its delete form, and the form that saves the
+// search of the box above (the script fills in its base and text).
+templ DirectorySavedList(vm DirectorySavedVM) {
+	<div class="dir-saved__body" data-directory-saved-body>
+		<form class="dir-saved__save" action="/directory/searches" method="post" data-directory-saved-form="save">
+			<input type="hidden" name="csrf_token" value={ vm.CSRFToken }/>
+			<input type="hidden" name="dn" value="" data-directory-saved-dn/>
+			<input type="hidden" name="q" value="" data-directory-saved-q/>
+			<label for="dir-saved-name" class="dir-search__label">Name for the search above</label>
+			<div class="dir-search__row">
+				<input id="dir-saved-name" class="dir-search__input" type="text" name="name" maxlength={ strconv.Itoa(vm.NameMax) } required autocomplete="off"/>
+				<button type="submit" class="dir-search__button">Save</button>
+			</div>
+		</form>
+		if len(vm.Items) == 0 {
+			<p class="dir-note" data-dir-state="empty">{ "No saved searches. You can keep " + strconv.Itoa(vm.Max) + "." }</p>
+		} else {
+			<ul class="dir-saved__list" aria-label="Saved searches">
+				for _, item := range vm.Items {
+					<li class="dir-saved__item">
+						<button type="button" class="dir-saved__run" data-saved-base={ item.Base } data-saved-text={ item.Text }>
+							{ item.Name }
+						</button>
+						<span class="dir-saved__what">{ "“" + item.Text + "” below " + item.Base }</span>
+						<form action="/directory/searches/delete" method="post" data-directory-saved-form="delete">
+							<input type="hidden" name="csrf_token" value={ vm.CSRFToken }/>
+							<input type="hidden" name="name" value={ item.Name }/>
+							<button type="submit" class="dir-saved__delete" aria-label={ "Delete the saved search " + item.Name }>Delete</button>
+						</form>
+					</li>
+				}
+			</ul>
+		}
+	</div>
 }
 
 // DirectorySearchResults renders the matches of a search: a summary line and

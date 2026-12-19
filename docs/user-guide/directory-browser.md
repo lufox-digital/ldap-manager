@@ -24,6 +24,12 @@ the entry you choose. It only reads. It is also available in [read-only mode](co
   `sAMAccountName`, `displayName`, `mail` and `ou`; characters such as `*` and `(` are plain characters, not
   filter syntax. It lists the first 100 matches as links to their entry view and says when more exist. A search is a
   read like any other: with your own sign-in, one at a time, within 8 seconds.
+- **Saved searches.** Under the search box you can save the current search (its base entry and text) under a name,
+  run it again with one click and delete it. Each user keeps up to 25, each name up to 64 characters; saving under an
+  existing name replaces it. They are stored per user in the same file as the pinned items (`--pinned-path`), hold the
+  base and the text only, never a filter, and the search runs again as you, with your current access. With
+  `--pinned-path=none` the panel is not shown. Saving works in read-only mode, because it writes the app's own file,
+  not the directory.
 - **Address.** `/directory?dn=<DN>` shows the attributes of that entry without JavaScript. The tree starts closed;
   opening it down to that entry is not done yet.
 
@@ -53,6 +59,6 @@ rejects your sign-in ends the session.
 ## Not included yet
 
 A search with its own filter and scope (a typed filter would let a yes-or-no answer reveal attributes that the entry
-view hides), saved searches, navigation entries and table views
+view hides), navigation entries and table views
 defined in a configuration file, attribute labels and columns, copying values, and opening the tree down to a linked
 entry.

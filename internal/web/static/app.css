@@ -3410,7 +3410,8 @@ button.kv-edit__save {
 .dir-search__label { font-size: 0.85rem; color: var(--fg-muted); }
 .dir-search__row { display: flex; gap: 0.4rem; }
 .dir-search__input { flex: 1; min-width: 0; margin: 0; }
-.dir-search .dir-search__button[type="submit"] {
+.dir-search .dir-search__button[type="submit"],
+.dir-saved .dir-search__button[type="submit"] {
   margin: 0;
   width: auto;
   min-height: var(--density-touch-size);
@@ -3423,7 +3424,33 @@ button.kv-edit__save {
   cursor: pointer;
 }
 .dir-search .dir-search__button[type="submit"]:hover,
-.dir-search .dir-search__button[type="submit"]:focus-visible { background: var(--bg); color: var(--fg); }
+.dir-search .dir-search__button[type="submit"]:focus-visible,
+.dir-saved .dir-search__button[type="submit"]:hover,
+.dir-saved .dir-search__button[type="submit"]:focus-visible { background: var(--bg); color: var(--fg); }
+.dir-saved { margin-bottom: 0.75rem; }
+.dir-saved[hidden] { display: none; }
+.dir-saved__save { display: grid; gap: 0.25rem; margin-bottom: 0.5rem; }
+.dir-saved__list { list-style: none; margin: 0; padding: 0; }
+.dir-saved__item { display: flex; flex-wrap: wrap; align-items: center; gap: 0.1rem 0.5rem; padding: 0.2rem 0.4rem; margin: 0; list-style: none; }
+.dir-saved__what { flex: 1 1 100%; order: 3; padding-left: 0.25rem; color: var(--fg-muted); font-size: 0.8rem; overflow-wrap: anywhere; }
+.dir-saved__item form { margin: 0; margin-left: auto; }
+.dir-saved .dir-saved__run,
+.dir-saved .dir-saved__delete {
+  width: auto;
+  margin: 0;
+  padding: 0.1rem 0.5rem;
+  min-height: var(--density-touch-size);
+  background: transparent;
+  color: var(--fg);
+  border: 1px solid var(--border-control);
+  font: inherit;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+.dir-saved .dir-saved__run:hover,
+.dir-saved .dir-saved__run:focus-visible,
+.dir-saved .dir-saved__delete:hover,
+.dir-saved .dir-saved__delete:focus-visible { background: var(--bg-subtle); }
 .dir-results { margin-bottom: 0.75rem; outline: none; }
 .dir-results:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .dir-results__list { list-style: none; margin: 0; padding: 0; }
