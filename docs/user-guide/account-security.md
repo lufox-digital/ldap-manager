@@ -94,6 +94,12 @@ Three checks of the application come before the directory:
   OpenLDAP) cannot be detected, because the directory's own answer to the filter then misses the value too. The sign-in
   of every user who may unlock must read the complete member list of the admin group; hiding single values is not
   supported. For that case the directory's write access rule on the lock attributes stays the control.
+  Limit on Active Directory: an account whose `adminCount=1` is hidden from the user's sign-in, while its `memberOf`
+  is readable and does not name `LDAP_ADMIN_GROUP`, counts as not privileged, because an absent `adminCount` and a
+  hidden one look the same. Documented Active Directory behaviour, not checked by the application: AdminSDHolder
+  normally resets the permissions of protected accounts, so rights delegated to a helpdesk on an OU do not reach them
+  and the directory refuses the write
+  ([Microsoft: protected accounts and groups, AdminSDHolder and SDProp](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/plan/security-best-practices/appendix-c--protected-accounts-and-groups-in-active-directory)).
 
 ### Rights the unlock needs
 
