@@ -25,6 +25,11 @@ const (
 	// name anybody types.
 	directorySearchMin = 2
 	directorySearchMax = 64
+
+	// directorySearchServerLimit is the time limit the server gets: one second
+	// less than the request deadline, so the server stops first and the matches
+	// it has found arrive as a partial answer.
+	directorySearchServerLimit = int((directoryTimeout - time.Second) / time.Second)
 )
 
 var errDirectorySearchText = errors.New("directory search: text outside the allowed length or with control characters")
@@ -40,6 +45,12 @@ var directorySearchAttrs = []string{"cn", "uid", "sAMAccountName", "displayName"
 // the user opens it.
 var directorySearchResultAttrs = []string{"objectClass"}
 
+// isBidiControl reports a bidirectional override or isolate, which reorders
+// the text around it.
+func isBidiControl(r rune) bool {
+	return (r >= 0x202A && r <= 0x202E) || (r >= 0x2066 && r <= 0x2069)
+}
+
 // cleanDirectorySearchText trims text and refuses what is not a short plain
 // string.
 func cleanDirectorySearchText(text string) (string, error) {
@@ -51,7 +62,7 @@ func cleanDirectorySearchText(text string) (string, error) {
 	}
 
 	for _, r := range text {
-		if unicode.IsControl(r) {
+		if unicode.IsControl(r) || isBidiControl(r) {
 			return "", errDirectorySearchText
 		}
 	}
@@ -78,6 +89,13 @@ func directorySearchFilter(text string) string {
 	return b.String()
 }
 
+// partialSearch reports a server stop on its time or administrative limit.
+func partialSearch(err error) bool {
+	code := resultCode(err)
+
+	return code == int(goldap.LDAPResultTimeLimitExceeded) || code == int(goldap.LDAPResultAdminLimitExceeded)
+}
+
 // searchDirectory lists the entries below base whose name attributes contain
 // text, up to directorySearchCap. A base the bind cannot see gives Unreadable;
 // a server that stops at its own size limit gives the matches so far with
@@ -87,7 +105,7 @@ func searchDirectory(ctx context.Context, r directoryReader, base, text string) 
 
 	req := goldap.NewSearchRequest(
 		base, goldap.ScopeWholeSubtree, goldap.NeverDerefAliases,
-		0, int(directoryTimeout/time.Second), false,
+		0, directorySearchServerLimit, false,
 		directorySearchFilter(text), directorySearchResultAttrs, nil,
 	)
 
@@ -98,6 +116,10 @@ func searchDirectory(ctx context.Context, r directoryReader, base, text string) 
 				vm.Unreadable = true
 				vm.Results = nil
 			case resultCode(err) == int(goldap.LDAPResultSizeLimitExceeded):
+				vm.Truncated = true
+			case partialSearch(err) && len(vm.Results) > 0:
+				// The server stopped on a limit of its own after it had found
+				// matches: they are listed, and more may exist.
 				vm.Truncated = true
 			default:
 				return vm, fmt.Errorf("search: %w", err)
