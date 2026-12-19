@@ -81,15 +81,19 @@ Three checks of the application come before the directory:
   sign-in of a helpdesk user needs read access to the admin group entry and to its `member` (or `uniqueMember`)
   values: the application reads them and compares the DNs itself (a `uniqueMember` without its `#...` suffix),
   and, when no value names the target, also asks the directory whether the group lists it, because visible values may
-  be only part of the list (access rules that filter values, Active Directory ranges) and the comparison can differ
-  from the directory's. The target counts as listed if either says so; if the directory's answer fails or is refused,
-  the group is not readable. A group whose member list comes back without either attribute counts as not
-  readable, so an empty admin group must be readable as such (a group of `groupOfNames` always lists a member), and
+  be only part of the list (Active Directory ranges) and the comparison can differ from the directory's. The target
+  counts as listed if either says so; if the directory's answer fails or is refused, the group is not readable. A group
+  whose member list comes back without either attribute counts as not readable, so an empty admin group must be
+  readable as such (a group of `groupOfNames` always lists a member), and
   on Active Directory to `memberOf` or `adminCount` of the accounts it
   unlocks. An account without any group membership beyond the primary group, and without `adminCount`, is
   therefore left to administrators there.
   Active Directory keeps `adminCount` after an account has left a protected group, so a former administrator stays
   covered. OpenLDAP has no `adminCount`; there the check works only if `LDAP_ADMIN_GROUP` is set.
+  Limit: an access rule that hides single `member` values of the admin group from some users (a value-level ACL on
+  OpenLDAP) cannot be detected, because the directory's own answer to the filter then misses the value too. The sign-in
+  of every user who may unlock must read the complete member list of the admin group; hiding single values is not
+  supported. For that case the directory's write access rule on the lock attributes stays the control.
 
 ### Rights the unlock needs
 
@@ -110,9 +114,10 @@ The signed-in user needs these rights in the directory, in addition to reading t
   (`actor`), the account's DN (`target`), `action=unlock` and a `result` such as `unlocked`,
   `refused_by_directory`, `refused_not_in_unlock_group`, `refused_unlock_group_not_checkable`,
   `refused_privileged_target`, `refused_target_not_readable`, `refused_state_not_readable`, `refused_not_locked`,
-  `refused_administrative_lock`, `refused_not_supported`, `refused_invalid_dn`, `outcome_unknown_timeout`,
-  `outcome_unknown_connection`, `rejected_bad_request` or `failed`. A request that the application refuses before
-  the unlock handler runs is logged too, with `refused_csrf` (expired or missing security token),
+  `refused_administrative_lock`, `refused_not_supported`, `refused_invalid_dn`, `refused_target_not_found`,
+  `refused_server_unavailable`, `outcome_unknown_timeout`, `outcome_unknown_connection`,
+  `rejected_bad_request` or `failed`. A request that the application refuses before the unlock handler runs is logged
+  too, with `refused_csrf` (expired or missing security token),
   `refused_read_only` or `refused_session` (no session; `actor` is then empty), and `target` is the DN the form
   sent. A directory refusal adds its numeric result code as `ldap_result`. The line never holds a password, an
   attribute value or the text of an error.

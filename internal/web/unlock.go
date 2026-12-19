@@ -50,6 +50,7 @@ const (
 	unlockAdminLock        = "refused_administrative_lock"
 	unlockUnsupported      = "refused_not_supported"
 	unlockNotFound         = "refused_target_not_found"
+	unlockUnavailable      = "refused_server_unavailable"
 	unlockTimedOut         = "outcome_unknown_timeout"
 	unlockConnectionLost   = "outcome_unknown_connection"
 	unlockNotLocked        = "refused_not_locked"
@@ -425,9 +426,10 @@ const hiddenPrivilegeText = "Your account cannot read whether this account is pr
 // the member counts as listed when a value names it (compared here, DN
 // normalised and case-insensitive, without the optional #bitstring of a
 // uniqueMember) or when the server says so to a search for the member on the
-// entry. Values that are visible are no proof that the list is whole: an access
-// rule can filter values, Active Directory answers a long list in ranges, and
-// the comparison here can differ from the server's distinguishedNameMatch.
+// entry. Values that are visible are no proof that the list is whole: Active
+// Directory answers a long list in ranges, and the comparison here can differ
+// from the server's distinguishedNameMatch. A value-level access rule that hides
+// single values is not detected: the filter then finds nothing either.
 //
 // readable is false when the bind cannot tell: the entry is not visible,
 // access is denied, the entry comes back without either attribute (which is how
@@ -517,8 +519,14 @@ func listedByFilter(ctx context.Context, client entrySearcher, groupDN, member s
 func classifyUnlockError(err error) (*unlockRefusal, uint16) {
 	var ldapErr *goldap.Error
 
+	// The library wraps a go-ldap error and, for the codes 3, 32, 34, 49, 52
+	// and 81, replaces it with a sentinel, so errors.As alone finds no code.
 	code := uint16(0)
-	if errors.As(err, &ldapErr) {
+
+	switch lib := ldap.GetLDAPResultCode(err); {
+	case lib > 0 && lib < 1<<16:
+		code = uint16(lib)
+	case errors.As(err, &ldapErr):
 		code = ldapErr.ResultCode
 	}
 
@@ -530,12 +538,14 @@ func classifyUnlockError(err error) (*unlockRefusal, uint16) {
 			"so nothing was sent to the directory."}, code
 	case errors.Is(err, ldap.ErrUnlockNotSupported):
 		return &unlockRefusal{unlockUnsupported, "This directory does not support unlocking accounts from here."}, code
-	case errors.Is(err, ldap.ErrUserNotFound):
+	case errors.Is(err, ldap.ErrUserNotFound), errors.Is(err, ldap.ErrObjectNotFound):
 		return &unlockRefusal{unlockNotFound, "The account was not found, or your account cannot read it."}, code
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, ldap.ErrContextDeadlineExceeded):
 		return &unlockRefusal{unlockTimedOut, "The directory did not answer in time. The unlock may still have been applied; " +
 			"the state read afterwards is shown below."}, code
-	case code >= goldapClientErrorMin:
+	case errors.Is(err, ldap.ErrServerUnavailable):
+		return &unlockRefusal{unlockUnavailable, "The directory is not available. The unlock was not applied."}, code
+	case code >= goldapClientErrorMin, errors.Is(err, ldap.ErrConnectionFailed):
 		// go-ldap's own codes (network, filter, packet and so on) are not
 		// answers of the server: the unlock may have been applied.
 		return &unlockRefusal{unlockConnectionLost, "The connection to the directory failed. The unlock may still have been applied; " +

@@ -249,6 +249,42 @@ func auditLines(logged string) []string {
 	return out
 }
 
+// simple-ldap-go replaces the go-ldap error of some result codes with a
+// sentinel (3, 32, 34, 49, 52, 81), so the result code is read with
+// GetLDAPResultCode and the sentinel decides the outcome.
+func TestClassifyUnlockError_ReadsTheCodeAndSentinelsOfTheLibrary(t *testing.T) {
+	cases := map[string]struct {
+		code   uint16
+		result string
+		known  bool // the unlock may have been applied
+	}{
+		"no such object":   {goldap.LDAPResultNoSuchObject, unlockNotFound, false},
+		"unavailable":      {goldap.LDAPResultUnavailable, unlockUnavailable, false},
+		"server down":      {goldap.LDAPResultServerDown, unlockConnectionLost, true},
+		"access denied":    {goldap.LDAPResultInsufficientAccessRights, unlockRefusedDir, false},
+		"constraint":       {goldap.LDAPResultConstraintViolation, unlockRefusedDir, false},
+		"time limit":       {goldap.LDAPResultTimeLimitExceeded, unlockRefusedDir, false},
+		"client side code": {goldap.ErrorNetwork, unlockConnectionLost, true},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			wrapped := ldap.WrapLDAPError("UnlockUser", "ldap.test", goldap.NewError(tc.code, errors.New("detail")))
+
+			refusal, code := classifyUnlockError(wrapped)
+
+			assert.Equal(t, tc.result, refusal.result)
+			assert.Equal(t, tc.code, code, "the result code is read through the library's wrapper")
+			assert.Equal(t, tc.known, refusal.outcomeUnknown())
+
+			// The same code as the go-ldap error itself, unwrapped.
+			refusal, code = classifyUnlockError(goldap.NewError(tc.code, errors.New("detail")))
+			assert.Equal(t, tc.code, code)
+			assert.NotEqual(t, unlockFailed, refusal.result)
+		})
+	}
+}
+
 // The unlock reads nothing from the viewer's directory snapshot, so a session
 // is enough: a snapshot that cannot be loaded does not stop the unlock or send
 // a valid session to the login page.
@@ -867,9 +903,8 @@ func (g *stubGroup) SearchIter(_ context.Context, req *goldap.SearchRequest) ite
 	}
 }
 
-// Values that are visible do not make the list whole: a value filter of the
-// directory, a list cut into ranges, and a comparison that differs from the
-// server's all leave a member unseen. The server's own answer decides then, and
+// Values that are visible do not make the list whole: a list cut into ranges
+// and a comparison that differs from the server's leave a member unseen. The server's own answer decides then, and
 // "listed" is the OR of both answers.
 func TestListedInGroup_VisibleValuesAreNoProofOfNotListed(t *testing.T) {
 	const target = "cn=Smith\\, J (a)*,ou=people,dc=test,dc=local"
