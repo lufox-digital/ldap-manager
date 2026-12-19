@@ -158,6 +158,38 @@ func openUnlockUser(t *testing.T, tp *TestPage, page playwright.Page, dn string)
 	}
 }
 
+// relockUnlockTarget sets the lock of unlockLockedDN again, so that a second
+// execution of the keyboard test (-count=2) finds the account locked.
+func relockUnlockTarget(t *testing.T) {
+	t.Helper()
+
+	ctx := context.Background()
+	host, _ := containerForSeed.Host(ctx)
+
+	if host == "localhost" {
+		host = "127.0.0.1"
+	}
+
+	mapped, _ := containerForSeed.MappedPort(ctx, "389")
+
+	l, err := goldap.DialURL(fmt.Sprintf("ldap://%s:%s", host, mapped.Port()))
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer func() { _ = l.Close() }()
+
+	if err := l.Bind(bootstrapAdminDN, bootstrapAdminPass); err != nil {
+		t.Fatalf("bind: %v", err)
+	}
+
+	set := goldap.NewModifyRequest(unlockLockedDN, []goldap.Control{goldap.NewControlManageDsaIT(false)})
+	set.Replace("pwdAccountLockedTime", []string{unlockLockedTime})
+
+	if err := l.Modify(set); err != nil {
+		t.Fatalf("lock %s again: %v", unlockLockedDN, err)
+	}
+}
+
 func lockedTimeOf(t *testing.T, dn string) []string {
 	t.Helper()
 
@@ -216,6 +248,7 @@ func activeElementMatches(t *testing.T, page playwright.Page, selector string) {
 // moves focus to the result.
 func TestUnlockAccount_Keyboard(t *testing.T) {
 	enablePpolicy(t)
+	relockUnlockTarget(t)
 
 	cfg := DefaultTestConfig()
 	tb := NewTestBrowser(t, cfg)

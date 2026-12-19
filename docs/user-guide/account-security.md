@@ -142,7 +142,9 @@ The signed-in user needs these rights in the directory, in addition to reading t
   write ends by itself later. The page then shows the state read once more, which may take up to 2 seconds beyond the
   limit when the unlock used all of it, so that a request can take about 12 seconds in the worst case. The sign-in on
   that connection (the bind) has no limit of its own, as in the section read: a directory that accepts the connection
-  and then does not answer the bind can keep that one request longer.
+  and then does not answer the bind can keep that one request longer. The library binds every new connection it
+  opens, also those of the reads before the write (the privilege read of the target and the lock state), and checks
+  the deadline only before the dial and before the bind, so each of these has the same limit.
 - A form post without JavaScript is answered with a redirect (303) to the user page, with the section read in the same
   request, and the outcome is shown once, kept in the session like a flash message. A reload of that page asks for the
   page again, shows no outcome and does not send the unlock again.

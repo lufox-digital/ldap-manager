@@ -1088,6 +1088,16 @@ func TestUnlock_OutcomeOfAnotherAccountIsNotShown(t *testing.T) {
 
 	_, body := getBody(t, app, "/users/"+url.PathEscape(fxBobDN)+"?security=inline", all, nil)
 	lacks(t, body, "Unlock sent.")
+
+	// The page of another account did not use the outcome up: the page of the
+	// account it belongs to still shows it, once.
+	alicePage := "/users/" + url.PathEscape(fxAliceDN) + "?security=inline"
+
+	_, body = getBody(t, app, alicePage, all, nil)
+	has(t, body, "Unlock sent.")
+
+	_, body = getBody(t, app, alicePage, all, nil)
+	lacks(t, body, "Unlock sent.")
 }
 
 func TestAccountSecurityFragment_OffersTheUnlockOnlyForALiftableLock(t *testing.T) {
@@ -1239,6 +1249,55 @@ func csrfUnlockApp(t *testing.T) (app *App, cookies []*http.Cookie, token string
 	require.NotNil(t, m, "the form carries the token")
 
 	return app, append(append([]*http.Cookie{}, session...), resp.Cookies()...), m[1], u
+}
+
+// A guard names its own refusal: an expired token is reported as an expired
+// token also in read-only mode, where the CSRF middleware stops the request
+// before the write guard runs, and a valid token reaches the write guard.
+func TestUnlock_GuardsReportTheirOwnRefusal(t *testing.T) {
+	app, all, token, u := csrfUnlockApp(t)
+	app.readOnlyMode = true
+	logged := captureLog(t)
+
+	_, body := postForm(t, app, "/users/unlock", all,
+		url.Values{"target_dn": {fxAliceDN}, "csrf_token": {"wrong"}}, htmxHeader)
+	has(t, body, "security token")
+	lacks(t, body, "read-only mode")
+
+	_, body = postForm(t, app, "/users/unlock", all,
+		url.Values{"target_dn": {fxAliceDN}, "csrf_token": {token}}, htmxHeader)
+	has(t, body, "read-only mode")
+	lacks(t, body, "security token")
+
+	assert.Empty(t, u.unlockCalls())
+
+	lines := auditLines(logged.String())
+	require.Len(t, lines, 2)
+	assert.Contains(t, lines[0], `"result":"refused_csrf"`)
+	assert.Contains(t, lines[1], `"result":"refused_read_only"`)
+}
+
+// The decision about the unlock group comes from the one snapshot of the group.
+func TestGroupMembership_DecidesFromOneSnapshot(t *testing.T) {
+	cases := map[string]struct {
+		members          []string
+		allowed, checked bool
+	}{
+		"listed, written in another case": {[]string{fxBobDN, strings.ToUpper(unlockActorDN)}, true, true},
+		"others listed":                   {[]string{fxBobDN}, false, true},
+		"list without members":            {nil, false, false},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			group := cachetest.NewGroupWithDN(unlockGroupDN, "helpdesk", tc.members)
+
+			allowed, checked := groupMembership(&group, unlockActorDN)
+
+			assert.Equal(t, tc.allowed, allowed)
+			assert.Equal(t, tc.checked, checked)
+		})
+	}
 }
 
 // The form carries a token, and the token of the section is the one the CSRF

@@ -341,18 +341,21 @@ func (a *App) unlockGroupAllows(actor string) (allowed, checked bool) {
 		return false, false
 	}
 
-	if member, _ := a.groupListsMember(a.unlockGroupDN, actor); member {
-		return true, true
+	return groupMembership(group, actor)
+}
+
+// groupMembership decides from one snapshot of the group: the actor is listed,
+// or is not and the list shows members. A list without any member may only look
+// empty because it is read from "member" alone: without the actor's memberOf
+// naming the group, the membership cannot be told.
+func groupMembership(group *ldap.Group, actor string) (allowed, checked bool) {
+	for _, m := range group.Members {
+		if equalFoldASCII(m, actor) {
+			return true, true
+		}
 	}
 
-	// A list without any member may only look empty because it is read from
-	// "member" alone: without the actor's memberOf naming the group, the
-	// membership cannot be told.
-	if len(group.Members) == 0 {
-		return false, false
-	}
-
-	return false, true
+	return false, len(group.Members) > 0
 }
 
 // privilegedTargetRefusal refuses an unlock of a privileged account unless
@@ -625,8 +628,8 @@ func (a *App) setUnlockOutcome(c fiber.Ctx, target string, refusal *unlockRefusa
 	}
 }
 
-// takeUnlockOutcome returns the kept outcome and forgets it. An outcome of
-// another account is dropped without being shown.
+// takeUnlockOutcome returns the kept outcome of this account and forgets it. An
+// outcome of another account is neither shown nor forgotten.
 func (a *App) takeUnlockOutcome(c fiber.Ctx, target string) (outcome unlockOutcome, found bool) {
 	sess, err := a.sessionStore.Get(c)
 	if err != nil {
@@ -639,15 +642,27 @@ func (a *App) takeUnlockOutcome(c fiber.Ctx, target string) (outcome unlockOutco
 		return unlockOutcome{}, false
 	}
 
-	sess.Delete(unlockOutcomeKey)
+	forget := func() {
+		sess.Delete(unlockOutcomeKey)
 
-	if err := sess.Save(); err != nil {
-		log.Warn().Err(err).Msg("unlock outcome: session.Save after Delete failed")
+		if err := sess.Save(); err != nil {
+			log.Warn().Err(err).Msg("unlock outcome: session.Save after Delete failed")
+		}
 	}
 
-	if err := json.Unmarshal([]byte(raw), &outcome); err != nil || !sameDN(outcome.Target, target) {
+	if err := json.Unmarshal([]byte(raw), &outcome); err != nil {
+		forget()
+
 		return unlockOutcome{}, false
 	}
+
+	// The outcome of another account stays for the page it belongs to, which
+	// another tab may not have loaded yet.
+	if !sameDN(outcome.Target, target) {
+		return unlockOutcome{}, false
+	}
+
+	forget()
 
 	return outcome, true
 }
@@ -746,7 +761,7 @@ func (a *App) unlockGuard(c fiber.Ctx) error {
 	// request has its line.
 	observe := func(status int) {
 		if handled, _ := c.Locals(unlockHandledKey).(bool); !handled {
-			logUnlock(GetUserDN(c), target, guardRefusalToken(status, a.readOnlyMode), 0)
+			logUnlock(GetUserDN(c), target, guardRefusalToken(status, refusalReason(c)), 0)
 		}
 	}
 
@@ -754,19 +769,31 @@ func (a *App) unlockGuard(c fiber.Ctx) error {
 		vm := a.accountSecurityFor(c, target)
 		// A form with the token that was just refused would be refused again.
 		vm.Unlock = nil
-		vm.Result = &templates.UnlockResult{Title: "Not unlocked.", Message: a.guardRefusalText(status), Refused: true}
+		vm.Result = &templates.UnlockResult{Title: "Not unlocked.", Message: guardRefusalText(status, refusalReason(c)), Refused: true}
 
 		return templates.AccountSecurityFragment(vm).Render(c.Context(), c.Response().BodyWriter())
 	})
 }
 
+// guardRefusalKey is the Locals key under which a guard of the unlock route
+// records why it refused: the result token of its own refusal.
+const guardRefusalKey = "guardRefusal"
+
+// refusalReason is the reason that a guard recorded, empty when none did.
+func refusalReason(c fiber.Ctx) string {
+	reason, _ := c.Locals(guardRefusalKey).(string)
+
+	return reason
+}
+
 // guardRefusalToken is the log result of a request refused before the handler.
-func guardRefusalToken(status int, readOnly bool) string {
+// A 403 carries the reason that its guard recorded.
+func guardRefusalToken(status int, reason string) string {
 	switch {
 	case status == fiber.StatusUnauthorized || (status >= 300 && status < 400):
 		return unlockRefusedSession
-	case status == fiber.StatusForbidden && readOnly:
-		return unlockRefusedReadOnly
+	case status == fiber.StatusForbidden && reason != "":
+		return reason
 	case status == fiber.StatusForbidden:
 		return unlockRefusedCSRF
 	default:
@@ -775,9 +802,9 @@ func guardRefusalToken(status int, readOnly bool) string {
 }
 
 // guardRefusalText words a refusal that happened before the unlock handler.
-func (a *App) guardRefusalText(status int) string {
+func guardRefusalText(status int, reason string) string {
 	switch {
-	case status == fiber.StatusForbidden && a.readOnlyMode:
+	case status == fiber.StatusForbidden && reason == unlockRefusedReadOnly:
 		return "LDAP Manager is in read-only mode, so no account can be unlocked."
 	case status == fiber.StatusForbidden:
 		return "The security token of this page has expired, so nothing was sent to the directory. Reload the page and try again."

@@ -469,6 +469,9 @@ func createCSRFConfig(opts *options.Opts, sessionStore *session.Store) fiber.Han
 		ErrorHandler: func(c fiber.Ctx, err error) error {
 			log.Warn().Err(err).Msg("CSRF validation failed")
 
+			// The unlock route's guard reports this refusal as its own.
+			c.Locals(guardRefusalKey, unlockRefusedCSRF)
+
 			// Name the actual cause, which "csrf: token invalid" hides. The
 			// operator otherwise has no path from the message to the setting.
 			c.Status(fiber.StatusForbidden)
@@ -590,6 +593,8 @@ func (a *App) registerDirectoryWriteRoutes(protected fiber.Router) {
 
 func (a *App) requireDirectoryWrites(c fiber.Ctx) error {
 	if a.readOnlyMode {
+		c.Locals(guardRefusalKey, unlockRefusedReadOnly)
+
 		return c.Status(fiber.StatusForbidden).SendString("LDAP Manager is in read-only mode.")
 	}
 
