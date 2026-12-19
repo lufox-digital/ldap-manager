@@ -73,7 +73,10 @@ Three checks of the application come before the directory:
   by an administrator (the same admin test as the password expiry overview). The application judges this from what the
   acting user's own sign-in reads of the target, never from the service account's cache. Membership counts when
   the target's `memberOf` names the admin group, or the admin group entry lists the target in `member` or
-  `uniqueMember`; nested groups are not followed. An account that the acting user cannot read is not unlocked.
+  `uniqueMember`; nested groups are not followed. On Active Directory, membership only through the primary group
+  (`primaryGroupID`) appears in neither `memberOf` nor the member list, so such an account counts as not privileged: do
+  not make `LDAP_ADMIN_GROUP` the primary group of any account, or use a protected built-in group, whose members
+  AdminSDHolder protects. An account that the acting user cannot read is not unlocked.
   What the acting user's sign-in cannot read counts against the unlock, because a privileged target needs an
   administrator: if `LDAP_ADMIN_GROUP` is set and the sign-in cannot read that group (no such object, or no
   access) the unlock is refused with `refused_target_not_readable`, and on Active Directory the same happens when
