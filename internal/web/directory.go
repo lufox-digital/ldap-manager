@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -29,6 +30,9 @@ const (
 	// directoryChildCap is the most children one expansion lists. A container
 	// with more entries shows the first directoryChildCap and says so.
 	directoryChildCap = 500
+	// directorySlotPrefix keys the directory's read slot apart from the account
+	// security section's, which shares the slot map.
+	directorySlotPrefix = "directory:"
 	// directoryNoStore keeps entries, which hold personal data, out of caches.
 	directoryNoStore = "no-store"
 	// directoryValueCap is how many values of one attribute the entry view
@@ -54,30 +58,90 @@ var directoryChildAttrs = []string{"objectClass", "hasSubordinates"}
 // An attribute the bind may not read is missing from the answer.
 var directoryEntryAttrs = []string{"*", "+"}
 
+// directoryRangedAttrs are asked for with their first range only on Active
+// Directory, which otherwise returns the attribute in ranges of 1500 values
+// and makes the library fetch every further range before the entry arrives:
+// a group of 50,000 members would cost 34 more reads for a view that shows 200.
+// The library passes an attribute that the request names with a range through
+// unchanged.
+var directoryRangedAttrs = []string{"member"}
+
+// directoryEntryAttrsFor is the attribute list of the entry read.
+func directoryEntryAttrsFor(isActiveDirectory bool) []string {
+	attrs := slices.Clone(directoryEntryAttrs)
+
+	if isActiveDirectory {
+		for _, name := range directoryRangedAttrs {
+			attrs = append(attrs, name+";range=0-"+strconv.Itoa(directoryValueCap-1))
+		}
+	}
+
+	return attrs
+}
+
+// rangedName splits "member;range=0-199" into its name and whether the range
+// ends before the last value ("0-*" is complete). A name without a range
+// option comes back as it is, complete.
+func rangedName(name string) (base string, partial bool) {
+	base, options, found := strings.Cut(name, ";")
+	if !found {
+		return name, false
+	}
+
+	for option := range strings.SplitSeq(options, ";") {
+		key, value, ok := strings.Cut(option, "=")
+		if ok && strings.EqualFold(key, "range") {
+			_, high, _ := strings.Cut(value, "-")
+
+			return base, high != "*"
+		}
+	}
+
+	return name, false
+}
+
 // directorySensitive lists attributes whose values are never shown, even
 // when the bind may read them (lower case).
 var directorySensitive = map[string]bool{
-	"userpassword":                    true,
-	"unicodepwd":                      true,
-	"ntpassword":                      true,
-	"sambantpassword":                 true,
-	"sambalmpassword":                 true,
-	"supplementalcredentials":         true,
-	"msds-managedpassword":            true,
-	"pwdhistory":                      true,
-	"dbcspwd":                         true,
-	"lmpwdhistory":                    true,
-	"ntpwdhistory":                    true,
-	"authpassword":                    true,
-	"unixuserpassword":                true,
-	"userpkcs12":                      true,
-	"ms-mcs-admpwd":                   true,
-	"mslaps-password":                 true,
-	"mslaps-encryptedpassword":        true,
-	"mslaps-encryptedpasswordhistory": true,
-	"krbprincipalkey":                 true,
-	"krbextradata":                    true,
-	"ipanthash":                       true,
+	"userpassword":                        true,
+	"unicodepwd":                          true,
+	"ntpassword":                          true,
+	"sambantpassword":                     true,
+	"sambalmpassword":                     true,
+	"supplementalcredentials":             true,
+	"msds-managedpassword":                true,
+	"pwdhistory":                          true,
+	"dbcspwd":                             true,
+	"lmpwdhistory":                        true,
+	"ntpwdhistory":                        true,
+	"authpassword":                        true,
+	"unixuserpassword":                    true,
+	"userpkcs12":                          true,
+	"ms-mcs-admpwd":                       true,
+	"mslaps-password":                     true,
+	"mslaps-encryptedpassword":            true,
+	"mslaps-encryptedpasswordhistory":     true,
+	"krbprincipalkey":                     true,
+	"krbextradata":                        true,
+	"msfve-recoverypassword":              true,
+	"msfve-keypackage":                    true,
+	"mstpm-ownerinformation":              true,
+	"mstpm-ownerinformationtemp":          true,
+	"mslaps-encrypteddsrmpassword":        true,
+	"mslaps-encrypteddsrmpasswordhistory": true,
+	"sambapasswordhistory":                true,
+	"krbpwdhistory":                       true,
+	"trustauthincoming":                   true,
+	"trustauthoutgoing":                   true,
+	"currentvalue":                        true,
+	"priorvalue":                          true,
+	"initialauthincoming":                 true,
+	"initialauthoutgoing":                 true,
+	"msds-executescriptpassword":          true,
+	"mspki-credentialroamingtokens":       true,
+	"mspkidpapimasterkeys":                true,
+	"mspkiaccountcredentials":             true,
+	"ipanthash":                           true,
 }
 
 // isSensitiveAttribute compares the name without its options, so that
@@ -89,8 +153,10 @@ func isSensitiveAttribute(name string) bool {
 }
 
 var (
-	errDirectoryTimeout = errors.New("the directory did not answer in time")
-	errDirectoryDN      = errors.New("not a DN below the directory base")
+	errDirectoryTimeout  = errors.New("the directory did not answer in time")
+	errDirectoryDN       = errors.New("not a DN below the directory base")
+	errDirectoryRejected = errors.New("the directory rejected the sign-in")
+	errDirectoryBusy     = errors.New("another read of the directory for this session is still running")
 )
 
 // directoryReader is the part of an LDAP client the browser needs. *ldap.LDAP
@@ -135,6 +201,8 @@ func readDirectory[T any](a *App, c fiber.Ctx, work func(ctx context.Context, r 
 
 	dn, _ := sess.Get("dn").(string)
 	password, _ := sess.Get("password").(string)
+	// Fiber reuses what the session returns; the worker outlives the request.
+	sessionID := strings.Clone(sess.ID())
 
 	if dn == "" || password == "" {
 		return zero, fiber.NewError(fiber.StatusUnauthorized, "no sign-in")
@@ -148,37 +216,42 @@ func readDirectory[T any](a *App, c fiber.Ctx, work func(ctx context.Context, r 
 	ctx, cancel := context.WithTimeout(c.Context(), timeout)
 	defer cancel()
 
-	type outcome struct {
-		value T
-		err   error
+	// One read per session is in flight, as for the account security section:
+	// the library's dial and bind do not follow ctx, so a read that gave up may
+	// still hold its connection attempt, and further reads must not pile up.
+	// The slot has its own key, so it does not hold up that section.
+	releaseSlot, ok := a.acquireSecuritySlot(ctx, directorySlotKey(sessionID))
+	if !ok {
+		return zero, errDirectoryBusy
 	}
 
-	done := make(chan outcome, 1)
+	done := make(chan directoryOutcome[T], 1)
 
 	go func() {
-		reader, release, err := a.directoryReaderFor(ctx, dn, password)
-		if err != nil {
-			done <- outcome{err: err}
+		got := directoryRead(ctx, a, sessionID, dn, password, work)
 
-			return
+		// The rejection is published before the slot is freed, so a request
+		// that waits for the slot binds no more with the rejected password,
+		// and one that already ended still gets the session closed.
+		if got.rejected {
+			a.noteRejectedSession(sessionID)
 		}
 
-		defer release()
+		releaseSlot()
 
-		value, err := work(ctx, reader)
-		done <- outcome{value: value, err: err}
+		done <- got
 	}()
 
 	select {
 	case got := <-done:
+		if got.rejected {
+			return zero, a.endSessionOnRejectedCredentials(sess)
+		}
+
 		// Deadline and answer can become ready together, and the client has its
 		// own timeout set to the time left: both read as a timeout.
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) || isTimeout(got.err) {
 			return zero, errDirectoryTimeout
-		}
-
-		if got.err != nil && isRejectedCredentials(got.err) {
-			return zero, a.endSessionOnRejectedCredentials(sess)
 		}
 
 		return got.value, got.err
@@ -186,6 +259,39 @@ func readDirectory[T any](a *App, c fiber.Ctx, work func(ctx context.Context, r 
 		return zero, errDirectoryTimeout
 	}
 }
+
+// directoryOutcome is what one read of the directory came to. rejected is set
+// when the directory refused the credentials, at the bind or in a later call.
+type directoryOutcome[T any] struct {
+	value    T
+	err      error
+	rejected bool
+}
+
+// directoryRead binds as the user and runs work.
+func directoryRead[T any](
+	ctx context.Context, a *App, sessionID, dn, password string, work func(ctx context.Context, r directoryReader) (T, error),
+) directoryOutcome[T] {
+	// The slot may have been won after another read found the credentials
+	// rejected: no bind then.
+	if a.sessionRejected(sessionID) {
+		return directoryOutcome[T]{err: errDirectoryRejected, rejected: true}
+	}
+
+	reader, release, err := a.directoryReaderFor(ctx, dn, password)
+	if err != nil {
+		return directoryOutcome[T]{err: err, rejected: isRejectedCredentials(err)}
+	}
+
+	defer release()
+
+	value, err := work(ctx, reader)
+
+	return directoryOutcome[T]{value: value, err: err, rejected: err != nil && isRejectedCredentials(err)}
+}
+
+// directorySlotKey is the slot of a session's directory reads.
+func directorySlotKey(sessionID string) string { return directorySlotPrefix + sessionID }
 
 // isTimeout reports a deadline or network timeout error.
 func isTimeout(err error) bool {
@@ -231,6 +337,11 @@ func directoryFailure(c fiber.Ctx, err error) error {
 
 	log.Warn().Err(err).Msg("directory browser: read failed")
 
+	if errors.Is(err, errDirectoryBusy) {
+		return sendError(c, fiber.StatusServiceUnavailable, "The directory is busy",
+			"Another read of the directory for your session is still running. Try again in a moment.")
+	}
+
 	if errors.Is(err, errDirectoryTimeout) {
 		return sendError(c, fiber.StatusGatewayTimeout, "The directory did not answer", msgNoAnswer)
 	}
@@ -269,7 +380,7 @@ func (a *App) handleDirectory(c fiber.Ctx) error {
 
 	if c.Query("dn") != "" {
 		entry, err := readDirectory(a, c, func(ctx context.Context, r directoryReader) (templates.DirectoryEntryVM, error) {
-			return buildDirectoryEntry(ctx, r, dn)
+			return buildDirectoryEntry(ctx, r, dn, a.ldapConfig.IsActiveDirectory)
 		})
 		if err != nil {
 			return directoryFailure(c, err)
@@ -315,7 +426,7 @@ func (a *App) handleDirectoryEntry(c fiber.Ctx) error {
 	}
 
 	vm, err := readDirectory(a, c, func(ctx context.Context, r directoryReader) (templates.DirectoryEntryVM, error) {
-		return buildDirectoryEntry(ctx, r, dn)
+		return buildDirectoryEntry(ctx, r, dn, a.ldapConfig.IsActiveDirectory)
 	})
 	if err != nil {
 		return directoryFailure(c, err)
@@ -474,10 +585,10 @@ func directoryKind(classes []string) string {
 
 // buildDirectoryEntry reads the entry dn and turns it into rows. An entry the
 // bind cannot see gives a view with Unreadable set, not an error.
-func buildDirectoryEntry(ctx context.Context, r directoryReader, dn string) (templates.DirectoryEntryVM, error) {
+func buildDirectoryEntry(ctx context.Context, r directoryReader, dn string, isActiveDirectory bool) (templates.DirectoryEntryVM, error) {
 	vm := templates.DirectoryEntryVM{DN: dn, Label: directoryLabel(dn)}
 
-	entry, err := readOwnEntry(ctx, r, dn, directoryEntryAttrs)
+	entry, err := readOwnEntry(ctx, r, dn, directoryEntryAttrsFor(isActiveDirectory))
 	if err != nil {
 		if errors.Is(err, errEntryNotVisible) || hidden(err) {
 			vm.Unreadable = true
@@ -493,9 +604,20 @@ func buildDirectoryEntry(ctx context.Context, r directoryReader, dn string) (tem
 
 	slices.SortFunc(vm.Classes, func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) })
 
+	seen := map[string]bool{}
+
 	for _, attr := range entry.Attributes {
 		if strings.EqualFold(attr.Name, "objectClass") {
 			continue
+		}
+
+		// One row per attribute, even if a server returned two ranges of it.
+		if name, _ := rangedName(attr.Name); name != attr.Name {
+			if seen[strings.ToLower(name)] {
+				continue
+			}
+
+			seen[strings.ToLower(name)] = true
 		}
 
 		vm.Attributes = append(vm.Attributes, directoryAttribute(attr))
@@ -511,7 +633,8 @@ func buildDirectoryEntry(ctx context.Context, r directoryReader, dn string) (tem
 // directoryAttribute turns one attribute into display values: text as it is,
 // bytes that are no text as their size, a sensitive attribute as a note.
 func directoryAttribute(attr *goldap.EntryAttribute) templates.DirectoryAttribute {
-	out := templates.DirectoryAttribute{Name: attr.Name}
+	name, partial := rangedName(attr.Name)
+	out := templates.DirectoryAttribute{Name: name}
 
 	if isSensitiveAttribute(attr.Name) {
 		out.Values = []templates.DirectoryValue{{Hidden: true}}
@@ -519,9 +642,17 @@ func directoryAttribute(attr *goldap.EntryAttribute) templates.DirectoryAttribut
 		return out
 	}
 
+	// A range that ends before the last value says nothing about how many
+	// values are left.
+	out.MoreUnknown = partial
+
 	for i, raw := range attr.ByteValues {
 		if i >= directoryValueCap {
-			out.More = len(attr.ByteValues) - directoryValueCap
+			if partial {
+				out.MoreUnknown = true
+			} else {
+				out.More = len(attr.ByteValues) - directoryValueCap
+			}
 
 			break
 		}

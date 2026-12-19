@@ -574,3 +574,212 @@ func TestDirectory_ClientTimeoutsAnswer504(t *testing.T) {
 		})
 	}
 }
+
+// rejectedNotes counts the sessions the app has a rejection note for.
+func rejectedNotes(app *App) int {
+	n := 0
+
+	app.rejectedSessions.Range(func(_, _ any) bool {
+		n++
+
+		return true
+	})
+
+	return n
+}
+
+// Every attribute that holds key material, a recovery secret or a password
+// history stays hidden, under its name in any case and with options.
+func TestDirectory_EveryDenylistedAttributeStaysHidden(t *testing.T) {
+	names := []string{
+		"userPassword", "unicodePwd", "ntPassword", "sambaNTPassword", "sambaLMPassword", "supplementalCredentials",
+		"msDS-ManagedPassword", "pwdHistory", "dBCSPwd", "lmPwdHistory", "ntPwdHistory", "authPassword",
+		"unixUserPassword", "userPKCS12", "ms-Mcs-AdmPwd", "msLAPS-Password", "msLAPS-EncryptedPassword",
+		"msLAPS-EncryptedPasswordHistory", "msLAPS-EncryptedDSRMPassword", "msLAPS-EncryptedDSRMPasswordHistory",
+		"msFVE-RecoveryPassword", "msFVE-KeyPackage", "msTPM-OwnerInformation", "msTPM-OwnerInformationTemp",
+		"sambaPasswordHistory", "krbPwdHistory", "krbPrincipalKey", "krbExtraData", "ipaNTHash",
+		"trustAuthIncoming", "trustAuthOutgoing", "initialAuthIncoming", "initialAuthOutgoing",
+		"currentValue", "priorValue", "msDS-ExecuteScriptPassword", "msPKI-CredentialRoamingTokens",
+		"msPKIDPAPIMasterKeys", "msPKIAccountCredentials",
+	}
+
+	for _, name := range names {
+		for _, variant := range []string{name, strings.ToUpper(name), name + ";binary"} {
+			t.Run(variant, func(t *testing.T) {
+				attr := directoryAttribute(goldap.NewEntryAttribute(variant, []string{"Zx-value"}))
+
+				require.Len(t, attr.Values, 1)
+				assert.True(t, attr.Values[0].Hidden)
+				assert.Empty(t, attr.Values[0].Text)
+			})
+		}
+	}
+
+	attr := directoryAttribute(goldap.NewEntryAttribute("description", []string{"Zx-value"}))
+	assert.False(t, attr.Values[0].Hidden, "an ordinary attribute is shown")
+}
+
+// A reader that fails with a rejection after the request gave up still leaves
+// the note that closes the session.
+func TestDirectory_LateRejectionLeavesTheNote(t *testing.T) {
+	f := newFakeDirectory()
+	app, cookies := directoryApp(t, f)
+	app.directoryTimeout = 20 * time.Millisecond
+	app.directoryDial = func(context.Context, string, string) (directoryReader, func(), error) {
+		return rejectingAfterDeadline{f}, func() {}, nil
+	}
+
+	status, _ := dirGet(t, app, cookies, "/directory/children", url.Values{"dn": {dirBase}})
+	assert.Contains(t, []int{http.StatusGatewayTimeout, http.StatusSeeOther, http.StatusFound, http.StatusUnauthorized}, status)
+
+	require.Eventually(t, func() bool { return rejectedNotes(app) == 1 }, 2*time.Second, 5*time.Millisecond)
+
+	status, _ = dirGet(t, app, cookies, "/directory/children", url.Values{"dn": {dirBase}})
+	assert.NotEqual(t, http.StatusOK, status, "the next request is refused")
+}
+
+type rejectingAfterDeadline struct{ *fakeDirectory }
+
+func (rejectingAfterDeadline) SearchPagedIter(ctx context.Context, _ *goldap.SearchRequest, _ uint32) iter.Seq2[*goldap.Entry, error] {
+	return func(yield func(*goldap.Entry, error) bool) {
+		<-ctx.Done()
+		yield(nil, &goldap.Error{ResultCode: goldap.LDAPResultInvalidCredentials})
+	}
+}
+
+// A rejection that arrives together with a timeout error is a rejection: the
+// session ends, and the answer is no 504.
+func TestDirectory_RejectionBeatsTimeout(t *testing.T) {
+	f := newFakeDirectory()
+	app, cookies := directoryApp(t, f)
+	app.directoryDial = func(context.Context, string, string) (directoryReader, func(), error) {
+		return failingReader{f, errors.Join(&goldap.Error{ResultCode: goldap.LDAPResultInvalidCredentials}, context.DeadlineExceeded)}, func() {}, nil
+	}
+
+	status, _ := dirGet(t, app, cookies, "/directory/children", url.Values{"dn": {dirBase}})
+	assert.NotEqual(t, http.StatusGatewayTimeout, status)
+	assert.Contains(t, []int{http.StatusSeeOther, http.StatusFound, http.StatusUnauthorized}, status)
+	assert.Equal(t, 1, rejectedNotes(app))
+}
+
+// A read that wins the slot after the session was found rejected binds no more.
+func TestDirectoryRead_NoBindForARejectedSession(t *testing.T) {
+	app, _ := directoryApp(t, newFakeDirectory())
+	dials := 0
+	app.directoryDial = func(context.Context, string, string) (directoryReader, func(), error) {
+		dials++
+
+		return nil, func() {}, errors.New("must not be called")
+	}
+
+	app.noteRejectedSession("sid-1")
+
+	got := directoryRead(t.Context(), app, "sid-1", "cn=a", "pw", func(context.Context, directoryReader) (int, error) { return 1, nil })
+	assert.True(t, got.rejected)
+	assert.Zero(t, dials)
+
+	got = directoryRead(t.Context(), app, "sid-2", "cn=a", "pw", func(context.Context, directoryReader) (int, error) { return 1, nil })
+	assert.False(t, got.rejected)
+	assert.Equal(t, 1, dials, "another session still binds")
+}
+
+// A session has one directory read in flight. While a silent read holds the
+// slot, the next request answers 503 within its deadline; when the read ends,
+// reads work again.
+func TestDirectory_OneReadPerSession(t *testing.T) {
+	f := newFakeDirectory()
+	f.block = make(chan struct{})
+
+	app, cookies := directoryApp(t, f)
+	app.directoryTimeout = 60 * time.Millisecond
+
+	status, _ := dirGet(t, app, cookies, "/directory/children", url.Values{"dn": {dirBase}})
+	assert.Equal(t, http.StatusGatewayTimeout, status, "the first read gave up but still holds the slot")
+
+	status, body := dirGet(t, app, cookies, "/directory/children", url.Values{"dn": {dirBase}})
+	assert.Equal(t, http.StatusServiceUnavailable, status)
+	has(t, body, "Another read of the directory for your session is still running")
+	assert.Len(t, f.asked(), 0, "the second read did not reach the directory")
+
+	close(f.block)
+
+	require.Eventually(t, func() bool {
+		app.securityMu.Lock()
+		defer app.securityMu.Unlock()
+
+		return len(app.securityFlights) == 0
+	}, 2*time.Second, 5*time.Millisecond)
+
+	app.directoryTimeout = 0
+	status, _ = dirGet(t, app, cookies, "/directory/children", url.Values{"dn": {dirBase}})
+	assert.Equal(t, http.StatusOK, status)
+}
+
+// The directory's slot does not hold up the account security section: they
+// use different keys.
+func TestDirectory_SlotIsApartFromAccountSecurity(t *testing.T) {
+	app, _ := directoryApp(t, newFakeDirectory())
+
+	releaseDir, ok := app.acquireSecuritySlot(t.Context(), directorySlotKey("sid"))
+	require.True(t, ok)
+
+	defer releaseDir()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+
+	releaseSec, ok := app.acquireSecuritySlot(ctx, "sid")
+	require.True(t, ok, "the security slot of the same session is free")
+	releaseSec()
+}
+
+// On Active Directory the entry read asks for the member list with its first
+// range only; the library then completes no further ranges. Where the server
+// answers a partial range, the row says that more exists without a count.
+func TestDirectory_RangedAttributesStopAtTheFirstRange(t *testing.T) {
+	f := newFakeDirectory()
+	dn := "cn=everyone," + dirOU
+	members := make([]string, directoryValueCap)
+
+	for i := range members {
+		members[i] = "cn=m" + itoa(i) + "," + dirOU
+	}
+
+	f.entries[strings.ToLower(dn)] = dirEntry(dn, map[string][]string{
+		"objectClass":        {"group"},
+		"member;range=0-199": members,
+		"description":        {"all of them"},
+	})
+	app, cookies := directoryApp(t, f)
+	app.ldapConfig.IsActiveDirectory = true
+
+	status, body := dirGet(t, app, cookies, "/directory/entry", url.Values{"dn": {dn}})
+	require.Equal(t, http.StatusOK, status)
+
+	reqs := f.asked()
+	require.Len(t, reqs, 1)
+	assert.Contains(t, reqs[0].Attributes, "member;range=0-199")
+	assert.Contains(t, reqs[0].Attributes, "*")
+
+	has(t, body, ">member<")
+	lacks(t, body, "range=0-199")
+	has(t, body, "cn=m199,")
+	has(t, body, "More values are not shown.")
+	lacks(t, body, "more values are not shown", "no count is invented")
+
+	// Other directories get the plain list.
+	assert.Equal(t, []string{"*", "+"}, directoryEntryAttrsFor(false))
+}
+
+// A range that ends at the last value is the whole list: no note.
+func TestDirectory_FinalRangeIsComplete(t *testing.T) {
+	attr := directoryAttribute(goldap.NewEntryAttribute("member;range=0-*", []string{"cn=a", "cn=b"}))
+
+	assert.Equal(t, "member", attr.Name)
+	assert.False(t, attr.MoreUnknown)
+	assert.Zero(t, attr.More)
+	assert.Len(t, attr.Values, 2)
+
+	partial := directoryAttribute(goldap.NewEntryAttribute("member;range=0-1", []string{"cn=a", "cn=b"}))
+	assert.True(t, partial.MoreUnknown)
+}

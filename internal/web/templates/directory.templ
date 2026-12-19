@@ -42,6 +42,9 @@ type DirectoryAttribute struct {
 	// More counts the values left out because the attribute has more than
 	// the page shows.
 	More int
+	// MoreUnknown is set when the directory returned a first range of the
+	// values and the number left is not known.
+	MoreUnknown bool
 }
 
 // DirectoryEntryVM is the attribute view of one entry. Unreadable means the
@@ -181,7 +184,9 @@ templ DirectoryEntry(vm DirectoryEntryVM) {
 										}
 									</div>
 								}
-								if attr.More > 0 {
+								if attr.MoreUnknown {
+									<div class="dir-value"><em class="dir-value__note">More values are not shown.</em></div>
+								} else if attr.More > 0 {
 									<div class="dir-value"><em class="dir-value__note">{ strconv.Itoa(attr.More) + " more values are not shown." }</em></div>
 								}
 							</td>
