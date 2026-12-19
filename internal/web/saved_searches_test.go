@@ -20,6 +20,20 @@ import (
 
 const savedViewer = "cn=john.doe,ou=users,dc=test,dc=com"
 
+// Saved searches are on where the pins' bbolt file is, and off without it.
+func TestOpenSavedSearchStore(t *testing.T) {
+	assert.Nil(t, openSavedSearchStore(nil))
+
+	db, err := bolt.Open(filepath.Join(t.TempDir(), "open.bbolt"), 0o600, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+
+	assert.NotNil(t, openSavedSearchStore(db))
+
+	require.NoError(t, db.Close())
+	assert.Nil(t, openSavedSearchStore(db), "a closed file turns saved searches off instead of failing")
+}
+
 func newSavedStore(t *testing.T) *SavedSearchStore {
 	t.Helper()
 

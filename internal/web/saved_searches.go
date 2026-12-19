@@ -308,3 +308,21 @@ func (a *App) handleSavedSearchDelete(c fiber.Ctx) error {
 
 	return a.renderSavedSearches(c, userDN)
 }
+
+// openSavedSearchStore opens the saved searches in the pins' bbolt file. It
+// returns nil, which turns saved searches off, when there is no file or the
+// bucket cannot be created.
+func openSavedSearchStore(db *bolt.DB) *SavedSearchStore {
+	if db == nil {
+		return nil
+	}
+
+	store, err := NewSavedSearchStore(db)
+	if err != nil {
+		log.Warn().Err(err).Msg("failed to init the saved searches bucket; saved searches are off")
+
+		return nil
+	}
+
+	return store
+}

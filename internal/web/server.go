@@ -345,13 +345,7 @@ func NewApp(opts *options.Opts) (*App, error) {
 		}
 	}
 
-	var savedSearchStore *SavedSearchStore
-	if pinnedDB != nil {
-		var searchErr error
-		if savedSearchStore, searchErr = NewSavedSearchStore(pinnedDB); searchErr != nil {
-			log.Warn().Err(searchErr).Msg("failed to init the saved searches bucket; saved searches are off")
-		}
-	}
+	savedSearchStore := openSavedSearchStore(pinnedDB)
 
 	a := &App{
 		ldapConfig:      opts.LDAP,
