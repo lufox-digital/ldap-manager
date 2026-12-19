@@ -9,7 +9,10 @@
  * once; a failed load can be retried by closing and opening the item again.
  * The attribute view is a server-rendered fragment, so without this script
  * /directory?dn=<DN> still shows any entry. A polite status line names the
- * entry shown; the attribute list itself is not a live region.
+ * entry shown; the attribute list itself is not a live region. The copy
+ * buttons of the attribute view (the DN and each text value) are shown only
+ * where the clipboard can be written; a click copies the text next to the
+ * button, the button says "Copied" and the status line names what was copied.
  *
  * CSP-clean: external file, no inline script, no innerHTML. The fragments are
  * parsed with DOMParser and their nodes imported.
@@ -229,6 +232,35 @@
     }
     if (handled) e.preventDefault();
   });
+
+  // Copy buttons: hidden by CSS until the page can write to the clipboard.
+  if (navigator.clipboard && window.isSecureContext) {
+    root.setAttribute("data-copy-ready", "");
+    panel.addEventListener("click", function (e) {
+      var button = e.target.closest && e.target.closest("[data-copy]");
+      if (!button) return;
+      var source = button.parentNode.querySelector("[data-copy-text]");
+      if (!source) return;
+      var what = button.getAttribute("data-copy-what");
+      navigator.clipboard.writeText(source.textContent).then(
+        function () {
+          button.textContent = "Copied";
+          button.setAttribute("aria-label", "Copied " + what);
+          button.setAttribute("data-copied", "true");
+          if (status) status.textContent = "Copied " + what + ".";
+          clearTimeout(button.copyTimer);
+          button.copyTimer = setTimeout(function () {
+            button.textContent = "Copy";
+            button.setAttribute("aria-label", "Copy " + what);
+            button.removeAttribute("data-copied");
+          }, 2000);
+        },
+        function () {
+          if (status) status.textContent = "Could not copy " + what + ". Select the text and copy it by hand.";
+        }
+      );
+    });
+  }
 
   // A deep link shows its entry in the panel; mark the base item when that
   // entry is the base so the tree and the panel agree.

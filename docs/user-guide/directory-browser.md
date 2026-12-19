@@ -17,6 +17,9 @@ the entry you choose. It only reads. It is also available in [read-only mode](co
   Values that are no text show their size (`binary, 4 bytes`). Password and secret attributes (`userPassword`,
   `unicodePwd`, `ntPassword`, `sambaNTPassword`, `supplementalCredentials`, the LAPS and BitLocker recovery
   attributes and a few more) never show their value, also where the directory would return it.
+- **Copy.** With JavaScript on, in a secure context (HTTPS or localhost), a "Copy" button next to the DN and next to
+  each text value puts that text on the clipboard. The button then says "Copied" for two seconds and the status line
+  names what was copied. Hidden and binary values have no button. Without clipboard access the buttons are not shown.
 - **One read at a time.** A session reads the directory one request at a time: a second request waits for the first
   and answers "busy" (503) if the first has not ended within 8 seconds.
 - **Address.** `/directory?dn=<DN>` shows the attributes of that entry without JavaScript. The tree starts closed;
@@ -48,5 +51,5 @@ rejects your sign-in ends the session.
 ## Not included yet
 
 Searching inside a subtree, a search with its own filter and scope, saved searches, navigation entries and table views
-defined in a configuration file, attribute labels and columns, copying values, and opening the tree down to a linked
+defined in a configuration file, attribute labels and columns, and opening the tree down to a linked
 entry.

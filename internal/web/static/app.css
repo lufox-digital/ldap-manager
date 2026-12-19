@@ -3412,5 +3412,11 @@ button.kv-edit__save {
 .dir-entry__subtitle { margin: 1rem 0 0.5rem; font-size: 1rem; }
 .dir-classes { display: flex; flex-wrap: wrap; gap: 0.25rem 0.75rem; list-style: none; margin: 0; padding: 0; }
 .list-table th.dir-attrs__name { width: 12rem; max-width: 40%; background: transparent; text-transform: none; letter-spacing: 0; font-size: 0.9rem; overflow-wrap: anywhere; }
-.dir-value { font-family: var(--font-mono, monospace); font-size: 0.85rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.dir-value { display: flex; align-items: flex-start; gap: 0.5rem; font-family: var(--font-mono, monospace); font-size: 0.85rem; overflow-wrap: anywhere; }
+.dir-value__text { flex: 1 1 auto; min-width: 0; white-space: pre-wrap; }
+.dir-copy { display: none; flex: none; width: auto; margin: 0; padding: 0 0.5rem; min-height: var(--density-touch-size); background: transparent; color: var(--fg); border: 1px solid var(--border-control); font: inherit; font-size: 0.8rem; cursor: pointer; }
+[data-copy-ready] .dir-copy { display: inline-flex; align-items: center; }
+.dir-copy:hover, .dir-copy:focus-visible { background: var(--bg-subtle); }
+.dir-copy[data-copied] { border-color: var(--fg); font-weight: 600; }
+.dir-entry__dn .dir-copy { margin-left: 0.5rem; }
 .dir-value__note { color: var(--fg-muted); font-family: inherit; }
