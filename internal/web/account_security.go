@@ -432,12 +432,21 @@ func (a *App) noteRejectedSession(id string) {
 
 // forgetRejectedSession drops the note of a session that is gone. A request
 // that already waits for the slot holds a copy of the password and can still
-// bind, so the note lives as long as the longest such wait.
+// bind, so the note lives as long as the longest such wait: the longer of the
+// security and the directory deadline.
 func (a *App) forgetRejectedSession(id string) {
 	grace := a.securityTimeout
 	if grace <= 0 {
 		grace = accountSecurityTimeout
 	}
+
+	// A directory read waits for its slot as long as its own deadline.
+	directory := a.directoryTimeout
+	if directory <= 0 {
+		directory = directoryTimeout
+	}
+
+	grace = max(grace, directory)
 
 	token, found := a.rejectedSessions.Load(id)
 	if !found {

@@ -783,3 +783,27 @@ func TestDirectory_FinalRangeIsComplete(t *testing.T) {
 	partial := directoryAttribute(goldap.NewEntryAttribute("member;range=0-1", []string{"cn=a", "cn=b"}))
 	assert.True(t, partial.MoreUnknown)
 }
+
+// The note of a session that is gone outlives the longest wait for the slot,
+// the directory's included: a read that wins the slot after the security
+// section's grace period but within the directory deadline binds no more.
+func TestDirectory_NoteOutlivesADirectoryWait(t *testing.T) {
+	app, _ := directoryApp(t, newFakeDirectory())
+	app.securityTimeout = 10 * time.Millisecond
+	app.directoryTimeout = 2 * time.Second
+	dials := 0
+	app.directoryDial = func(context.Context, string, string) (directoryReader, func(), error) {
+		dials++
+
+		return nil, func() {}, errors.New("must not be called")
+	}
+
+	app.noteRejectedSession("sid-gone")
+	app.forgetRejectedSession("sid-gone")
+
+	time.Sleep(450 * time.Millisecond) // past the security grace period of 10 ms + 250 ms
+
+	got := directoryRead(t.Context(), app, "sid-gone", "cn=a", "pw", func(context.Context, directoryReader) (int, error) { return 1, nil })
+	assert.True(t, got.rejected)
+	assert.Zero(t, dials)
+}
