@@ -1,0 +1,241 @@
+package web
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/url"
+	"strings"
+	"testing"
+
+	goldap "github.com/go-ldap/ldap/v3"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func searchGet(t *testing.T, app *App, cookies []*http.Cookie, dn, q string) (int, string) {
+	t.Helper()
+
+	return dirGet(t, app, cookies, "/directory/search", url.Values{"dn": {dn}, "q": {q}})
+}
+
+// The text reaches the filter only as an escaped value: no character of it
+// adds a clause, and the filter always compiles to the same shape.
+func TestDirectorySearchFilter_EscapesTheText(t *testing.T) {
+	cases := map[string]string{
+		"plain":           "(|(cn=*plain*)(uid=*plain*)(sAMAccountName=*plain*)(displayName=*plain*)(mail=*plain*)(ou=*plain*))",
+		"a*b":             "(|(cn=*a\\2ab*)(uid=*a\\2ab*)(sAMAccountName=*a\\2ab*)(displayName=*a\\2ab*)(mail=*a\\2ab*)(ou=*a\\2ab*))",
+		"x)(userPassword": "(|(cn=*x\\29\\28userPassword*)(uid=*x\\29\\28userPassword*)(sAMAccountName=*x\\29\\28userPassword*)(displayName=*x\\29\\28userPassword*)(mail=*x\\29\\28userPassword*)(ou=*x\\29\\28userPassword*))",
+		"a\\b":            "(|(cn=*a\\5cb*)(uid=*a\\5cb*)(sAMAccountName=*a\\5cb*)(displayName=*a\\5cb*)(mail=*a\\5cb*)(ou=*a\\5cb*))",
+	}
+
+	for text, want := range cases {
+		t.Run(text, func(t *testing.T) {
+			got := directorySearchFilter(text)
+			assert.Equal(t, want, got)
+
+			_, err := goldap.CompileFilter(got)
+			require.NoError(t, err)
+			assert.Equal(t, len(directorySearchAttrs), strings.Count(got, "=*"), "one clause per attribute, none added by the text")
+		})
+	}
+}
+
+// None of the searched attributes is on the secret list: a filter on one of
+// those would let a match reveal what the entry view hides.
+func TestDirectorySearchAttrs_AreNotSecret(t *testing.T) {
+	for _, attr := range directorySearchAttrs {
+		assert.False(t, isSensitiveAttribute(attr), attr)
+	}
+
+	assert.Equal(t, []string{"objectClass"}, directorySearchResultAttrs, "a match carries its classes only")
+}
+
+func TestCleanDirectorySearchText(t *testing.T) {
+	ok := map[string]string{" ab ": "ab", "Müller": "Müller", strings.Repeat("a", directorySearchMax): strings.Repeat("a", directorySearchMax)}
+	for in, want := range ok {
+		got, err := cleanDirectorySearchText(in)
+		require.NoError(t, err, in)
+		assert.Equal(t, want, got)
+	}
+
+	for name, in := range map[string]string{
+		"empty":      "",
+		"one char":   "a",
+		"blank":      "   ",
+		"too long":   strings.Repeat("a", directorySearchMax+1),
+		"newline":    "a\nb",
+		"nul":        "a\x00b",
+		"bad utf8":   "a\xffb",
+		"escape key": "a\x1bb",
+	} {
+		_, err := cleanDirectorySearchText(in)
+		assert.ErrorIs(t, err, errDirectorySearchText, name)
+	}
+}
+
+func matches(n int) []*goldap.Entry {
+	out := make([]*goldap.Entry, n)
+	for i := range out {
+		out[i] = dirEntry("cn=m"+itoa(i)+","+dirOU, map[string][]string{"objectClass": {"person"}})
+	}
+
+	return out
+}
+
+// A search reads below the chosen entry with the viewer's own bind, subtree
+// scope, a bounded time, the escaped filter and the class attribute only; the
+// matches are links to their entry view, sorted by name.
+func TestDirectory_SearchReadsBelowTheEntryAsTheViewer(t *testing.T) {
+	f := newFakeDirectory()
+	f.children[dirOU] = []*goldap.Entry{
+		dirEntry("cn=zed,"+dirOU, map[string][]string{"objectClass": {"person"}}),
+		dirEntry("cn=alice,"+dirOU, map[string][]string{"objectClass": {"person"}}),
+	}
+	app, cookies := directoryApp(t, f)
+
+	status, body := searchGet(t, app, cookies, dirOU, "a*")
+	require.Equal(t, http.StatusOK, status)
+
+	reqs := f.asked()
+	require.Len(t, reqs, 1)
+	assert.Equal(t, dirOU, reqs[0].BaseDN)
+	assert.Equal(t, goldap.ScopeWholeSubtree, reqs[0].Scope)
+	assert.Equal(t, 8, reqs[0].TimeLimit)
+	assert.Equal(t, directorySearchFilter("a*"), reqs[0].Filter)
+	assert.Equal(t, []string{"objectClass"}, reqs[0].Attributes)
+	assert.Equal(t, []string{"cn=john.doe,ou=users,dc=test,dc=com|testpass"}, f.dialedAs)
+
+	has(t, body, `href="/directory?dn=cn%3Dalice%2Cou%3Dusers%2Cdc%3Dtest%2Cdc%3Dcom"`)
+	has(t, body, "2 matches for")
+	assert.Less(t, strings.Index(body, "cn=alice"), strings.Index(body, "cn=zed"), "sorted by name")
+}
+
+func TestDirectory_SearchTextIsEscapedInTheAnswer(t *testing.T) {
+	f := newFakeDirectory()
+	f.children[dirBase] = nil
+	app, cookies := directoryApp(t, f)
+
+	status, body := searchGet(t, app, cookies, dirBase, "<b>x</b>")
+	require.Equal(t, http.StatusOK, status)
+	lacks(t, body, "<b>x</b>")
+	has(t, body, "No entries match")
+	has(t, body, `data-dir-state="empty"`)
+}
+
+// More matches than the cap list the first ones and say so; the read stops
+// after the first surplus match.
+func TestDirectory_SearchStopsAtTheCap(t *testing.T) {
+	f := newFakeDirectory()
+	f.children[dirBase] = matches(directorySearchCap + 50)
+	app, cookies := directoryApp(t, f)
+
+	status, _ := searchGet(t, app, cookies, dirBase, "m")
+	require.Equal(t, http.StatusBadRequest, status, "one character is too short")
+
+	status, body := searchGet(t, app, cookies, dirBase, "mm")
+	require.Equal(t, http.StatusOK, status)
+	has(t, body, `data-dir-state="truncated"`)
+	has(t, body, "Showing the first 100 matches")
+	assert.Equal(t, directorySearchCap, strings.Count(body, "dir-results__item"))
+	assert.LessOrEqual(t, f.pulled, directorySearchCap+1)
+}
+
+func TestDirectory_SearchServerLimitKeepsTheMatches(t *testing.T) {
+	f := newFakeDirectory()
+	f.children[dirBase] = matches(3)
+	f.errs[dirBase] = &goldap.Error{ResultCode: goldap.LDAPResultSizeLimitExceeded}
+	app, cookies := directoryApp(t, f)
+
+	status, body := searchGet(t, app, cookies, dirBase, "mm")
+	require.Equal(t, http.StatusOK, status)
+	has(t, body, "Showing the first 3 matches")
+}
+
+func TestDirectory_SearchOfAHiddenBaseIsNotReadable(t *testing.T) {
+	f := newFakeDirectory()
+	f.errs[dirOU] = &goldap.Error{ResultCode: goldap.LDAPResultNoSuchObject}
+	app, cookies := directoryApp(t, f)
+
+	status, body := searchGet(t, app, cookies, dirOU, "mm")
+	require.Equal(t, http.StatusOK, status)
+	has(t, body, `data-dir-state="unreadable"`)
+}
+
+// A bad base or a bad text is answered with 400 and reads nothing.
+func TestDirectory_SearchRefusesBadInputWithoutARead(t *testing.T) {
+	f := newFakeDirectory()
+	app, cookies := directoryApp(t, f)
+
+	for name, q := range map[string]url.Values{
+		"base outside":  {"dn": {"dc=other,dc=com"}, "q": {"mm"}},
+		"base no DN":    {"dn": {"not a dn"}, "q": {"mm"}},
+		"text missing":  {"dn": {dirBase}},
+		"text too long": {"dn": {dirBase}, "q": {strings.Repeat("a", directorySearchMax+1)}},
+		"control char":  {"dn": {dirBase}, "q": {"a\x01b"}},
+	} {
+		status, _ := dirGet(t, app, cookies, "/directory/search", q)
+		assert.Equal(t, http.StatusBadRequest, status, name)
+	}
+
+	assert.Empty(t, f.asked())
+	assert.Empty(t, f.dialedAs)
+}
+
+func TestDirectory_SearchWithoutASessionIsRefused(t *testing.T) {
+	f := newFakeDirectory()
+	app, _ := directoryApp(t, f)
+
+	status, _ := searchGet(t, app, nil, dirBase, "mm")
+	assert.NotEqual(t, http.StatusOK, status)
+	assert.Empty(t, f.dialedAs)
+}
+
+// The search shares the session's one-read slot with the tree, rejects like it
+// and does not load the viewer snapshot.
+func TestDirectory_SearchFollowsTheReadRules(t *testing.T) {
+	t.Run("rejected sign-in ends the session", func(t *testing.T) {
+		f := newFakeDirectory()
+		app, cookies := directoryApp(t, f)
+		app.directoryDial = func(context.Context, string, string) (directoryReader, func(), error) {
+			return nil, nil, &goldap.Error{ResultCode: goldap.LDAPResultInvalidCredentials}
+		}
+
+		status, _ := searchGet(t, app, cookies, dirBase, "mm")
+		assert.NotEqual(t, http.StatusOK, status)
+		assert.Equal(t, 1, rejectedNotes(app))
+	})
+
+	t.Run("server time limit answers 504", func(t *testing.T) {
+		f := newFakeDirectory()
+		app, cookies := directoryApp(t, f)
+		app.directoryDial = func(context.Context, string, string) (directoryReader, func(), error) {
+			return failingReader{f, &goldap.Error{ResultCode: goldap.LDAPResultTimeLimitExceeded}}, func() {}, nil
+		}
+
+		status, _ := searchGet(t, app, cookies, dirBase, "mm")
+		assert.Equal(t, http.StatusGatewayTimeout, status)
+	})
+
+	t.Run("other failure answers 502", func(t *testing.T) {
+		f := newFakeDirectory()
+		app, cookies := directoryApp(t, f)
+		app.directoryDial = func(context.Context, string, string) (directoryReader, func(), error) {
+			return failingReader{f, errors.New("connection reset")}, func() {}, nil
+		}
+
+		status, _ := searchGet(t, app, cookies, dirBase, "mm")
+		assert.Equal(t, http.StatusBadGateway, status)
+	})
+}
+
+func TestDirectory_PageOffersTheSearchToScripts(t *testing.T) {
+	app, cookies := directoryApp(t, newFakeDirectory())
+
+	status, body := dirGet(t, app, cookies, "/directory", nil)
+	require.Equal(t, http.StatusOK, status)
+	has(t, body, `data-search-url="/directory/search"`)
+	has(t, body, `role="search"`)
+	has(t, body, `minlength="2"`)
+	has(t, body, `maxlength="64"`)
+}
