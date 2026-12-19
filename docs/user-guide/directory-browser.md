@@ -1,0 +1,47 @@
+# Directory browser
+
+The "Directory" page (`/directory`) shows the directory as a tree that starts at `LDAP_BASE_DN`, and the attributes of
+the entry you choose. It only reads. It is also available in [read-only mode](configuration.md#global-read-only-mode).
+
+![Directory browser: the tree open down to an entry and its attributes](../assets/ldap_manager_directory.png)
+
+## What it shows
+
+- **Tree.** Every entry shows its leading RDN (`ou=Users`) and an icon for users, groups, computers, containers and
+  other entries. Opening an entry loads its children, once. A container with more than 500 entries lists the first 500
+  and says so; the rest is not listed.
+- **Attributes.** Choosing an entry shows its DN, its object classes and every attribute the directory returns, with
+  multi-valued attributes value by value. Operational attributes (`createTimestamp`, `entryUUID`) are shown where the
+  directory returns them. Values that are no text show their size (`binary, 4 bytes`). Password attributes
+  (`userPassword`, `unicodePwd`, `ntPassword`, `sambaNTPassword`, `supplementalCredentials` and a few more) never show
+  their value, also where the directory would return it.
+- **Address.** `/directory?dn=<DN>` shows the attributes of that entry without JavaScript. The tree starts closed;
+  opening it down to that entry is not done yet.
+
+## Keyboard
+
+The tree follows the WAI-ARIA tree pattern and has one tab stop.
+
+| Key                | Effect                                                |
+| ------------------ | ----------------------------------------------------- |
+| Down, Up           | Next or previous visible entry                        |
+| Right              | Open a closed entry, or move to its first child       |
+| Left               | Close an open entry, or move to its parent            |
+| Home, End          | First or last visible entry                           |
+| Enter, Space       | Show the attributes of the entry                      |
+
+## Rights
+
+Everything is read with your own sign-in, never with the service account, so you see what the directory lets your
+account read. An entry that does not exist and one you may not read look the same ("This entry does not exist, or your
+account may not read it"), and an attribute you may not read is missing from the list. Whether an entry has children is
+read from `hasSubordinates`, which Active Directory does not have and OpenLDAP may hide from you; such an entry can be
+opened and then reads "No entries below this one". The `dn` parameter must be a valid DN at or below `LDAP_BASE_DN`;
+anything else is answered with 400 and nothing is read. A directory that does not answer within 8 seconds gives a
+gateway timeout, and one that rejects your sign-in ends the session.
+
+## Not included yet
+
+Searching inside a subtree, a search with its own filter and scope, saved searches, navigation entries and table views
+defined in a configuration file, attribute labels and columns, copying values, and opening the tree down to a linked
+entry.

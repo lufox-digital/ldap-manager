@@ -3369,3 +3369,48 @@ button.kv-edit__save {
    which meets the AAA contrast the other pages are held to. */
 .compare-page a, .drawer__compare a { color: var(--fg); text-decoration: underline; }
 .drawer__compare { margin: 0.25rem 0 0.75rem; font-size: 0.9rem; }
+
+/* Directory browser (/directory): the tree on the left, the attributes of the
+   chosen entry on the right; one column on narrow screens. Open and closed
+   state is carried by aria-expanded, never by colour alone. */
+.directory { display: grid; grid-template-columns: minmax(16rem, 26rem) minmax(0, 1fr); gap: 1.5rem; align-items: start; }
+@media (max-width: 48rem) { .directory { grid-template-columns: minmax(0, 1fr); } }
+.directory__tree { border: 1px solid var(--border); border-radius: 6px; padding: 0.5rem; max-height: 70vh; overflow: auto; }
+.directory__entry { min-width: 0; }
+.directory__entry:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.dir-tree, .dir-tree__group { list-style: none; margin: 0; padding: 0; }
+.dir-tree__group { padding-left: 1rem; }
+/* Pico turns every [role=group] into an inline flex row with a width, a bottom
+   margin and rounded corners, and gives list items a square marker. */
+.dir-tree .dir-tree__group[role="group"]:not([hidden]) { display: block; width: auto; margin: 0; box-shadow: none; border-radius: 0; }
+.dir-tree .dir-tree__group[role="group"] > * { flex: none; margin: 0; border-radius: 0; }
+.dir-tree li, .dir-classes li { list-style: none; margin: 0; }
+.dir-node { margin: 0; padding: 0; outline: none; }
+.dir-node__row { display: flex; align-items: center; gap: 0.4rem; min-height: 2rem; padding: 0.15rem 0.4rem; border-radius: 4px; cursor: pointer; color: var(--fg); }
+.dir-node__row:hover { background: var(--bg-subtle); }
+.dir-node:focus-visible > .dir-node__row { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.dir-node[aria-selected="true"] > .dir-node__row { background: var(--bg-subtle); font-weight: 600; box-shadow: inset 3px 0 0 var(--accent); }
+.dir-node__toggle { position: relative; flex: none; width: 1rem; height: 1rem; }
+.dir-node[aria-expanded] > .dir-node__row > .dir-node__toggle::before {
+  content: "";
+  position: absolute;
+  top: 0.2rem;
+  left: 0.3rem;
+  border-style: solid;
+  border-width: 0.3rem 0 0.3rem 0.45rem;
+  border-color: transparent transparent transparent currentColor;
+}
+.dir-node[aria-expanded="true"] > .dir-node__row > .dir-node__toggle::before { transform: rotate(90deg); transform-origin: 30% 50%; }
+.dir-node[aria-busy="true"] > .dir-node__row { cursor: progress; }
+.dir-node__icon { flex: none; display: inline-flex; color: var(--fg-muted); }
+.dir-node__icon svg { width: 1rem; height: 1rem; display: block; }
+.dir-node__label { font-size: 0.9rem; overflow-wrap: anywhere; }
+.dir-note { list-style: none; margin: 0; padding: 0.25rem 0.4rem; color: var(--fg-muted); font-size: 0.9rem; }
+.dir-entry__title { margin: 0; overflow-wrap: anywhere; }
+.dir-entry__dn { margin: 0.25rem 0 1rem; color: var(--fg-muted); font-family: var(--font-mono, monospace); font-size: 0.85rem; overflow-wrap: anywhere; }
+.dir-entry code { color: inherit; background: transparent; padding: 0; font-size: inherit; }
+.dir-entry__subtitle { margin: 1rem 0 0.5rem; font-size: 1rem; }
+.dir-classes { display: flex; flex-wrap: wrap; gap: 0.25rem 0.75rem; list-style: none; margin: 0; padding: 0; }
+.list-table th.dir-attrs__name { width: 12rem; max-width: 40%; background: transparent; text-transform: none; letter-spacing: 0; font-size: 0.9rem; overflow-wrap: anywhere; }
+.dir-value { font-family: var(--font-mono, monospace); font-size: 0.85rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.dir-value__note { color: var(--fg-muted); font-family: inherit; }

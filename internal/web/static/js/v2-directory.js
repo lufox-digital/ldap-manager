@@ -1,0 +1,234 @@
+/*
+ * Directory browser (/directory): the keyboard tree and its lazy children.
+ *
+ * The tree follows the WAI-ARIA tree pattern: one tab stop (the item that
+ * holds tabindex 0), Up and Down move through the visible items, Right opens
+ * a closed item or moves to its first child, Left closes an open item or moves
+ * to its parent, Home and End jump to the first and last visible item, Enter
+ * and Space show the attributes of the item. Children load when an item opens,
+ * once; a failed load can be retried by closing and opening the item again.
+ * The attribute view is a server-rendered fragment, so without this script
+ * /directory?dn=<DN> still shows any entry. A polite status line names the
+ * entry shown; the attribute list itself is not a live region.
+ *
+ * CSP-clean: external file, no inline script, no innerHTML. The fragments are
+ * parsed with DOMParser and their nodes imported.
+ */
+(function () {
+  "use strict";
+
+  var root = document.querySelector("[data-directory]");
+  if (!root) return;
+
+  var tree = root.querySelector('[role="tree"]');
+  var panel = root.querySelector("[data-directory-entry]");
+  var status = root.querySelector("[data-directory-status]");
+  var childrenURL = root.getAttribute("data-children-url");
+  var entryURL = root.getAttribute("data-entry-url");
+  var selected = null;
+  var selectToken = 0;
+
+  function parse(html, wrap) {
+    var doc = new DOMParser().parseFromString(wrap ? "<ul>" + html + "</ul>" : html, "text/html");
+    return wrap ? doc.body.firstChild : doc.body;
+  }
+
+  function note(text, state) {
+    var li = document.createElement("li");
+    li.setAttribute("role", "none");
+    li.className = "dir-note";
+    li.setAttribute("data-dir-state", state);
+    li.textContent = text;
+    return li;
+  }
+
+  function groupOf(item) {
+    return item.querySelector(':scope > [role="group"]');
+  }
+
+  function isExpandable(item) {
+    return item.hasAttribute("aria-expanded");
+  }
+
+  function isOpen(item) {
+    return item.getAttribute("aria-expanded") === "true";
+  }
+
+  function isVisible(item) {
+    var group = item.parentElement.closest('[role="group"]');
+    while (group) {
+      if (group.hidden) return false;
+      group = group.parentElement.closest('[role="group"]');
+    }
+    return true;
+  }
+
+  function visibleItems() {
+    return Array.prototype.filter.call(tree.querySelectorAll('[role="treeitem"]'), isVisible);
+  }
+
+  function parentItem(item) {
+    var group = item.parentElement.closest('[role="group"]');
+    return group ? group.closest('[role="treeitem"]') : null;
+  }
+
+  function setCurrent(item) {
+    var all = tree.querySelectorAll('[role="treeitem"]');
+    for (var i = 0; i < all.length; i++) all[i].setAttribute("tabindex", "-1");
+    item.setAttribute("tabindex", "0");
+    item.focus();
+  }
+
+  function replaceChildren(target, nodes) {
+    while (target.firstChild) target.removeChild(target.firstChild);
+    for (var i = 0; i < nodes.length; i++) target.appendChild(document.importNode(nodes[i], true));
+  }
+
+  function fetchHTML(url) {
+    return fetch(url, { credentials: "same-origin", headers: { Accept: "text/html" } }).then(function (res) {
+      if (res.redirected) {
+        // A lapsed session answers with the sign-in page.
+        window.location.assign("/login");
+        throw new Error("signed out");
+      }
+      if (!res.ok) throw new Error("status " + res.status);
+      return res.text();
+    });
+  }
+
+  function open(item) {
+    var group = groupOf(item);
+    if (!group || isOpen(item)) return;
+
+    if (item.getAttribute("data-loaded") === "true") {
+      group.hidden = false;
+      item.setAttribute("aria-expanded", "true");
+      return;
+    }
+    if (item.getAttribute("aria-busy") === "true") return;
+
+    item.setAttribute("aria-busy", "true");
+    fetchHTML(childrenURL + "?dn=" + encodeURIComponent(item.getAttribute("data-dn")))
+      .then(function (html) {
+        replaceChildren(group, parse(html, true).childNodes);
+        item.setAttribute("data-loaded", "true");
+        group.hidden = false;
+        item.setAttribute("aria-expanded", "true");
+      })
+      .catch(function (err) {
+        if (err.message === "signed out") return;
+        replaceChildren(group, [note("The children could not be loaded (" + err.message + "). Close and open this entry to try again.", "error")]);
+        group.hidden = false;
+        item.setAttribute("aria-expanded", "true");
+        item.removeAttribute("data-loaded");
+      })
+      .then(function () {
+        item.removeAttribute("aria-busy");
+      });
+  }
+
+  function close(item) {
+    var group = groupOf(item);
+    if (!group || !isOpen(item)) return;
+    var focusInside = group.contains(document.activeElement);
+    group.hidden = true;
+    item.setAttribute("aria-expanded", "false");
+    if (focusInside) setCurrent(item);
+  }
+
+  function select(item) {
+    if (selected) selected.setAttribute("aria-selected", "false");
+    selected = item;
+    item.setAttribute("aria-selected", "true");
+
+    var token = ++selectToken;
+    var dn = item.getAttribute("data-dn");
+    fetchHTML(entryURL + "?dn=" + encodeURIComponent(dn))
+      .then(function (html) {
+        if (token !== selectToken) return;
+        replaceChildren(panel, parse(html, false).childNodes);
+        // The attribute list is long: announce only which entry is shown.
+        if (status) status.textContent = "Showing the attributes of " + item.getAttribute("aria-label") + ".";
+        window.history.replaceState(null, "", "/directory?dn=" + encodeURIComponent(dn));
+      })
+      .catch(function (err) {
+        if (token !== selectToken || err.message === "signed out") return;
+        var p = document.createElement("p");
+        p.className = "dir-note";
+        p.setAttribute("data-dir-state", "error");
+        p.textContent = "The entry could not be loaded (" + err.message + ").";
+        replaceChildren(panel, [p]);
+      });
+  }
+
+  function itemOf(target) {
+    return target.closest('[role="treeitem"]');
+  }
+
+  tree.addEventListener("click", function (e) {
+    var item = itemOf(e.target);
+    if (!item || !e.target.closest(".dir-node__row")) return;
+    // A click on the row of a nested item belongs to that item only.
+    if (e.target.closest(".dir-node__row").parentElement !== item) return;
+    setCurrent(item);
+    if (e.target.closest(".dir-node__toggle")) {
+      if (isOpen(item)) close(item);
+      else open(item);
+      return;
+    }
+    select(item);
+  });
+
+  tree.addEventListener("keydown", function (e) {
+    var item = e.target;
+    if (!item || item.getAttribute("role") !== "treeitem") return;
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
+
+    var items = visibleItems();
+    var index = items.indexOf(item);
+    var handled = true;
+
+    switch (e.key) {
+      case "ArrowDown":
+        if (index < items.length - 1) setCurrent(items[index + 1]);
+        break;
+      case "ArrowUp":
+        if (index > 0) setCurrent(items[index - 1]);
+        break;
+      case "ArrowRight":
+        if (isExpandable(item) && !isOpen(item)) open(item);
+        else if (isOpen(item) && index < items.length - 1 && parentItem(items[index + 1]) === item) setCurrent(items[index + 1]);
+        break;
+      case "ArrowLeft":
+        if (isOpen(item)) close(item);
+        else if (parentItem(item)) setCurrent(parentItem(item));
+        break;
+      case "Home":
+        setCurrent(items[0]);
+        break;
+      case "End":
+        setCurrent(items[items.length - 1]);
+        break;
+      case "Enter":
+      case " ":
+        select(item);
+        break;
+      default:
+        handled = false;
+    }
+    if (handled) e.preventDefault();
+  });
+
+  // A deep link shows its entry in the panel; mark the base item when that
+  // entry is the base so the tree and the panel agree.
+  var shown = panel.querySelector("[data-dir-dn]");
+  if (shown) {
+    var items = tree.querySelectorAll('[role="treeitem"]');
+    for (var i = 0; i < items.length; i++) {
+      if (items[i].getAttribute("data-dn") === shown.getAttribute("data-dir-dn")) {
+        items[i].setAttribute("aria-selected", "true");
+        selected = items[i];
+      }
+    }
+  }
+})();
