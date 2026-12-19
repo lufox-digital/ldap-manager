@@ -39,36 +39,7 @@ func setupPpolicy(t *testing.T) {
 		t.Skip("no OpenLDAP container")
 	}
 
-	ctx := context.Background()
-
-	host, err := containerForSeed.Host(ctx)
-	if err != nil {
-		t.Fatalf("container host: %v", err)
-	}
-
-	if host == "localhost" {
-		host = "127.0.0.1"
-	}
-
-	mapped, err := containerForSeed.MappedPort(ctx, "389")
-	if err != nil {
-		t.Fatalf("mapped port: %v", err)
-	}
-
-	dial := func(dn, pass string) *goldap.Conn {
-		l, dialErr := goldap.DialURL(fmt.Sprintf("ldap://%s:%s", host, mapped.Port()))
-		if dialErr != nil {
-			t.Fatalf("dial: %v", dialErr)
-		}
-
-		t.Cleanup(func() { _ = l.Close() })
-
-		if bindErr := l.Bind(dn, pass); bindErr != nil {
-			t.Fatalf("bind %s: %v", dn, bindErr)
-		}
-
-		return l
-	}
+	dial := ppolicyDialer(t)
 
 	cfg := dial(bootstrapConfigDN, bootstrapAdminPass)
 
@@ -111,26 +82,71 @@ func setupPpolicy(t *testing.T) {
 	}
 
 	for _, dn := range []string{unlockLockedDN, unlockRefusedDN} {
-		cn := strings.TrimPrefix(strings.SplitN(dn, ",", 2)[0], "cn=")
+		addLockedUser(t, root, dn)
+	}
+}
 
-		user := goldap.NewAddRequest(dn, nil)
-		user.Attribute("objectClass", []string{"inetOrgPerson", "organizationalPerson", "person", "top"})
-		user.Attribute("cn", []string{cn})
-		user.Attribute("sn", []string{cn})
-		user.Attribute("uid", []string{cn})
-		user.Attribute("userPassword", []string{"pw"})
+// ppolicyDialer returns a function that opens a connection to the e2e
+// directory and binds it as the given identity. The connections close with the
+// test.
+func ppolicyDialer(t *testing.T) func(dn, pass string) *goldap.Conn {
+	t.Helper()
 
-		if err := root.Add(user); err != nil {
-			t.Fatalf("add %s: %v", dn, err)
+	ctx := context.Background()
+
+	host, err := containerForSeed.Host(ctx)
+	if err != nil {
+		t.Fatalf("container host: %v", err)
+	}
+
+	if host == "localhost" {
+		host = "127.0.0.1"
+	}
+
+	mapped, err := containerForSeed.MappedPort(ctx, "389")
+	if err != nil {
+		t.Fatalf("mapped port: %v", err)
+	}
+
+	return func(dn, pass string) *goldap.Conn {
+		l, dialErr := goldap.DialURL(fmt.Sprintf("ldap://%s:%s", host, mapped.Port()))
+		if dialErr != nil {
+			t.Fatalf("dial: %v", dialErr)
 		}
 
-		for attr, value := range map[string]string{"pwdPolicySubentry": unlockPolicyDN, "pwdAccountLockedTime": unlockLockedTime} {
-			set := goldap.NewModifyRequest(dn, []goldap.Control{goldap.NewControlManageDsaIT(false)})
-			set.Replace(attr, []string{value})
+		t.Cleanup(func() { _ = l.Close() })
 
-			if err := root.Modify(set); err != nil {
-				t.Fatalf("set %s on %s: %v", attr, dn, err)
-			}
+		if bindErr := l.Bind(dn, pass); bindErr != nil {
+			t.Fatalf("bind %s: %v", dn, bindErr)
+		}
+
+		return l
+	}
+}
+
+// addLockedUser adds the account dn with the lockout policy and a lock stamp.
+func addLockedUser(t *testing.T, root *goldap.Conn, dn string) {
+	t.Helper()
+
+	cn := strings.TrimPrefix(strings.SplitN(dn, ",", 2)[0], "cn=")
+
+	user := goldap.NewAddRequest(dn, nil)
+	user.Attribute("objectClass", []string{"inetOrgPerson", "organizationalPerson", "person", "top"})
+	user.Attribute("cn", []string{cn})
+	user.Attribute("sn", []string{cn})
+	user.Attribute("uid", []string{cn})
+	user.Attribute("userPassword", []string{"pw"})
+
+	if err := root.Add(user); err != nil {
+		t.Fatalf("add %s: %v", dn, err)
+	}
+
+	for attr, value := range map[string]string{"pwdPolicySubentry": unlockPolicyDN, "pwdAccountLockedTime": unlockLockedTime} {
+		set := goldap.NewModifyRequest(dn, []goldap.Control{goldap.NewControlManageDsaIT(false)})
+		set.Replace(attr, []string{value})
+
+		if err := root.Modify(set); err != nil {
+			t.Fatalf("set %s on %s: %v", attr, dn, err)
 		}
 	}
 }
@@ -284,16 +300,12 @@ func TestUnlockAccount_Keyboard(t *testing.T) {
 	}
 
 	// Open and close the confirmation: no request.
-	summary := page.Locator("[data-unlock-form] summary")
-
-	if err := summary.Focus(); err != nil {
+	if err := page.Locator("[data-unlock-form] summary").Focus(); err != nil {
 		t.Fatalf("focus summary: %v", err)
 	}
 
 	for _, wantVisible := range []bool{true, false} {
-		if err := page.Keyboard().Press("Enter"); err != nil {
-			t.Fatalf("press Enter: %v", err)
-		}
+		pressKey(t, page, "Enter")
 
 		if visible, _ := confirm.IsVisible(); visible != wantVisible {
 			t.Fatalf("confirm visible = %v, want %v", visible, wantVisible)
@@ -305,22 +317,11 @@ func TestUnlockAccount_Keyboard(t *testing.T) {
 	}
 
 	// Open again, Tab to the confirm button, Enter.
-	if err := page.Keyboard().Press("Enter"); err != nil {
-		t.Fatalf("press Enter: %v", err)
-	}
-
+	pressKey(t, page, "Enter")
 	requireNoAxeViolations(t, page, "user page with the unlock confirmation open")
-
-	if err := page.Keyboard().Press("Tab"); err != nil {
-		t.Fatalf("press Tab: %v", err)
-	}
-
+	pressKey(t, page, "Tab")
 	activeElementMatches(t, page, "[data-unlock-form] button[type=submit]")
-
-	if err := page.Keyboard().Press("Enter"); err != nil {
-		t.Fatalf("confirm: %v", err)
-	}
-
+	pressKey(t, page, "Enter")
 	activeElementMatches(t, page, "#account-unlock-result")
 
 	result, _ := page.Locator("#account-unlock-result").InnerText()
@@ -329,6 +330,22 @@ func TestUnlockAccount_Keyboard(t *testing.T) {
 	}
 
 	requireNoAxeViolations(t, page, "user page after the unlock")
+	requireUnlockedAfterwards(t, page, section, requests)
+}
+
+// pressKey presses a key and fails the test when that is not possible.
+func pressKey(t *testing.T, page playwright.Page, key string) {
+	t.Helper()
+
+	if err := page.Keyboard().Press(key); err != nil {
+		t.Fatalf("press %s: %v", key, err)
+	}
+}
+
+// requireUnlockedAfterwards checks the page, the requests and the directory
+// after the confirmed unlock.
+func requireUnlockedAfterwards(t *testing.T, page playwright.Page, section playwright.Locator, requests *[]string) {
+	t.Helper()
 
 	after, _ := section.TextContent()
 	if !strings.Contains(after, "No lock recorded") {

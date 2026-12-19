@@ -38,6 +38,12 @@ func (a *App) unlockLimit() time.Duration {
 	return unlockTimeout
 }
 
+// Texts that several refusals share.
+const (
+	nothingSentText  = "so nothing was sent to the directory."
+	notUnlockedTitle = "Not unlocked."
+)
+
 // Result tokens of an unlock request. They are the only outcome text of the
 // log line: an error text can carry attribute values.
 const (
@@ -285,10 +291,10 @@ func (a *App) unlockableLockRefusal(c fiber.Ctx, target string, deadline time.Ti
 		return &unlockRefusal{unlockAdminLock, adminLockText}
 	case !vm.LockKnown:
 		return &unlockRefusal{unlockStateUnreadable, "The lock state of this account could not be read just now, " +
-			"so nothing was sent to the directory."}
+			nothingSentText}
 	default:
 		return &unlockRefusal{unlockNotLocked, "Your account does not read this account as locked by a lock that can be removed here, " +
-			"so nothing was sent to the directory."}
+			nothingSentText}
 	}
 }
 
@@ -303,7 +309,9 @@ func (a *App) unlockClientFor(c fiber.Ctx, deadline time.Time) (unlockClient, fu
 			return a.unlockClient, func() { _ = closer.Close() }, nil
 		}
 
-		return a.unlockClient, func() {}, nil
+		return a.unlockClient, func() {
+			// A client that does not implement io.Closer has nothing to close.
+		}, nil
 	}
 
 	// The dial (connect and TLS handshake) ends with the time limit of the
@@ -391,24 +399,10 @@ func (a *App) privilegedTargetRefusal(ctx context.Context, client entrySearcher,
 	privileged := adminCount == "1"
 
 	if a.adminGroupDN != "" && !privileged {
-		for _, group := range memberOf {
-			privileged = privileged || sameDN(group, a.adminGroupDN)
-		}
+		var refusal *unlockRefusal
 
-		if !privileged {
-			var readable bool
-
-			privileged, readable, err = listedInGroup(ctx, client, a.adminGroupDN, target)
-
-			switch {
-			case err != nil:
-				return &unlockRefusal{
-					unlockTargetUnreadable,
-					"The group membership of this account cannot be checked right now, so the unlock was not attempted.",
-				}
-			case !readable:
-				return &unlockRefusal{unlockTargetUnreadable, hiddenPrivilegeText}
-			}
+		if privileged, refusal = a.adminGroupMembership(ctx, client, memberOf, target); refusal != nil {
+			return refusal
 		}
 	}
 
@@ -417,6 +411,31 @@ func (a *App) privilegedTargetRefusal(ctx context.Context, client entrySearcher,
 	}
 
 	return nil
+}
+
+// adminGroupMembership reports whether the target is a member of the admin
+// group, by its memberOf or by the group entry. A refusal is returned when the
+// acting user's bind cannot tell.
+func (a *App) adminGroupMembership(ctx context.Context, client entrySearcher, memberOf []string, target string) (bool, *unlockRefusal) {
+	for _, group := range memberOf {
+		if sameDN(group, a.adminGroupDN) {
+			return true, nil
+		}
+	}
+
+	listed, readable, err := listedInGroup(ctx, client, a.adminGroupDN, target)
+
+	switch {
+	case err != nil:
+		return false, &unlockRefusal{
+			unlockTargetUnreadable,
+			"The group membership of this account cannot be checked right now, so the unlock was not attempted.",
+		}
+	case !readable:
+		return false, &unlockRefusal{unlockTargetUnreadable, hiddenPrivilegeText}
+	}
+
+	return listed, nil
 }
 
 // hiddenPrivilegeText is the refusal when the acting user's bind cannot read
@@ -538,7 +557,7 @@ func classifyUnlockError(err error) (*unlockRefusal, uint16) {
 		return &unlockRefusal{unlockAdminLock, adminLockText}, code
 	case errors.Is(err, ldap.ErrInvalidDN):
 		return &unlockRefusal{unlockInvalidDN, "The library cannot use the name of this account (its DN) for an unlock, " +
-			"so nothing was sent to the directory."}, code
+			nothingSentText}, code
 	case errors.Is(err, ldap.ErrUnlockNotSupported):
 		return &unlockRefusal{unlockUnsupported, "This directory does not support unlocking accounts from here."}, code
 	case errors.Is(err, ldap.ErrUserNotFound), errors.Is(err, ldap.ErrObjectNotFound):
@@ -685,10 +704,10 @@ func unlockResultFor(refusal *unlockRefusal, vm *templates.AccountSecurityVM) *t
 	case refusal != nil && refusal.outcomeUnknown():
 		return &templates.UnlockResult{Title: "Outcome unknown.", Message: refusal.message, Refused: true}
 	case refusal != nil:
-		return &templates.UnlockResult{Title: "Not unlocked.", Message: refusal.message, Refused: true}
+		return &templates.UnlockResult{Title: notUnlockedTitle, Message: refusal.message, Refused: true}
 	case vm.Locked:
 		return &templates.UnlockResult{
-			Title: "Not unlocked.",
+			Title: notUnlockedTitle,
 			Message: "The directory accepted the request, but the account still reads as locked in the state read afterwards. " +
 				"Another lock may apply, or the server that answered has not seen the change yet.",
 			Refused: true,
@@ -769,7 +788,7 @@ func (a *App) unlockGuard(c fiber.Ctx) error {
 		vm := a.accountSecurityFor(c, target)
 		// A form with the token that was just refused would be refused again.
 		vm.Unlock = nil
-		vm.Result = &templates.UnlockResult{Title: "Not unlocked.", Message: guardRefusalText(status, refusalReason(c)), Refused: true}
+		vm.Result = &templates.UnlockResult{Title: notUnlockedTitle, Message: guardRefusalText(status, refusalReason(c)), Refused: true}
 
 		return templates.AccountSecurityFragment(vm).Render(c.Context(), c.Response().BodyWriter())
 	})

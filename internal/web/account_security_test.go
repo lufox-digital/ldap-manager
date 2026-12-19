@@ -50,47 +50,61 @@ func (f *fakeSecurityClient) put(dn string, attrs map[string][]string) {
 
 func (f *fakeSecurityClient) SearchIter(ctx context.Context, req *goldap.SearchRequest) iter.Seq2[*goldap.Entry, error] {
 	return func(yield func(*goldap.Entry, error) bool) {
-		deadline, _ := ctx.Deadline()
-
-		f.mu.Lock()
-		f.requests = append(f.requests, req)
-		f.deadlines = append(f.deadlines, deadline)
-		f.mu.Unlock()
+		f.record(ctx, req)
 
 		key := strings.ToLower(req.BaseDN)
-		if f.delay > 0 && key == strings.ToLower(secPolicyDN) {
-			time.Sleep(f.delay)
-		}
+		f.pause(key)
 
-		if f.delayDN != "" && key == strings.ToLower(f.delayDN) {
-			time.Sleep(f.delayDNFor)
-		}
+		entry, err := f.answer(req, key)
+		yield(entry, err)
+	}
+}
 
-		if err := f.failures[key]; err != nil {
-			yield(nil, err)
+// record keeps the request and the deadline of its context.
+func (f *fakeSecurityClient) record(ctx context.Context, req *goldap.SearchRequest) {
+	deadline, _ := ctx.Deadline()
 
-			return
-		}
+	f.mu.Lock()
+	defer f.mu.Unlock()
 
-		stored, ok := f.entries[key]
-		if !ok {
-			yield(nil, goldap.NewError(goldap.LDAPResultNoSuchObject, errors.New("no such object")))
+	f.requests = append(f.requests, req)
+	f.deadlines = append(f.deadlines, deadline)
+}
 
-			return
-		}
+// pause waits where a test asked for a slow answer.
+func (f *fakeSecurityClient) pause(key string) {
+	if f.delay > 0 && key == strings.ToLower(secPolicyDN) {
+		time.Sleep(f.delay)
+	}
 
-		visible := map[string][]string{}
+	if f.delayDN != "" && key == strings.ToLower(f.delayDN) {
+		time.Sleep(f.delayDNFor)
+	}
+}
 
-		for _, want := range req.Attributes {
-			for name, values := range stored {
-				if strings.EqualFold(name, want) {
-					visible[name] = values
-				}
+// answer is the entry of the request with the attributes asked for, or the
+// error that a test set or that a missing entry gives.
+func (f *fakeSecurityClient) answer(req *goldap.SearchRequest, key string) (*goldap.Entry, error) {
+	if err := f.failures[key]; err != nil {
+		return nil, err
+	}
+
+	stored, ok := f.entries[key]
+	if !ok {
+		return nil, goldap.NewError(goldap.LDAPResultNoSuchObject, errors.New("no such object"))
+	}
+
+	visible := map[string][]string{}
+
+	for _, want := range req.Attributes {
+		for name, values := range stored {
+			if strings.EqualFold(name, want) {
+				visible[name] = values
 			}
 		}
-
-		yield(goldap.NewEntry(req.BaseDN, visible), nil)
 	}
+
+	return goldap.NewEntry(req.BaseDN, visible), nil
 }
 
 func (f *fakeSecurityClient) PasswordExpiryFor(_ context.Context, user *ldap.User) (ldap.PasswordExpiry, error) {
