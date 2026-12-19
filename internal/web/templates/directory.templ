@@ -1,0 +1,200 @@
+// internal/web/templates/directory.templ
+package templates
+
+import "strconv"
+
+// DirectoryNode is one entry of the tree. Level is its depth below the base
+// (1 for the base itself), Kind picks the icon, and Expandable is false only
+// where the directory said the entry has no children.
+type DirectoryNode struct {
+	DN         string
+	Label      string
+	Kind       string
+	Expandable bool
+	Level      int
+	EntryURL   string
+}
+
+// DirectoryChildrenVM is the answer to an expansion: the children of Parent.
+// Unreadable means the bind cannot see Parent (or it does not exist); Truncated
+// means more than Cap children exist and only the first Cap are listed.
+type DirectoryChildrenVM struct {
+	Parent     string
+	Nodes      []DirectoryNode
+	Truncated  bool
+	Unreadable bool
+	Cap        int
+}
+
+// DirectoryValue is one value of an attribute. Binary values show their size,
+// hidden ones only that they are withheld.
+type DirectoryValue struct {
+	Text   string
+	Binary bool
+	Size   int
+	Hidden bool
+}
+
+// DirectoryAttribute is one attribute of an entry.
+type DirectoryAttribute struct {
+	Name   string
+	Values []DirectoryValue
+	// More counts the values left out because the attribute has more than
+	// the page shows.
+	More int
+	// MoreUnknown is set when the directory returned a first range of the
+	// values and the number left is not known.
+	MoreUnknown bool
+}
+
+// DirectoryEntryVM is the attribute view of one entry. Unreadable means the
+// entry does not exist or the bind may not read it.
+type DirectoryEntryVM struct {
+	DN         string
+	Label      string
+	Classes    []string
+	Attributes []DirectoryAttribute
+	Unreadable bool
+}
+
+// DirectoryPageVM is the directory page: the tree's root and, when the address
+// names an entry, its attribute view.
+type DirectoryPageVM struct {
+	Root     DirectoryNode
+	Selected *DirectoryEntryVM
+}
+
+// DirectoryPageV2 renders the directory browser.
+templ DirectoryPageV2(vm DirectoryPageVM, palettePinned []PinnedEntry) {
+	@baseV2PageScroll("Directory") {
+		@topnavV2("/directory")
+		<main id="main-content" class="list-table-page directory-page">
+			<header class="list-table-page__head">
+				<h1 class="list-table-page__title">Directory</h1>
+				<p class="list-table-page__count">{ "Read-only view of " + vm.Root.DN + ", read with your own sign-in." }</p>
+			</header>
+			<div class="directory" data-directory data-children-url="/directory/children" data-entry-url="/directory/entry">
+				<div class="directory__tree">
+					<ul class="dir-tree" role="tree" aria-label="Directory tree">
+						@directoryNode(vm.Root, true)
+					</ul>
+				</div>
+				<p class="sr-only" role="status" data-directory-status></p>
+				<section class="directory__entry" id="directory-entry" aria-label="Entry attributes" tabindex="-1" data-directory-entry>
+					if vm.Selected != nil {
+						@DirectoryEntry(*vm.Selected)
+					} else {
+						<p class="dir-note">Select an entry in the tree to see its attributes.</p>
+					}
+				</section>
+			</div>
+			@paletteV2WithPinned(palettePinned)
+		</main>
+	}
+}
+
+// directoryNode is one tree item. Only the item that holds the roving tab stop
+// has tabindex 0; the script moves it.
+templ directoryNode(n DirectoryNode, first bool) {
+	<li
+		role="treeitem"
+		class="dir-node"
+		aria-label={ n.Label }
+		aria-level={ strconv.Itoa(n.Level) }
+		aria-selected="false"
+		if n.Expandable {
+			aria-expanded="false"
+		}
+		tabindex={ directoryTabindex(first) }
+		data-dn={ n.DN }
+		data-entry-url={ n.EntryURL }
+		data-kind={ n.Kind }
+	>
+		<span class="dir-node__row">
+			<span class="dir-node__toggle" aria-hidden="true"></span>
+			<span class="dir-node__icon" aria-hidden="true">@iconForEntity(n.Kind)</span>
+			<span class="dir-node__label">{ n.Label }</span>
+		</span>
+		if n.Expandable {
+			<ul class="dir-tree__group" role="group" hidden></ul>
+		}
+	</li>
+}
+
+func directoryTabindex(first bool) string {
+	if first {
+		return "0"
+	}
+	return "-1"
+}
+
+// DirectoryChildren renders the list items of one expansion.
+templ DirectoryChildren(vm DirectoryChildrenVM) {
+	for _, n := range vm.Nodes {
+		@directoryNode(n, false)
+	}
+	if vm.Unreadable {
+		<li role="none" class="dir-note" data-dir-state="unreadable">This entry does not exist, or your account may not read it. The directory does not tell the two apart.</li>
+	} else if len(vm.Nodes) == 0 && !vm.Truncated {
+		<li role="none" class="dir-note" data-dir-state="empty">No entries below this one.</li>
+	}
+	if vm.Truncated {
+		<li role="none" class="dir-note" data-dir-state="truncated">{ "Showing the first " + strconv.Itoa(len(vm.Nodes)) + " entries. More exist below this one and are not listed." }</li>
+	}
+}
+
+// DirectoryEntry renders the attributes of one entry.
+templ DirectoryEntry(vm DirectoryEntryVM) {
+	<div class="dir-entry" data-dir-dn={ vm.DN }>
+		<h2 class="dir-entry__title">{ vm.Label }</h2>
+		<p class="dir-entry__dn"><code>{ vm.DN }</code></p>
+		if vm.Unreadable {
+			<p class="dir-note" data-dir-state="unreadable">This entry does not exist, or your account may not read it. The directory does not tell the two apart.</p>
+		} else {
+			if len(vm.Classes) > 0 {
+				<h3 class="dir-entry__subtitle">Object classes</h3>
+				<ul class="dir-classes">
+					for _, class := range vm.Classes {
+						<li><code>{ class }</code></li>
+					}
+				</ul>
+			}
+			<h3 class="dir-entry__subtitle">Attributes</h3>
+			<table class="list-table dir-attrs">
+				<caption class="sr-only">{ "Attributes of " + vm.Label }</caption>
+				<thead>
+					<tr>
+						<th scope="col">Attribute</th>
+						<th scope="col">Values</th>
+					</tr>
+				</thead>
+				<tbody>
+					for _, attr := range vm.Attributes {
+						<tr>
+							<th scope="row" class="dir-attrs__name">{ attr.Name }</th>
+							<td>
+								for _, v := range attr.Values {
+									<div class="dir-value">
+										if v.Hidden {
+											<em class="dir-value__note">hidden: sensitive attribute</em>
+										} else if v.Binary {
+											<em class="dir-value__note">{ "binary, " + strconv.Itoa(v.Size) + " bytes" }</em>
+										} else {
+											{ v.Text }
+										}
+									</div>
+								}
+								if attr.MoreUnknown {
+									<div class="dir-value"><em class="dir-value__note">More values are not shown.</em></div>
+								} else if attr.More > 0 {
+									<div class="dir-value"><em class="dir-value__note">{ strconv.Itoa(attr.More) + " more values are not shown." }</em></div>
+								}
+							</td>
+						</tr>
+					}
+				</tbody>
+			</table>
+			<p class="dir-note">An attribute your account may not read is missing from this list; the directory does not tell it apart from one that has no value. Operational attributes are shown where the directory returns them.</p>
+		}
+	</div>
+}

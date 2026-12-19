@@ -67,6 +67,8 @@ olcAccess: {1}to *
 //   - uid=testuser1 in ou=users (second user for list-visibility checks)
 //   - cn=developers in ou=groups (non-empty group detail page)
 //   - cn=workstation-01 in ou=computers (non-empty computers list and table)
+//   - ou=printers > ou=floor1 > cn=printer-01 (a nested branch outside users,
+//     groups and computers, for the directory browser)
 //
 // The osixia/openldap container also owns cn=admin,dc=example,dc=com (root
 // DN, password=LDAP_ADMIN_PASSWORD) — that's what the app uses as its // pragma: allowlist secret
@@ -126,6 +128,21 @@ dn: cn=workstation-01,ou=computers,dc=example,dc=com
 objectClass: device
 objectClass: top
 cn: workstation-01
+
+dn: ou=printers,dc=example,dc=com
+objectClass: organizationalUnit
+ou: printers
+
+dn: ou=floor1,ou=printers,dc=example,dc=com
+objectClass: organizationalUnit
+ou: floor1
+
+dn: cn=printer-01,ou=floor1,ou=printers,dc=example,dc=com
+objectClass: device
+objectClass: top
+cn: printer-01
+serialNumber: SN-0001
+description: Laser printer, first floor
 `
 
 // TestMain boots the e2e harness:

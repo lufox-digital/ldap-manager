@@ -371,6 +371,7 @@ func TestAccountSecurityFragment_RejectionHoldsWhenTheSessionCannotBeDeleted(t *
 	app.securityClient = nil
 	app.sessionStore = session.NewStore(session.Config{Storage: storage})
 	app.securityTimeout = 100 * time.Millisecond
+	app.directoryTimeout = 100 * time.Millisecond // the note outlives the longer deadline
 	cookies := createAuthSession(t, app, app.sessionStore)
 
 	var binds atomic.Int32
@@ -661,6 +662,9 @@ func gatedSectionApp(t *testing.T, timeout time.Duration, fail error) (*App, []*
 	cachetest.Seed(app.ldapCache, fixtureUsers(), fixtureGroups(), []ldap.Computer{})
 	app.ldapConfig.BaseDN = "dc=test,dc=local"
 	app.securityTimeout = timeout
+	// The note outlives the longer of the two deadlines; these tests are about
+	// the security section's.
+	app.directoryTimeout = timeout
 
 	f := newFakeSecurityClient()
 	f.put(fxAliceDN, map[string][]string{

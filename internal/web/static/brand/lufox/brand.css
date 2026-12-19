@@ -380,6 +380,8 @@
 :root[data-brand="lufox"][data-theme="dark"] .compare-picker button[type="submit"],
 :root[data-brand="lufox"] .graph-canvas,
 :root[data-brand="lufox"] .graph-segmented,
+:root[data-brand="lufox"] .directory__tree,
+:root[data-brand="lufox"] .dir-node__row,
 :root[data-brand="lufox"] .list-table-filter__input {
   border-radius: 4px;
 }

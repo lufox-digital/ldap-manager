@@ -162,6 +162,20 @@ Use Playwright MCP or browser automation to capture screenshots:
    | `ldap_manager_user_detail.png`  | `/users/uid=jsmith,ou=People,dc=example,dc=local`     | User detail page               |
    | `ldap_manager_groups.png`       | `/groups`                                             | Groups list showing all groups |
    | `ldap_manager_group_detail.png` | `/groups/cn=developers,ou=Groups,dc=example,dc=local` | Group detail with members      |
+   | `ldap_manager_directory.png`    | `/directory`                                          | Directory tree, `uid=mmueller` |
+
+   For `ldap_manager_directory.png`, first add the users of step 1 of the seed data above, then use a viewport at
+   least 1100 px wide. Open `/directory` and click the label text of the tree row `dc=example,dc=local` (not its
+   arrow), so that the row has focus: its `aria-label` is the base DN `dc=example,dc=local` and
+   `document.activeElement` is that row. Then do these steps in order:
+
+   1. Press `ArrowRight` to open `dc=example,dc=local`, and wait until its child entries appear below it.
+   2. Press `ArrowDown` until the focused row's `aria-label` is `ou=Users`, press `ArrowRight`, and wait until its
+      child entries appear below it.
+   3. Press `ArrowDown` until the focused row's `aria-label` is `uid=mmueller`, then press `Enter`, and wait until
+      the `h2` heading `uid=mmueller` and the attribute table appear next to the tree.
+
+   Capture the visible viewport with `uid=mmueller` still selected.
 
 4. **Save screenshots to** `docs/assets/`
 

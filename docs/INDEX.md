@@ -43,6 +43,7 @@ Get started with installation, configuration, and API usage:
 | **[Installation Guide](user-guide/installation.md)**                 | Docker & native setup instructions        | Sysadmins, DevOps       |
 | **[Configuration Reference](user-guide/configuration.md)**           | Complete configuration options & examples | Administrators          |
 | **[Account Security Section](user-guide/account-security.md)**       | Lock, failed attempts, password age       | Administrators          |
+| **[Directory Browser](user-guide/directory-browser.md)**             | Tree of the directory, attribute view     | All users               |
 | **[API Documentation](user-guide/api.md)**                           | REST API endpoints & usage                | Developers, Integrators |
 | **[Implementation Examples](user-guide/implementation-examples.md)** | Real-world scenarios & tutorials          | All users               |
 
