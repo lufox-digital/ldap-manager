@@ -24,7 +24,7 @@ func TestDirectory_RealDirectoryWithTheViewersOwnBind(t *testing.T) {
 	app, store := setupLDAPTestApp(t, env)
 	viewer := scopeViewerSession(t, store)
 
-	get := func(cookies []*http.Cookie, route string, dn string) (int, string) {
+	get := func(cookies []*http.Cookie, route, dn string) (int, string) {
 		t.Helper()
 
 		return scopeBody(t, app, route+"?dn="+url.QueryEscape(dn), cookies)

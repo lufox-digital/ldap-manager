@@ -29,6 +29,8 @@ const (
 	// directoryChildCap is the most children one expansion lists. A container
 	// with more entries shows the first directoryChildCap and says so.
 	directoryChildCap = 500
+	// directoryNoStore keeps entries, which hold personal data, out of caches.
+	directoryNoStore = "no-store"
 	// directoryValueCap is how many values of one attribute the entry view
 	// shows; a large group lists its members in one attribute.
 	directoryValueCap = 200
@@ -277,7 +279,7 @@ func (a *App) handleDirectory(c fiber.Ctx) error {
 	}
 
 	c.Set(fiber.HeaderContentType, fiber.MIMETextHTMLCharsetUTF8)
-	c.Set(fiber.HeaderCacheControl, "no-store")
+	c.Set(fiber.HeaderCacheControl, directoryNoStore)
 
 	return templates.DirectoryPageV2(vm, a.paletteContextFor(viewerDirectoryFor(c), viewerDN)).
 		Render(c.Context(), c.Response().BodyWriter())
@@ -299,7 +301,7 @@ func (a *App) handleDirectoryChildren(c fiber.Ctx) error {
 	}
 
 	c.Set(fiber.HeaderContentType, fiber.MIMETextHTMLCharsetUTF8)
-	c.Set(fiber.HeaderCacheControl, "no-store")
+	c.Set(fiber.HeaderCacheControl, directoryNoStore)
 
 	return templates.DirectoryChildren(vm).Render(c.Context(), c.Response().BodyWriter())
 }
@@ -320,7 +322,7 @@ func (a *App) handleDirectoryEntry(c fiber.Ctx) error {
 	}
 
 	c.Set(fiber.HeaderContentType, fiber.MIMETextHTMLCharsetUTF8)
-	c.Set(fiber.HeaderCacheControl, "no-store")
+	c.Set(fiber.HeaderCacheControl, directoryNoStore)
 
 	return templates.DirectoryEntry(vm).Render(c.Context(), c.Response().BodyWriter())
 }
