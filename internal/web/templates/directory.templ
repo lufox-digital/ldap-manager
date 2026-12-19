@@ -182,7 +182,7 @@ templ DirectorySearchResults(vm DirectorySearchVM) {
 		} else if len(vm.Results) == 0 {
 			<p class="dir-note" data-dir-summary data-dir-state="empty">{ "No entries match “" + vm.Query + "” below " + vm.Base + "." }</p>
 		} else if vm.Truncated {
-			<p class="dir-note" data-dir-summary data-dir-state="truncated">{ "Showing the first " + strconv.Itoa(len(vm.Results)) + " matches for “" + vm.Query + "”. More exist: use a longer text or select a deeper entry." }</p>
+			<p class="dir-note" data-dir-summary data-dir-state="truncated">{ "Showing the first " + strconv.Itoa(len(vm.Results)) + " matches for “" + vm.Query + "”. More may exist: use a longer text or select a deeper entry." }</p>
 		} else {
 			<p class="dir-note" data-dir-summary data-dir-state="found">{ strconv.Itoa(len(vm.Results)) + " matches for “" + vm.Query + "” below " + vm.Base + "." }</p>
 		}

@@ -60,14 +60,18 @@ func TestCleanDirectorySearchText(t *testing.T) {
 	}
 
 	for name, in := range map[string]string{
-		"empty":      "",
-		"one char":   "a",
-		"blank":      "   ",
-		"too long":   strings.Repeat("a", directorySearchMax+1),
-		"newline":    "a\nb",
-		"nul":        "a\x00b",
-		"bad utf8":   "a\xffb",
-		"escape key": "a\x1bb",
+		"empty":         "",
+		"one char":      "a",
+		"blank":         "   ",
+		"too long":      strings.Repeat("a", directorySearchMax+1),
+		"newline":       "a\nb",
+		"nul":           "a\x00b",
+		"bad utf8":      "a\xffb",
+		"escape key":    "a\x1bb",
+		"bidi override": "a\u202eb",
+		"bidi isolate":  "a\u2066b",
+		"bidi first":    "\u202ab",
+		"bidi last":     "a\u2069",
 	} {
 		_, err := cleanDirectorySearchText(in)
 		assert.ErrorIs(t, err, errDirectorySearchText, name)
@@ -101,7 +105,7 @@ func TestDirectory_SearchReadsBelowTheEntryAsTheViewer(t *testing.T) {
 	require.Len(t, reqs, 1)
 	assert.Equal(t, dirOU, reqs[0].BaseDN)
 	assert.Equal(t, goldap.ScopeWholeSubtree, reqs[0].Scope)
-	assert.Equal(t, 8, reqs[0].TimeLimit)
+	assert.Equal(t, 7, reqs[0].TimeLimit, "one second less than the 8 second deadline")
 	assert.Equal(t, directorySearchFilter("a*"), reqs[0].Filter)
 	assert.Equal(t, []string{"objectClass"}, reqs[0].Attributes)
 	assert.Equal(t, []string{"cn=john.doe,ou=users,dc=test,dc=com|testpass"}, f.dialedAs)
@@ -152,6 +156,38 @@ func TestDirectory_SearchServerLimitKeepsTheMatches(t *testing.T) {
 	has(t, body, "Showing the first 3 matches")
 }
 
+// A server stop on its time or administrative limit keeps the matches read so
+// far; with none read it stays a gateway timeout.
+func TestDirectory_SearchKeepsTheMatchesOfAServerLimit(t *testing.T) {
+	for name, code := range map[string]uint16{"time limit": goldap.LDAPResultTimeLimitExceeded, "admin limit": goldap.LDAPResultAdminLimitExceeded} {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeDirectory()
+			f.children[dirBase] = matches(3)
+			f.errs[dirBase] = &goldap.Error{ResultCode: code}
+			app, cookies := directoryApp(t, f)
+
+			status, body := searchGet(t, app, cookies, dirBase, "mm")
+			require.Equal(t, http.StatusOK, status)
+			has(t, body, `data-dir-state="truncated"`)
+			has(t, body, "Showing the first 3 matches")
+		})
+	}
+
+	f := newFakeDirectory()
+	f.errs[dirBase] = &goldap.Error{ResultCode: goldap.LDAPResultTimeLimitExceeded}
+	app, cookies := directoryApp(t, f)
+
+	status, _ := searchGet(t, app, cookies, dirBase, "mm")
+	assert.Equal(t, http.StatusGatewayTimeout, status, "nothing read before the limit stays a timeout")
+
+	f = newFakeDirectory()
+	f.errs[dirBase] = &goldap.Error{ResultCode: goldap.LDAPResultAdminLimitExceeded}
+	app, cookies = directoryApp(t, f)
+
+	status, _ = searchGet(t, app, cookies, dirBase, "mm")
+	assert.NotEqual(t, http.StatusOK, status, "an admin limit with no match is a failure, not an empty result")
+}
+
 func TestDirectory_SearchOfAHiddenBaseIsNotReadable(t *testing.T) {
 	f := newFakeDirectory()
 	f.errs[dirOU] = &goldap.Error{ResultCode: goldap.LDAPResultNoSuchObject}
@@ -173,6 +209,7 @@ func TestDirectory_SearchRefusesBadInputWithoutARead(t *testing.T) {
 		"text missing":  {"dn": {dirBase}},
 		"text too long": {"dn": {dirBase}, "q": {strings.Repeat("a", directorySearchMax+1)}},
 		"control char":  {"dn": {dirBase}, "q": {"a\x01b"}},
+		"bidi override": {"dn": {dirBase}, "q": {"a\u202eb"}},
 	} {
 		status, _ := dirGet(t, app, cookies, "/directory/search", q)
 		assert.Equal(t, http.StatusBadRequest, status, name)
