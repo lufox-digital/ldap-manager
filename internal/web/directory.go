@@ -123,6 +123,7 @@ var directorySensitive = map[string]bool{
 	"mslaps-encryptedpasswordhistory":     true,
 	"krbprincipalkey":                     true,
 	"krbextradata":                        true,
+	"krb5key":                             true,
 	"msfve-recoverypassword":              true,
 	"msfve-keypackage":                    true,
 	"mstpm-ownerinformation":              true,
@@ -355,12 +356,23 @@ func directoryBadDN(c fiber.Ctx) error {
 		"The dn parameter must be a distinguished name at or below the directory base.")
 }
 
-// registerDirectoryRoutes adds the three read-only routes of the browser to r,
-// which must already require a session.
-func (a *App) registerDirectoryRoutes(r fiber.Router) {
+// registerDirectoryPage adds the page of the browser to r, which must already
+// require a session and load the viewer snapshot (the page renders from it).
+func (a *App) registerDirectoryPage(r fiber.Router) {
 	r.Get("/directory", a.handleDirectory)
-	r.Get("/directory/children", a.handleDirectoryChildren)
-	r.Get("/directory/entry", a.handleDirectoryEntry)
+}
+
+// registerDirectoryFragments adds the two fragment routes to r. They read
+// through the viewer's own bind and never from the viewer snapshot, so their
+// auth is the session only and a snapshot (re)load cannot hold them.
+func (a *App) registerDirectoryFragments(r fiber.Router, auth ...fiber.Handler) {
+	for path, h := range map[string]fiber.Handler{
+		"/directory/children": a.handleDirectoryChildren,
+		"/directory/entry":    a.handleDirectoryEntry,
+	} {
+		chain := append(toAny(auth), h)
+		r.Get(path, chain[0], chain[1:]...)
+	}
 }
 
 // handleDirectory answers GET /directory?dn=<DN>: the tree from the base and,

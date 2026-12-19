@@ -530,6 +530,11 @@ func (a *App) setupRoutes() {
 	// must not run outside the unlock's own time limit.
 	a.registerUnlockRoute(f, a.requireSession(), a.csrfHandler)
 
+	// The directory fragments are registered before the group for the same
+	// reason: they read through the viewer's own bind and need the session
+	// only, so a viewer snapshot (re)load must not hold or fail them.
+	a.registerDirectoryFragments(f, a.requireSession(), a.csrfHandler)
+
 	// Protected routes with template caching for GET requests
 	protected := f.Group("/", a.RequireAuth(), a.csrfHandler)
 
@@ -554,7 +559,7 @@ func (a *App) setupRoutes() {
 
 	// Directory browser: reads with the viewer's own bind, writes nothing, so
 	// read-only mode keeps it. Uncached because every answer is per viewer.
-	a.registerDirectoryRoutes(protected)
+	a.registerDirectoryPage(protected)
 
 	// Detail pages contain CSRF tokens in forms — must NOT be cached
 	// to avoid serving stale tokens that cause 403 on form submission

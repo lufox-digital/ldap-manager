@@ -16,6 +16,8 @@ import (
 	goldap "github.com/go-ldap/ldap/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/netresearch/ldap-manager/internal/ldap_cache"
 )
 
 const (
@@ -597,7 +599,7 @@ func TestDirectory_EveryDenylistedAttributeStaysHidden(t *testing.T) {
 		"unixUserPassword", "userPKCS12", "ms-Mcs-AdmPwd", "msLAPS-Password", "msLAPS-EncryptedPassword",
 		"msLAPS-EncryptedPasswordHistory", "msLAPS-EncryptedDSRMPassword", "msLAPS-EncryptedDSRMPasswordHistory",
 		"msFVE-RecoveryPassword", "msFVE-KeyPackage", "msTPM-OwnerInformation", "msTPM-OwnerInformationTemp",
-		"sambaPasswordHistory", "krbPwdHistory", "krbPrincipalKey", "krbExtraData", "ipaNTHash",
+		"sambaPasswordHistory", "krbPwdHistory", "krbPrincipalKey", "krbExtraData", "krb5Key", "ipaNTHash",
 		"trustAuthIncoming", "trustAuthOutgoing", "initialAuthIncoming", "initialAuthOutgoing",
 		"currentValue", "priorValue", "msDS-ExecuteScriptPassword", "msPKI-CredentialRoamingTokens",
 		"msPKIDPAPIMasterKeys", "msPKIAccountCredentials",
@@ -806,4 +808,29 @@ func TestDirectory_NoteOutlivesADirectoryWait(t *testing.T) {
 	got := directoryRead(t.Context(), app, "sid-gone", "cn=a", "pw", func(context.Context, directoryReader) (int, error) { return 1, nil })
 	assert.True(t, got.rejected)
 	assert.Zero(t, dials)
+}
+
+// The fragments need the session, not the viewer snapshot: a snapshot that
+// cannot be loaded does not turn them into 401, and the page, which renders
+// from the snapshot, still depends on it.
+func TestDirectory_FragmentsDoNotLoadTheViewerSnapshot(t *testing.T) {
+	f := newFakeDirectory()
+	app, cookies := directoryApp(t, f)
+	loads := 0
+	app.directoryLoader = func(_, _ string) (*ldap_cache.Manager, error) {
+		loads++
+
+		return nil, errDirectoryUnavailable
+	}
+
+	for _, route := range []string{"/directory/children", "/directory/entry"} {
+		status, _ := dirGet(t, app, cookies, route, url.Values{"dn": {dirBase}})
+		assert.Equal(t, http.StatusOK, status, route)
+	}
+
+	assert.Zero(t, loads, "no snapshot load for a fragment")
+
+	// Without a session a fragment is still refused.
+	status, _ := dirGet(t, app, nil, "/directory/children", url.Values{"dn": {dirBase}})
+	assert.NotEqual(t, http.StatusOK, status)
 }

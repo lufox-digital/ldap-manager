@@ -141,6 +141,8 @@ func setupFullTestApp(t *testing.T) (*App, *session.Store) {
 	app.registerAccountSecurityRoute(f, app.requireSession())
 	app.registerUnlockRoute(f, app.requireSession())
 
+	app.registerDirectoryFragments(f, app.requireSession())
+
 	protected := f.Group("/", app.RequireAuth())
 	protected.Get("/", app.handleHomeV2)
 	protected.Get("/users", app.templateCacheMiddleware(), app.handleUsersV2)
@@ -148,7 +150,7 @@ func setupFullTestApp(t *testing.T) (*App, *session.Store) {
 	protected.Get("/computers", app.templateCacheMiddleware(), app.handleComputersV2)
 	app.registerExportRoutes(protected)
 	protected.Get("/compare", app.handleCompare)
-	app.registerDirectoryRoutes(protected)
+	app.registerDirectoryPage(protected)
 	protected.Get("/users/*", app.handleUserV2)
 	protected.Get("/groups/*", app.handleGroupV2)
 	protected.Get("/computers/*", app.handleComputerV2)
