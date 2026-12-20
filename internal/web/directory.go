@@ -373,13 +373,14 @@ func (a *App) registerDirectoryPage(r fiber.Router) {
 	r.Get("/directory", a.handleDirectory)
 }
 
-// registerDirectoryFragments adds the two fragment routes to r. They read
+// registerDirectoryFragments adds the fragment routes to r. They read
 // through the viewer's own bind and never from the viewer snapshot, so their
 // auth is the session only and a snapshot (re)load cannot hold them.
 func (a *App) registerDirectoryFragments(r fiber.Router, auth ...fiber.Handler) {
 	for path, h := range map[string]fiber.Handler{
 		"/directory/children": a.handleDirectoryChildren,
 		"/directory/entry":    a.handleDirectoryEntry,
+		"/directory/search":   a.handleDirectorySearch,
 	} {
 		chain := append(toAny(auth), h)
 		r.Get(path, chain[0], chain[1:]...)

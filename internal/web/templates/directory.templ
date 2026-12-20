@@ -82,11 +82,41 @@ type DirectoryEntryVM struct {
 	Unreadable bool
 }
 
+// DirectoryResult is one match of a search.
+type DirectoryResult struct {
+	DN    string
+	Label string
+	Kind  string
+	URL   string
+}
+
+// DirectorySearchVM is the answer to a search below Base. Unreadable means the
+// bind cannot see Base; Truncated means more than Cap entries match and only
+// the first Cap are listed.
+type DirectorySearchVM struct {
+	Base       string
+	Query      string
+	Results    []DirectoryResult
+	Truncated  bool
+	Unreadable bool
+	Cap        int
+}
+
 // DirectoryPageVM is the directory page: the tree's root and, when the address
 // names an entry, its attribute view.
 type DirectoryPageVM struct {
 	Root     DirectoryNode
 	Selected *DirectoryEntryVM
+}
+
+// directorySearchBase is the entry a search starts from: the selected entry of
+// a deep link, else the root.
+func directorySearchBase(vm DirectoryPageVM) string {
+	if vm.Selected != nil {
+		return vm.Selected.DN
+	}
+
+	return vm.Root.DN
 }
 
 // DirectoryPageV2 renders the directory browser.
@@ -98,8 +128,18 @@ templ DirectoryPageV2(vm DirectoryPageVM, palettePinned []PinnedEntry) {
 				<h1 class="list-table-page__title">Directory</h1>
 				<p class="list-table-page__count">{ "Read-only view of " + vm.Root.DN + ", read with your own sign-in." }</p>
 			</header>
-			<div class="directory" data-directory data-children-url="/directory/children" data-entry-url="/directory/entry">
+			<div class="directory" data-directory data-children-url="/directory/children" data-entry-url="/directory/entry" data-search-url="/directory/search">
 				<div class="directory__tree">
+					<form class="dir-search" role="search" action="/directory/search" method="get" data-directory-search hidden>
+						<label for="dir-search-q" class="dir-search__label">Search below the selected entry</label>
+						<div class="dir-search__row">
+							<input id="dir-search-q" class="dir-search__input" type="search" name="q" minlength="2" required autocomplete="off"/>
+							<button type="submit" class="dir-search__button">Search</button>
+						</div>
+						<input type="hidden" name="dn" value={ directorySearchBase(vm) } data-directory-search-dn/>
+						<p class="dir-note" data-directory-search-base>{ "Searching below " + directorySearchBase(vm) }</p>
+					</form>
+					<div class="dir-results" id="directory-results" tabindex="-1" data-directory-results></div>
 					<ul class="dir-tree" role="tree" aria-label="Directory tree">
 						@directoryNode(vm.Root, true)
 					</ul>
@@ -166,6 +206,35 @@ templ DirectoryChildren(vm DirectoryChildrenVM) {
 	if vm.Truncated {
 		<li role="none" class="dir-note" data-dir-state="truncated">{ "Showing the first " + strconv.Itoa(len(vm.Nodes)) + " entries. More exist below this one and are not listed." }</li>
 	}
+}
+
+// DirectorySearchResults renders the matches of a search: a summary line and
+// the matches as links to their entry view.
+templ DirectorySearchResults(vm DirectorySearchVM) {
+	<div class="dir-results__body" data-dir-search-dn={ vm.Base }>
+		if vm.Unreadable {
+			<p class="dir-note" data-dir-summary data-dir-state="unreadable">This entry does not exist, or your account may not read it. The directory does not tell the two apart.</p>
+		} else if len(vm.Results) == 0 && vm.Truncated {
+			<p class="dir-note" data-dir-summary data-dir-state="limited">{ "The directory stopped the search for “" + vm.Query + "” at a limit before it listed a match. Matches may exist: use a longer text or select a deeper entry." }</p>
+		} else if len(vm.Results) == 0 {
+			<p class="dir-note" data-dir-summary data-dir-state="empty">{ "No entries match “" + vm.Query + "” below " + vm.Base + "." }</p>
+		} else if vm.Truncated {
+			<p class="dir-note" data-dir-summary data-dir-state="truncated">{ "Showing the first " + strconv.Itoa(len(vm.Results)) + " matches for “" + vm.Query + "”. More may exist: use a longer text or select a deeper entry." }</p>
+		} else {
+			<p class="dir-note" data-dir-summary data-dir-state="found">{ strconv.Itoa(len(vm.Results)) + " matches for “" + vm.Query + "” below " + vm.Base + "." }</p>
+		}
+		if len(vm.Results) > 0 {
+			<ul class="dir-results__list">
+				for _, r := range vm.Results {
+					<li class="dir-results__item" data-kind={ r.Kind }>
+						<span class="dir-node__icon" aria-hidden="true">@iconForEntity(r.Kind)</span>
+						<a href={ templ.SafeURL(r.URL) } class="dir-results__link">{ r.Label }</a>
+						<span class="dir-results__dn">{ r.DN }</span>
+					</li>
+				}
+			</ul>
+		}
+	</div>
 }
 
 // DirectoryEntry renders the attributes of one entry.

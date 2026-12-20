@@ -9,10 +9,13 @@
  * once; a failed load can be retried by closing and opening the item again.
  * The attribute view is a server-rendered fragment, so without this script
  * /directory?dn=<DN> still shows any entry. A polite status line names the
- * entry shown; the attribute list itself is not a live region. The copy
- * buttons of the attribute view (the DN and each text value) are shown only
- * where the clipboard can be written; a click copies the text next to the
- * button, the button says "Copied" and the status line names what was copied.
+ * entry shown; the attribute list itself is not a live region. The search form
+ * (shown only when this script runs) searches below the selected entry; the
+ * summary of the answer goes to the status line, and the matches are links to
+ * /directory?dn=<DN>. The copy buttons of the attribute view (the DN and each
+ * text value) are shown only where the clipboard can be written; a click copies
+ * the text next to the button, the button says "Copied" and the status line
+ * names what was copied.
  *
  * CSP-clean: external file, no inline script, no innerHTML. The fragments are
  * parsed with DOMParser and their nodes imported.
@@ -28,8 +31,12 @@
   var status = root.querySelector("[data-directory-status]");
   var childrenURL = root.getAttribute("data-children-url");
   var entryURL = root.getAttribute("data-entry-url");
+  var searchURL = root.getAttribute("data-search-url");
+  var form = root.querySelector("[data-directory-search]");
+  var results = root.querySelector("[data-directory-results]");
   var selected = null;
   var selectToken = 0;
+  var searchToken = 0;
 
   function parse(html, wrap) {
     var doc = new DOMParser().parseFromString(wrap ? "<ul>" + html + "</ul>" : html, "text/html");
@@ -148,10 +155,21 @@
     if (focusInside) setCurrent(item);
   }
 
+  // The search runs below the selected entry; the form names it.
+  // A search still running for the previous base is dropped, so its late
+  // answer neither replaces the results nor takes focus.
+  function setSearchBase(dn) {
+    if (!form) return;
+    searchToken++;
+    form.querySelector("[data-directory-search-dn]").value = dn;
+    form.querySelector("[data-directory-search-base]").textContent = "Searching below " + dn;
+  }
+
   function select(item) {
     if (selected) selected.setAttribute("aria-selected", "false");
     selected = item;
     item.setAttribute("aria-selected", "true");
+    setSearchBase(item.getAttribute("data-dn"));
 
     var token = ++selectToken;
     var dn = item.getAttribute("data-dn");
@@ -239,12 +257,11 @@
   // The text to copy is the JSON string in data-copy-value, which keeps line
   // breaks exactly as the directory sent them.
   if (navigator.clipboard && window.isSecureContext) {
-    var statusTimer = 0;
     // A message set twice in a row is announced twice: clear, then set.
+    var statusTimer = 0;
     var announce = function (text) {
       if (!status) return;
-      status.textContent = "";
-      clearTimeout(statusTimer);
+      if (status) status.textContent = "";
       statusTimer = setTimeout(function () {
         status.textContent = text;
       }, 50);
@@ -297,6 +314,39 @@
         showCopy(button, what, "copied");
         announce("Copied " + what + ".");
       }, fail);
+    });
+  }
+
+  if (form && results && searchURL) {
+    form.hidden = false;
+    form.addEventListener("submit", function (e) {
+      e.preventDefault();
+      var text = form.querySelector('[name="q"]').value.trim();
+      var length = Array.from(text).length;
+      if (length < 2 || length > 64) {
+        if (status) status.textContent = "Enter 2 to 64 characters to search.";
+        return;
+      }
+      var dn = form.querySelector("[data-directory-search-dn]").value;
+      var token = ++searchToken;
+      if (status) status.textContent = "Searching.";
+      fetchHTML(searchURL + "?dn=" + encodeURIComponent(dn) + "&q=" + encodeURIComponent(text))
+        .then(function (html) {
+          if (token !== searchToken) return;
+          replaceChildren(results, parse(html, false).childNodes);
+          var summary = results.querySelector("[data-dir-summary]");
+          if (status && summary) status.textContent = summary.textContent;
+          results.focus();
+        })
+        .catch(function (err) {
+          if (token !== searchToken || err.message === "signed out") return;
+          var p = document.createElement("p");
+          p.className = "dir-note";
+          p.setAttribute("data-dir-state", "error");
+          p.textContent = "The search could not be run (" + err.message + ").";
+          replaceChildren(results, [p]);
+          if (status) status.textContent = p.textContent;
+        });
     });
   }
 
