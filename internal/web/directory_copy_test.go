@@ -45,6 +45,7 @@ func TestDirectory_EntryOffersCopyButtonsForTextOnly(t *testing.T) {
 	has(t, body, `<span class="dir-value__text">&lt;script&gt;alert(1)&lt;/script&gt;</span>`)
 	has(t, body, `data-copy-value="&#34;\u003cscript\u003ealert(1)\u003c/script\u003e&#34;"`)
 	assert.Equal(t, 4, strings.Count(body, "data-copy-what="), "the DN and the three text values, no more")
+	assert.Equal(t, 4, strings.Count(body, `class="dir-copy" hidden data-copy `), "each button is rendered hidden: a browser with an older script or stylesheet shows none")
 
 	var hiddenBlocks, binaryBlocks int
 
@@ -84,6 +85,8 @@ func TestDirectory_CopyButtonsAreHiddenUntilTheScriptEnablesThem(t *testing.T) {
 
 	assert.Contains(t, js, `navigator.clipboard && window.isSecureContext`)
 	assert.Contains(t, js, `"data-copy-ready"`)
+	assert.Contains(t, js, `removeAttribute("hidden")`, "the script shows the buttons the server rendered hidden")
+	assert.Contains(t, js, "new MutationObserver(revealCopy)", "also in a panel loaded later")
 }
 
 func copyStatic(name string) (string, error) {

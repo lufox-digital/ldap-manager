@@ -233,7 +233,9 @@
     if (handled) e.preventDefault();
   });
 
-  // Copy buttons: hidden by CSS until the page can write to the clipboard.
+  // Copy buttons: the server renders them hidden, so a browser with an older
+  // script or stylesheet shows none; this script shows them once the page can
+  // write to the clipboard, also in panels loaded later.
   // The text to copy is the JSON string in data-copy-value, which keeps line
   // breaks exactly as the directory sent them.
   if (navigator.clipboard && window.isSecureContext) {
@@ -269,6 +271,12 @@
         showCopy(button, what, "idle");
       }, state === "failed" ? 4000 : 2000);
     };
+    var revealCopy = function () {
+      var hiddenButtons = panel.querySelectorAll("[data-copy][hidden]");
+      for (var b = 0; b < hiddenButtons.length; b++) hiddenButtons[b].removeAttribute("hidden");
+    };
+    revealCopy();
+    new MutationObserver(revealCopy).observe(panel, { childList: true, subtree: true });
     root.setAttribute("data-copy-ready", "");
     panel.addEventListener("click", function (e) {
       var button = e.target.closest && e.target.closest("[data-copy]");
