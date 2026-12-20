@@ -141,6 +141,13 @@ type DirectoryViewColumn struct {
 	Label     string
 }
 
+// DirectoryViewItem is one value of a cell, or a note the code adds to it
+// ("+2 more", "binary, 3 bytes").
+type DirectoryViewItem struct {
+	Text string
+	Note bool
+}
+
 // DirectoryViewRow is one entry of a directory view: its name, its address in
 // the browser and one list of display values per column.
 type DirectoryViewRow struct {
@@ -148,7 +155,7 @@ type DirectoryViewRow struct {
 	Label string
 	Kind  string
 	URL   string
-	Cells [][]string
+	Cells [][]DirectoryViewItem
 }
 
 // DirectoryViewVM is the page of one directory view. Unreadable means the bind
@@ -208,7 +215,13 @@ templ DirectoryViewPage(vm DirectoryViewVM, palettePinned []PinnedEntry) {
 									for _, cell := range row.Cells {
 										<td>
 											for _, v := range cell {
-												<div class="dir-value"><span class="dir-value__text">{ v }</span></div>
+												<div class="dir-value">
+													if v.Note {
+														<em class="dir-value__note">{ v.Text }</em>
+													} else {
+														<span class="dir-value__text">{ v.Text }</span>
+													}
+												</div>
 											}
 										</td>
 									}

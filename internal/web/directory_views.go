@@ -307,12 +307,12 @@ func checkDirectoryViewColumns(cols []directoryViewColumn) ([]templates.Director
 
 		seen[key] = true
 
+		// A bare attribute name is its own label and keeps the attribute's
+		// limit; only a label the operator wrote is held to the label limit.
 		label := strings.TrimSpace(col.Label)
 		if label == "" {
 			label = col.Attribute
-		}
-
-		if !validViewLabel(label, 0) {
+		} else if !validViewLabel(label, 0) {
 			return nil, fmt.Errorf("%s: the label must be up to %d characters without control characters", where, directoryViewLabelMax)
 		}
 
@@ -510,8 +510,8 @@ func endsViewRead(vm *templates.DirectoryViewVM, err error) bool {
 
 // directoryViewCells lists the display values of each column of an entry. A
 // column on the secret list gets no value, whatever the file says.
-func directoryViewCells(entry *goldap.Entry, columns []templates.DirectoryViewColumn) [][]string {
-	cells := make([][]string, len(columns))
+func directoryViewCells(entry *goldap.Entry, columns []templates.DirectoryViewColumn) [][]templates.DirectoryViewItem {
+	cells := make([][]templates.DirectoryViewItem, len(columns))
 
 	for i, col := range columns {
 		if isSensitiveAttribute(col.Attribute) {
@@ -536,24 +536,24 @@ func directoryViewCells(entry *goldap.Entry, columns []templates.DirectoryViewCo
 // attribute for display and counts the rest. A partial attribute (the server
 // returned a first range only) has more values than it holds, so the rest is
 // "more" without a count.
-func directoryViewValues(values [][]byte, partial bool) []string {
-	out := make([]string, 0, min(len(values), directoryViewCellCap+1))
+func directoryViewValues(values [][]byte, partial bool) []templates.DirectoryViewItem {
+	out := make([]templates.DirectoryViewItem, 0, min(len(values), directoryViewCellCap+1))
 
 	for j, raw := range values {
 		switch {
 		case j >= directoryViewCellCap && partial:
-			return append(out, "more")
+			return append(out, templates.DirectoryViewItem{Text: "more", Note: true})
 		case j >= directoryViewCellCap:
-			return append(out, "+"+strconv.Itoa(len(values)-directoryViewCellCap)+" more")
+			return append(out, templates.DirectoryViewItem{Text: "+" + strconv.Itoa(len(values)-directoryViewCellCap) + " more", Note: true})
 		case isDisplayText(raw):
-			out = append(out, string(raw))
+			out = append(out, templates.DirectoryViewItem{Text: string(raw)})
 		default:
-			out = append(out, "binary, "+strconv.Itoa(len(raw))+" bytes")
+			out = append(out, templates.DirectoryViewItem{Text: "binary, " + strconv.Itoa(len(raw)) + " bytes", Note: true})
 		}
 	}
 
 	if partial && len(values) <= directoryViewCellCap {
-		out = append(out, "more")
+		out = append(out, templates.DirectoryViewItem{Text: "more", Note: true})
 	}
 
 	return out

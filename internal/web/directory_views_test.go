@@ -106,6 +106,7 @@ func TestDirectoryViews_RefuseWithEntryAndField(t *testing.T) {
 		"too many columns":       {viewEntry("    columns: [a, b, c, d, e, f, g, h, i]\n"), "columns", "at most 8"},
 		"column unknown key":     {viewEntry("    columns:\n      - attribute: cn\n        sort: asc\n"), "", "unknown field \"sort\""},
 		"column bad label":       {viewEntry("    columns:\n      - attribute: cn\n        label: \"a\\nb\"\n"), "columns", "label"},
+		"column long label":      {viewEntry("    columns:\n      - attribute: cn\n        label: " + strings.Repeat("l", 41) + "\n"), "columns", "label"},
 	}
 
 	for name, tc := range cases {
@@ -279,9 +280,11 @@ func TestDirectoryView_CellsShowTextBinaryAndMore(t *testing.T) {
 	cells := regexp.MustCompile(`(?s)<td>(.*?)</td>`).FindAllStringSubmatch(body, -1)
 	require.Len(t, cells, 3)
 	assert.Contains(t, cells[0][1], ">1</span>", "each value in the cell of its column")
-	assert.Contains(t, cells[1][1], "binary, 3 bytes")
+	assert.Contains(t, cells[0][1], `<em class="dir-value__note">+2 more</em>`, "a note the code adds is not a value")
+	assert.NotContains(t, cells[0][1], `<span class="dir-value__text">+2 more`)
+	assert.Contains(t, cells[1][1], `<em class="dir-value__note">binary, 3 bytes</em>`)
 	assert.NotContains(t, cells[2][1], "dir-value", "the entry has no mail")
-	assert.Equal(t, directoryViewCellCap+1, strings.Count(body, `class="dir-value__text"`)-1, "five values, the note and the binary one; the entry has no mail")
+	assert.Equal(t, directoryViewCellCap, strings.Count(body, `class="dir-value__text"`), "five values; the notes and the binary value are not text values")
 }
 
 // A secret column is never asked for and never shown, also if it got past the
@@ -386,13 +389,14 @@ func TestDirectoryView_RangedValuesShowMore(t *testing.T) {
 	entry.Attributes = append(entry.Attributes, goldap.NewEntryAttribute("member;range=0-5", members))
 
 	cells := directoryViewCells(entry, []templates.DirectoryViewColumn{{Attribute: "member", Label: "m"}})
-	assert.Equal(t, []string{"cn=1", "cn=2", "cn=3", "cn=4", "cn=5", "more"}, cells[0])
+	assert.Equal(t, []string{"cn=1", "cn=2", "cn=3", "cn=4", "cn=5", "more"}, itemTexts(cells[0]))
+	assert.Equal(t, []bool{false, false, false, false, false, true}, itemNotes(cells[0]), "the cut is a note, the members are values")
 
 	last := dirEntry("cn=g,"+dirOU, map[string][]string{"objectClass": {"group"}})
 	last.Attributes = append(last.Attributes, goldap.NewEntryAttribute("member;range=0-*", members[:2]))
 
 	cells = directoryViewCells(last, []templates.DirectoryViewColumn{{Attribute: "member", Label: "m"}})
-	assert.Equal(t, []string{"cn=1", "cn=2"}, cells[0], "the last range is complete")
+	assert.Equal(t, []string{"cn=1", "cn=2"}, itemTexts(cells[0]), "the last range is complete")
 
 	named := dirEntry("cn=g,"+dirOU, map[string][]string{"objectClass": {"group"}})
 	named.Attributes = append(named.Attributes,
@@ -401,14 +405,48 @@ func TestDirectoryView_RangedValuesShowMore(t *testing.T) {
 	)
 
 	cells = directoryViewCells(named, []templates.DirectoryViewColumn{{Attribute: "userCertificate", Label: "c"}, {Attribute: "CN", Label: "n"}})
-	assert.Equal(t, []string{"c1"}, cells[0], "an option other than range names the same attribute")
-	assert.Equal(t, []string{"Gruppe"}, cells[1])
+	assert.Equal(t, []string{"c1"}, itemTexts(cells[0]), "an option other than range names the same attribute")
+	assert.Equal(t, []string{"Gruppe"}, itemTexts(cells[1]))
 
 	short := dirEntry("cn=g,"+dirOU, map[string][]string{"objectClass": {"group"}})
 	short.Attributes = append(short.Attributes, goldap.NewEntryAttribute("member;range=0-199", members[:2]))
 
 	cells = directoryViewCells(short, []templates.DirectoryViewColumn{{Attribute: "member", Label: "m"}})
-	assert.Equal(t, []string{"cn=1", "cn=2", "more"}, cells[0])
+	assert.Equal(t, []string{"cn=1", "cn=2", "more"}, itemTexts(cells[0]))
+	assert.Equal(t, []bool{false, false, true}, itemNotes(cells[0]))
+}
+
+// A column written as a bare attribute name keeps the attribute's own limit of
+// 64 characters; only a label the operator wrote is held to 40.
+func TestDirectoryViews_BareLongAttributeNameIsItsOwnLabel(t *testing.T) {
+	long := "msDS-FailedInteractiveLogonCountAtLastSuccessfulLogon"
+	require.Greater(t, len(long), directoryViewLabelMax)
+
+	views, err := parseDirectoryViews([]byte("directory_views:\n  - id: one\n    label: One\n    base_dn: dc=test,dc=com\n    columns: [cn, "+long+"]\n"), viewsBase)
+	require.NoError(t, err)
+	require.Len(t, views[0].Columns, 2)
+	assert.Equal(t, long, views[0].Columns[1].Label)
+
+	_, err = parseDirectoryViews([]byte("directory_views:\n  - id: one\n    label: One\n    base_dn: dc=test,dc=com\n    columns:\n      - attribute: "+long+"\n        label: "+strings.Repeat("l", 41)+"\n"), viewsBase)
+	require.Error(t, err, "a written label is held to 40 characters")
+}
+
+func itemTexts(items []templates.DirectoryViewItem) []string {
+	out := make([]string, 0, len(items))
+	for _, it := range items {
+		out = append(out, it.Text)
+	}
+
+	return out
+}
+
+func itemNotes(items []templates.DirectoryViewItem) []bool {
+	out := make([]bool, 0, len(items))
+	for _, it := range items {
+		out = append(out, it.Note)
+	}
+
+	return out
 }
 
 // scriptedReader yields what it is given, as the library's paged iterator does

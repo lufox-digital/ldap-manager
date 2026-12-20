@@ -103,7 +103,10 @@ table shows what that account may read, within 8 seconds.
 If the directory stops the search at a limit before it lists any entry, the page says so and that a narrower filter can
 find entries. If the directory reports an error after it has listed entries, the table keeps them and a note says
 that it may be incomplete. A lost connection or the 8-second limit still ends the read with an error. On Active
-Directory the `member` column is read as its first range only; a cell with more values ends in "more".
+Directory the `member` column is read as its first range only; a cell with more values ends in "more". On other servers
+a multi-valued column is read in full before the cell shows its first values, so a very large member list can reach the
+8-second limit. A failed follow-up read on the very first entry of a view is reported like an error of the search itself
+([tracked in simple-ldap-go](https://github.com/lufox-digital/simple-ldap-go/issues/305)).
 
 The filter is the operator's own and may be any LDAP filter. The file is trusted; the denylist of secret attributes
 still applies: the file is refused if a filter names one of them (`userPassword`, `unicodePwd` and the others listed
