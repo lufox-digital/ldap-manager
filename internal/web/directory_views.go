@@ -400,10 +400,12 @@ func directoryViewAttrs(columns []templates.DirectoryViewColumn, isActiveDirecto
 // the columns the view names and nothing else but the classes.
 //
 // An error the iterator yields and then goes on after is one entry's failed
-// range follow-up: that entry is left out and counted. An error with nothing
-// after it is the search's own and fails the read. The iterator ends after a
-// page error, so a follow-up that fails on the very last entry reads as a
-// search error as well.
+// range follow-up: that entry is left out and counted, whatever its result
+// code. An error with nothing after it is the search's own: a size limit cuts
+// the view, an entry that cannot be read blanks it, anything else fails the
+// read. The iterator ends after a page error, so a follow-up that fails on the
+// very last entry reads as a search error as well. Before the first entry has
+// arrived, a size limit or an unreadable base ends the read at once.
 func runDirectoryView(
 	ctx context.Context, r directoryReader, view DirectoryView, isActiveDirectory bool,
 ) (templates.DirectoryViewVM, error) {
@@ -425,11 +427,15 @@ func runDirectoryView(
 		}
 
 		if err != nil {
-			if endsViewRead(&vm, err) {
+			// Only before the first entry has arrived does an error end the
+			// read at once. Later it may be one entry's follow-up (whatever
+			// its result code), so it counts as a skipped entry when more
+			// follows, and ends the read when it is the last thing yielded.
+			if len(vm.Rows) == 0 && vm.Skipped == 0 && endsViewRead(&vm, err) {
 				break
 			}
 
-			pending = fmt.Errorf("view %s: %w", view.ID, err)
+			pending = err
 
 			continue
 		}
@@ -449,8 +455,8 @@ func runDirectoryView(
 		})
 	}
 
-	if pending != nil {
-		return vm, pending
+	if pending != nil && !endsViewRead(&vm, pending) {
+		return vm, fmt.Errorf("view %s: %w", view.ID, pending)
 	}
 
 	sort.SliceStable(vm.Rows, func(i, j int) bool {
@@ -494,7 +500,11 @@ func directoryViewCells(entry *goldap.Entry, columns []templates.DirectoryViewCo
 		}
 
 		for _, attr := range entry.Attributes {
-			if name, partial := rangedName(attr.Name); strings.EqualFold(name, col.Attribute) {
+			// The name without its options ("userCertificate;binary",
+			// "cn;lang-de", "member;range=0-5") fills the column; only the
+			// range option marks the values as cut.
+			if name, _, _ := strings.Cut(attr.Name, ";"); strings.EqualFold(name, col.Attribute) {
+				_, partial := rangedName(attr.Name)
 				cells[i] = append(cells[i], directoryViewValues(attr.ByteValues, partial)...)
 			}
 		}

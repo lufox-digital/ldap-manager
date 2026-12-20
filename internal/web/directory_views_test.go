@@ -393,6 +393,16 @@ func TestDirectoryView_RangedValuesShowMore(t *testing.T) {
 	cells = directoryViewCells(last, []templates.DirectoryViewColumn{{Attribute: "member", Label: "m"}})
 	assert.Equal(t, []string{"cn=1", "cn=2"}, cells[0], "the last range is complete")
 
+	named := dirEntry("cn=g,"+dirOU, map[string][]string{"objectClass": {"group"}})
+	named.Attributes = append(named.Attributes,
+		goldap.NewEntryAttribute("userCertificate;binary", []string{"c1"}),
+		goldap.NewEntryAttribute("cn;lang-de", []string{"Gruppe"}),
+	)
+
+	cells = directoryViewCells(named, []templates.DirectoryViewColumn{{Attribute: "userCertificate", Label: "c"}, {Attribute: "CN", Label: "n"}})
+	assert.Equal(t, []string{"c1"}, cells[0], "an option other than range names the same attribute")
+	assert.Equal(t, []string{"Gruppe"}, cells[1])
+
 	short := dirEntry("cn=g,"+dirOU, map[string][]string{"objectClass": {"group"}})
 	short.Attributes = append(short.Attributes, goldap.NewEntryAttribute("member;range=0-199", members[:2]))
 
@@ -449,6 +459,24 @@ func TestDirectoryView_AFailedRowIsSkippedAndASearchErrorFails(t *testing.T) {
 
 	status, _ = run(scriptStep{entry: rows[0]}, scriptStep{err: errors.New("connection reset")})
 	assert.Equal(t, http.StatusBadGateway, status, "an error with nothing after it fails the read")
+
+	// After the first entry, a follow-up error with any result code is that
+	// entry's: it neither blanks nor cuts the view while more follows.
+	for _, code := range []uint16{goldap.LDAPResultNoSuchObject, goldap.LDAPResultInsufficientAccessRights, goldap.LDAPResultSizeLimitExceeded} {
+		status, body = run(scriptStep{entry: rows[0]}, scriptStep{err: &goldap.Error{ResultCode: code}}, scriptStep{entry: rows[2]})
+		require.Equal(t, http.StatusOK, status)
+		has(t, body, "cn=m0")
+		has(t, body, "cn=m2")
+		has(t, body, `data-dir-state="skipped"`)
+		lacks(t, body, `data-dir-state="unreadable"`)
+		lacks(t, body, `data-dir-state="truncated"`)
+	}
+
+	// The same size limit as the last thing yielded is the search's own.
+	status, body = run(scriptStep{entry: rows[0]}, scriptStep{err: &goldap.Error{ResultCode: goldap.LDAPResultSizeLimitExceeded}})
+	require.Equal(t, http.StatusOK, status)
+	has(t, body, "cn=m0")
+	has(t, body, `data-dir-state="truncated"`)
 
 	status, body = run(scriptStep{err: rowErr}, scriptStep{err: rowErr}, scriptStep{err: &goldap.Error{ResultCode: goldap.LDAPResultSizeLimitExceeded}})
 	require.Equal(t, http.StatusOK, status)
