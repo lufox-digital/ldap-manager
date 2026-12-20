@@ -105,6 +105,8 @@ func TestDirectoryViews_RefuseWithEntryAndField(t *testing.T) {
 		"column empty":           {viewEntry("    columns: [{label: x}]\n"), "columns", "not an attribute name"},
 		"too many columns":       {viewEntry("    columns: [a, b, c, d, e, f, g, h, i]\n"), "columns", "at most 8"},
 		"column unknown key":     {viewEntry("    columns:\n      - attribute: cn\n        sort: asc\n"), "", "unknown field \"sort\""},
+		"column key twice":       {viewEntry("    columns:\n      - attribute: cn\n        attribute: mail\n"), "", "set twice"},
+		"column label list":      {viewEntry("    columns:\n      - attribute: cn\n        label: [Name]\n"), "", "must be text"},
 		"column bad label":       {viewEntry("    columns:\n      - attribute: cn\n        label: \"a\\nb\"\n"), "columns", "label"},
 		"column long label":      {viewEntry("    columns:\n      - attribute: cn\n        label: " + strings.Repeat("l", 41) + "\n"), "columns", "label"},
 	}
@@ -153,6 +155,9 @@ func TestDirectoryViews_RefuseWholeFile(t *testing.T) {
 		"unknown field":   viewEntry("    colour: red\n"),
 		"not yaml":        "directory_views: [\n",
 		"views not list":  "directory_views: one\n",
+		"second document": viewEntry("") + "---\ndirectory_views: []\n",
+		"second unknown":  viewEntry("") + "---\ncolour: red\n",
+		"second broken":   viewEntry("") + "---\n[\n",
 	} {
 		_, err := parseDirectoryViews([]byte(file), viewsBase)
 		assert.Error(t, err, name)
@@ -161,6 +166,32 @@ func TestDirectoryViews_RefuseWholeFile(t *testing.T) {
 
 // A filter that only mentions an attribute name inside a value is no
 // reference to the attribute.
+// An alias in a column resolves to the text it stands for, not to its name.
+func TestDirectoryViews_ColumnAliasesResolve(t *testing.T) {
+	file := viewEntry("    columns:\n      - {attribute: cn, label: &team Team name}\n      - {attribute: &col mail, label: *team}\n      - {attribute: sn, label: *col}\n")
+	views, err := parseDirectoryViews([]byte(file), viewsBase)
+	require.NoError(t, err)
+	require.Len(t, views, 1)
+	assert.Equal(t, []templates.DirectoryViewColumn{
+		{Attribute: "cn", Label: "Team name"}, {Attribute: "mail", Label: "Team name"}, {Attribute: "sn", Label: "mail"},
+	}, views[0].Columns)
+}
+
+// A cell shows five values at most, whatever spellings of the attribute carry
+// them, and counts the rest once.
+func TestDirectoryViewCells_OneLimitAcrossSpellings(t *testing.T) {
+	entry := &goldap.Entry{DN: "cn=a,dc=test,dc=com", Attributes: []*goldap.EntryAttribute{
+		{Name: "cn", ByteValues: [][]byte{[]byte("a1"), []byte("a2"), []byte("a3"), []byte("a4")}},
+		{Name: "cn;lang-de", ByteValues: [][]byte{[]byte("d1"), []byte("d2"), []byte("d3"), []byte("d4")}},
+	}}
+
+	cells := directoryViewCells(entry, []templates.DirectoryViewColumn{{Attribute: "cn", Label: "cn"}})
+	require.Len(t, cells, 1)
+	require.Len(t, cells[0], directoryViewCellCap+1)
+	assert.Equal(t, templates.DirectoryViewItem{Text: "+3 more", Note: true}, cells[0][directoryViewCellCap])
+	assert.Equal(t, "d1", cells[0][4].Text)
+}
+
 func TestDirectoryViews_FilterCheckAcceptsPlainFilters(t *testing.T) {
 	for _, filter := range []string{
 		"(objectClass=*)",
@@ -489,7 +520,10 @@ func TestDirectoryView_ErrorsAfterTheFirstEntryKeepTheRows(t *testing.T) {
 		return dirGet(t, app, cookies, "/directory/views/printers", nil)
 	}
 
-	codes := []uint16{goldap.LDAPResultNoSuchObject, goldap.LDAPResultInsufficientAccessRights, goldap.LDAPResultSizeLimitExceeded, goldap.LDAPResultBusy}
+	codes := []uint16{
+		goldap.LDAPResultNoSuchObject, goldap.LDAPResultInsufficientAccessRights, goldap.LDAPResultSizeLimitExceeded,
+		goldap.LDAPResultBusy, goldap.LDAPResultTimeLimitExceeded,
+	}
 	errs := []error{rowErr}
 
 	for _, code := range codes {

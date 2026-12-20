@@ -274,6 +274,9 @@ func TestMain(m *testing.M) {
 	case <-time.After(2 * time.Second):
 	}
 
+	// os.Exit skips the deferred calls.
+	_ = os.RemoveAll(viewsDir)
+
 	os.Exit(code)
 }
 

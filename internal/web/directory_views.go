@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"regexp"
 	"slices"
@@ -90,16 +91,31 @@ func (c *directoryViewColumn) UnmarshalYAML(node *yaml.Node) error {
 
 		return nil
 	case yaml.MappingNode:
+		seen := map[string]bool{}
+
 		for i := 0; i+1 < len(node.Content); i += 2 {
 			key, value := node.Content[i], node.Content[i+1]
 
+			if seen[key.Value] {
+				return fmt.Errorf("line %d: field %q is set twice", key.Line, key.Value)
+			}
+
+			seen[key.Value] = true
+
+			// Decode resolves an alias to its text and refuses a list or a mapping.
+			var target *string
+
 			switch key.Value {
 			case "attribute":
-				c.Attribute = value.Value
+				target = &c.Attribute
 			case "label":
-				c.Label = value.Value
+				target = &c.Label
 			default:
 				return fmt.Errorf("line %d: unknown field %q (known: attribute, label)", key.Line, key.Value)
+			}
+
+			if err := value.Decode(target); err != nil {
+				return fmt.Errorf("line %d: field %q must be text: %w", value.Line, key.Value, err)
 			}
 		}
 
@@ -154,6 +170,16 @@ func parseDirectoryViews(raw []byte, baseDN string) ([]DirectoryView, error) {
 
 	var file directoryViewFile
 	if err := dec.Decode(&file); err != nil {
+		return nil, fmt.Errorf("not a valid directory_views document: %w", err)
+	}
+
+	// The file is one document; a second one would escape the checks above.
+	var next yaml.Node
+	if err := dec.Decode(&next); !errors.Is(err, io.EOF) {
+		if err == nil {
+			err = errors.New("a second YAML document follows; the file holds one")
+		}
+
 		return nil, fmt.Errorf("not a valid directory_views document: %w", err)
 	}
 
@@ -488,6 +514,12 @@ func applyViewError(ctx context.Context, vm *templates.DirectoryViewVM, err erro
 // readIsGone reports an error that ends the read whatever came before: the
 // context is over, or the connection is lost.
 func readIsGone(ctx context.Context, err error) bool {
+	// The server's own time limit is not on the list: it ends the search, and
+	// the rows read before it stay.
+	if resultCode(err) == int(goldap.LDAPResultTimeLimitExceeded) {
+		return ctx.Err() != nil
+	}
+
 	return ctx.Err() != nil || isTimeout(err) || goldap.IsErrorWithCode(err, goldap.ErrorNetwork)
 }
 
@@ -518,14 +550,25 @@ func directoryViewCells(entry *goldap.Entry, columns []templates.DirectoryViewCo
 			continue
 		}
 
+		// One cell, one limit: the values of all spellings of the attribute
+		// are pooled before directoryViewValues cuts them.
+		var values [][]byte
+
+		partialCell := false
+
 		for _, attr := range entry.Attributes {
 			// The name without its options ("userCertificate;binary",
 			// "cn;lang-de", "member;range=0-5") fills the column; only the
 			// range option marks the values as cut.
 			if name, _, _ := strings.Cut(attr.Name, ";"); strings.EqualFold(name, col.Attribute) {
 				_, partial := rangedName(attr.Name)
-				cells[i] = append(cells[i], directoryViewValues(attr.ByteValues, partial)...)
+				values = append(values, attr.ByteValues...)
+				partialCell = partialCell || partial
 			}
+		}
+
+		if len(values) > 0 || partialCell {
+			cells[i] = directoryViewValues(values, partialCell)
 		}
 	}
 

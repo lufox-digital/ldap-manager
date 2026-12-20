@@ -639,6 +639,10 @@ summary.topnav-secondary__summary:focus-visible {
     text-decoration: none;
     padding: 0 0.75rem;
     border-radius: 0.25rem;
+    /* A long label without a space breaks inside the link instead of
+     * pushing it past the bar. */
+    min-width: 0;
+    overflow-wrap: anywhere;
 }
 
 .topnav-secondary__link:hover,
@@ -718,13 +722,22 @@ kbd[data-shortcut-hint] {
     }
     .topnav-secondary[open] .topnav-secondary__links {
         flex-direction: column;
+        /* A wrapping column would start a second column at max-height. */
+        flex-wrap: nowrap;
         gap: 0.125rem;
         padding: 0.25rem 0.5rem 0.5rem;
         border-top: 1px solid var(--border);
+        /* The page shell does not scroll, so a long list scrolls inside the
+         * menu and every link stays reachable. */
+        max-height: 60dvh;
+        overflow-y: auto;
+        overscroll-behavior: contain;
     }
     .topnav-secondary[open] .topnav-secondary__link {
         padding: 0 0.75rem;
         width: 100%;
+        /* In the scrolling menu a link keeps its height. */
+        flex-shrink: 0;
     }
 }
 

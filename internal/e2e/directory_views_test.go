@@ -106,3 +106,73 @@ func TestDirectoryViews_ManyLongLinksWrapInsteadOfOverflowing(t *testing.T) {
 	assert.EqualValues(t, 0, result["outside"], "every link lies inside the navigation row")
 	assert.Greater(t, result["rows"], 1, "the links wrap onto more than one row")
 }
+
+// TestDirectoryViews_MobileMenuScrollsAndWrapsLongLabels opens the menu at 320
+// by 300 px on a page with the fixed shell, with the most links the file
+// allows and one label of 40 characters without a space: the last link can be
+// reached by scrolling the menu and the long label breaks inside its link.
+func TestDirectoryViews_MobileMenuScrollsAndWrapsLongLabels(t *testing.T) {
+	cfg := DefaultTestConfig()
+	tb := NewTestBrowser(t, cfg)
+	defer tb.Close()
+
+	page := tb.NewPage(t)
+	tp := NewTestPage(t, page, cfg)
+	require.NoError(t, tp.LoginAsTestUser())
+	require.NoError(t, page.SetViewportSize(320, 300))
+	tp.Navigate("/users")
+
+	require.NoError(t, page.Locator("summary.topnav-secondary__summary").Click())
+	require.NoError(t, page.Locator(".topnav-secondary__links").WaitFor())
+
+	_, err := page.Evaluate(`() => {
+		const links = document.querySelector('.topnav-secondary__links');
+		const template = links.querySelector('.topnav-secondary__link');
+		links.replaceChildren();
+		for (let i = 0; i < 16; i++) {
+			const link = template.cloneNode(true);
+			link.textContent = i === 15 ? 'W'.repeat(40) : 'Link ' + i;
+			links.appendChild(link);
+		}
+	}`)
+	require.NoError(t, err)
+
+	last := page.Locator(".topnav-secondary__link").Last()
+	require.NoError(t, last.ScrollIntoViewIfNeeded())
+
+	got, err := page.Evaluate(`() => {
+		const links = document.querySelector('.topnav-secondary__links');
+		const last = links.lastElementChild;
+		const box = last.getBoundingClientRect();
+		return {
+			bottom: box.bottom,
+			height: window.innerHeight,
+			cut: last.scrollWidth - last.clientWidth,
+			overflowY: getComputedStyle(links).overflowY,
+			overflows: links.scrollHeight > links.clientHeight,
+		};
+	}`)
+	require.NoError(t, err)
+
+	result, ok := got.(map[string]interface{})
+	require.True(t, ok)
+	number := func(v interface{}) float64 {
+		switch n := v.(type) {
+		case int:
+			return float64(n)
+		case float64:
+			return n
+		}
+
+		return -1
+	}
+	bottom, height, cut := number(result["bottom"]), number(result["height"]), number(result["cut"])
+
+	assert.Greater(t, height, 0.0)
+	assert.LessOrEqual(t, bottom, height, "the last link lies inside the viewport after scrolling the menu")
+	// A programmatic scroll also moves a container the user cannot scroll, so
+	// the menu itself must be the scroll container.
+	assert.Equal(t, "auto", result["overflowY"], "the menu scrolls by itself")
+	assert.Equal(t, true, result["overflows"], "the links do not fit the menu, so it has to scroll")
+	assert.LessOrEqual(t, cut, 1.0, "the long label breaks inside its link")
+}
