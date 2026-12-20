@@ -419,19 +419,14 @@ func runDirectoryView(
 
 	for entry, err := range r.SearchPagedIter(ctx, req, directoryPageSize) {
 		if err != nil {
-			if len(vm.Rows) == 0 && !vm.Incomplete {
-				if endsViewRead(&vm, err) {
-					break
-				}
-
-				return vm, fmt.Errorf("view %s: %w", view.ID, err)
+			done, failure := applyViewError(ctx, &vm, err)
+			if failure != nil {
+				return vm, fmt.Errorf("view %s: %w", view.ID, failure)
 			}
 
-			if readIsGone(ctx, err) {
-				return vm, fmt.Errorf("view %s: %w", view.ID, err)
+			if done {
+				break
 			}
-
-			vm.Incomplete = true
 
 			continue
 		}
@@ -451,16 +446,43 @@ func runDirectoryView(
 		})
 	}
 
-	sort.SliceStable(vm.Rows, func(i, j int) bool {
-		a, b := vm.Rows[i], vm.Rows[j]
+	sortViewRows(vm.Rows)
+
+	return vm, nil
+}
+
+// sortViewRows orders rows by label, ignoring case, then by DN.
+func sortViewRows(rows []templates.DirectoryViewRow) {
+	sort.SliceStable(rows, func(i, j int) bool {
+		a, b := rows[i], rows[j]
 		if la, lb := strings.ToLower(a.Label), strings.ToLower(b.Label); la != lb {
 			return la < lb
 		}
 
 		return a.DN < b.DN
 	})
+}
 
-	return vm, nil
+// applyViewError applies an error the iterator yielded. It reports whether the
+// read ends, and the error that fails it, if any. Before the first entry the
+// error is the read's own; later it only marks the view incomplete, unless the
+// read is gone.
+func applyViewError(ctx context.Context, vm *templates.DirectoryViewVM, err error) (bool, error) {
+	if len(vm.Rows) == 0 && !vm.Incomplete {
+		if endsViewRead(vm, err) {
+			return true, nil
+		}
+
+		return true, err
+	}
+
+	if readIsGone(ctx, err) {
+		return true, err
+	}
+
+	vm.Incomplete = true
+
+	return false, nil
 }
 
 // readIsGone reports an error that ends the read whatever came before: the
