@@ -61,9 +61,19 @@ type DirectoryView struct {
 	Columns []templates.DirectoryViewColumn
 }
 
-// directoryViewFile is the YAML document: the list under directory_views.
+// directoryViewFile is the YAML document: the list under directory_views and
+// the map of attribute labels.
 type directoryViewFile struct {
-	Views []directoryViewConfig `yaml:"directory_views"`
+	Views           []directoryViewConfig `yaml:"directory_views"`
+	AttributeLabels map[string]string     `yaml:"attribute_labels"`
+}
+
+// directoryConfig is the checked content of the file.
+type directoryConfig struct {
+	Views []DirectoryView
+	// AttributeLabels maps a lower-case attribute name to the label the entry
+	// view shows for it.
+	AttributeLabels map[string]string
 }
 
 // directoryViewConfig is one entry as written in the file. The strict decoder
@@ -144,33 +154,36 @@ func (e *directoryViewError) Error() string {
 	return fmt.Sprintf("%s, field %s: %s", e.Entry, e.Field, e.Why)
 }
 
-// loadDirectoryViews reads and checks the file at path. baseDN is the
-// directory base every view must lie in. An empty path means no views.
-func loadDirectoryViews(path, baseDN string) ([]DirectoryView, error) {
+// loadDirectoryConfig reads and checks the file at path. baseDN is the
+// directory base every view must lie in. An empty path means no views and no
+// labels.
+func loadDirectoryConfig(path, baseDN string) (directoryConfig, error) {
 	if path == "" {
-		return nil, nil
+		return directoryConfig{}, nil
 	}
 
 	raw, err := os.ReadFile(path) // #nosec G304 -- path is operator configuration
 	if err != nil {
-		return nil, fmt.Errorf("directory views file: %w", err)
+		return directoryConfig{}, fmt.Errorf("directory views file: %w", err)
 	}
 
-	views, err := parseDirectoryViews(raw, baseDN)
+	cfg, err := parseDirectoryConfig(raw, baseDN)
 	if err != nil {
-		return nil, fmt.Errorf("directory views file %s: %w", path, err)
+		return directoryConfig{}, fmt.Errorf("directory views file %s: %w", path, err)
 	}
 
-	return views, nil
+	return cfg, nil
 }
 
-func parseDirectoryViews(raw []byte, baseDN string) ([]DirectoryView, error) {
+// parseDirectoryConfig checks a document. A file may hold views, attribute
+// labels or both.
+func parseDirectoryConfig(raw []byte, baseDN string) (directoryConfig, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(raw))
 	dec.KnownFields(true)
 
 	var file directoryViewFile
 	if err := dec.Decode(&file); err != nil {
-		return nil, fmt.Errorf("not a valid directory_views document: %w", err)
+		return directoryConfig{}, fmt.Errorf("not a valid directory_views document: %w", err)
 	}
 
 	// The file is one document; a second one would escape the checks above.
@@ -180,23 +193,38 @@ func parseDirectoryViews(raw []byte, baseDN string) ([]DirectoryView, error) {
 			err = errors.New("a second YAML document follows; the file holds one")
 		}
 
-		return nil, fmt.Errorf("not a valid directory_views document: %w", err)
+		return directoryConfig{}, fmt.Errorf("not a valid directory_views document: %w", err)
 	}
 
-	if len(file.Views) == 0 {
-		return nil, &directoryViewError{Entry: "the file", Field: "directory_views", Why: "lists no view"}
+	if len(file.Views) == 0 && len(file.AttributeLabels) == 0 {
+		return directoryConfig{}, &directoryViewError{Entry: "the file", Field: "directory_views", Why: "lists no view and no attribute label"}
 	}
 
-	if len(file.Views) > directoryViewsMax {
-		why := fmt.Sprintf("lists %d views, at most %d are allowed", len(file.Views), directoryViewsMax)
+	labels, err := checkAttributeLabels(file.AttributeLabels)
+	if err != nil {
+		return directoryConfig{}, err
+	}
+
+	views, err := checkDirectoryViews(file.Views, baseDN)
+	if err != nil {
+		return directoryConfig{}, err
+	}
+
+	return directoryConfig{Views: views, AttributeLabels: labels}, nil
+}
+
+// checkDirectoryViews checks the list under directory_views.
+func checkDirectoryViews(list []directoryViewConfig, baseDN string) ([]DirectoryView, error) {
+	if len(list) > directoryViewsMax {
+		why := fmt.Sprintf("lists %d views, at most %d are allowed", len(list), directoryViewsMax)
 
 		return nil, &directoryViewError{Entry: "the file", Field: "directory_views", Why: why}
 	}
 
 	seen := map[string]bool{}
-	out := make([]DirectoryView, 0, len(file.Views))
+	out := make([]DirectoryView, 0, len(list))
 
-	for i, cfg := range file.Views {
+	for i, cfg := range list {
 		entry := "entry " + strconv.Itoa(i+1)
 		if cfg.ID != "" {
 			entry += " (id " + strconv.Quote(cfg.ID) + ")"

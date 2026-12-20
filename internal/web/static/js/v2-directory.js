@@ -199,6 +199,8 @@
     fetchHTML(entryURL + "?dn=" + encodeURIComponent(dn))
       .then(function (html) {
         if (token !== selectToken) return;
+        // A count for the entry that is going away must not reach the status line.
+        clearTimeout(filterTimer);
         replaceChildren(panel, parse(html, false).childNodes);
         // The attribute list is long: announce only which entry is shown.
         setStatus("Showing the attributes of " + item.getAttribute("aria-label") + ".");
@@ -210,6 +212,7 @@
         p.className = "dir-note";
         p.setAttribute("data-dir-state", "error");
         p.textContent = "The entry could not be loaded (" + err.message + ").";
+        clearTimeout(filterTimer);
         replaceChildren(panel, [p]);
         // The panel is no live region and focus stays in the tree.
         setStatus(p.textContent);
@@ -449,6 +452,73 @@
       form.requestSubmit();
     });
   }
+
+  // Sort and filter of the attribute list. Both work on the rows the server
+  // rendered: the sort orders them by the text of data-attr-sort (the shown
+  // name, lower case) and keeps the order of equal names; the filter hides the
+  // rows whose name or label does not contain the text. The status line gets
+  // the count after a short pause, not after every key.
+  root.setAttribute("data-attrs-ready", "");
+
+  var filterTimer = 0;
+
+  function attrRows(table) {
+    return Array.prototype.slice.call(table.querySelectorAll("tbody > tr"));
+  }
+
+  function announceAttrs(text) {
+    setStatus(text);
+  }
+
+  function applyFilter(tools) {
+    var scope = tools.parentNode;
+    var table = scope.querySelector("[data-attrs-table]");
+    var none = scope.querySelector("[data-attrs-none]");
+    var text = tools.querySelector("[data-attrs-filter]").value.trim().toLowerCase();
+    var rows = attrRows(table);
+    var shownCount = 0;
+    rows.forEach(function (row) {
+      var match = text === "" || row.querySelector("th").textContent.toLowerCase().indexOf(text) >= 0;
+      row.hidden = !match;
+      if (match) shownCount++;
+    });
+    none.hidden = shownCount > 0;
+    announceAttrs(text === "" ? "All " + rows.length + " attributes shown." : shownCount + " of " + rows.length + " attributes shown.");
+  }
+
+  panel.addEventListener("input", function (e) {
+    var input = e.target.closest && e.target.closest("[data-attrs-filter]");
+    if (!input) return;
+    var tools = input.closest("[data-attrs-tools]");
+    clearTimeout(filterTimer);
+    filterTimer = setTimeout(function () {
+      // The panel may have shown another entry since the key.
+      if (!panel.contains(tools)) return;
+      applyFilter(tools);
+    }, 250);
+  });
+
+  panel.addEventListener("click", function (e) {
+    var button = e.target.closest && e.target.closest("[data-attrs-sort]");
+    if (!button) return;
+    var table = button.closest("[data-attrs-tools]").parentNode.querySelector("[data-attrs-table]");
+    var descending = button.getAttribute("data-sorted") !== "desc";
+    var rows = attrRows(table);
+    // Array.prototype.sort is stable, so equal names keep their order.
+    rows.sort(function (a, b) {
+      var x = a.getAttribute("data-attr-sort");
+      var y = b.getAttribute("data-attr-sort");
+      var order = x < y ? -1 : x > y ? 1 : 0;
+      return descending ? -order : order;
+    });
+    var body = table.querySelector("tbody");
+    rows.forEach(function (row) {
+      body.appendChild(row);
+    });
+    button.setAttribute("data-sorted", descending ? "desc" : "asc");
+    button.textContent = descending ? "Sort by name: Z to A" : "Sort by name: A to Z";
+    announceAttrs("Attributes sorted by name, " + (descending ? "Z to A" : "A to Z") + ".");
+  });
 
   // A deep link shows its entry in the panel; mark the base item when that
   // entry is the base so the tree and the panel agree.

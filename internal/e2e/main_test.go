@@ -157,6 +157,10 @@ directory_views:
       - cn
       - attribute: description
         label: Notes
+
+attribute_labels:
+  serialNumber: Article number
+  description: Remarks
 `
 
 // TestMain boots the e2e harness:

@@ -47,6 +47,19 @@ directory_views:
         label: E-mail
 `
 
+// parseDirectoryViews and loadDirectoryViews give the views of a file.
+func parseDirectoryViews(raw []byte, baseDN string) ([]DirectoryView, error) {
+	cfg, err := parseDirectoryConfig(raw, baseDN)
+
+	return cfg.Views, err
+}
+
+func loadDirectoryViews(path, baseDN string) ([]DirectoryView, error) {
+	cfg, err := loadDirectoryConfig(path, baseDN)
+
+	return cfg.Views, err
+}
+
 func TestDirectoryViews_ParseTheFileOfTheIssue(t *testing.T) {
 	views, err := parseDirectoryViews([]byte(issueExample), viewsBase)
 	require.NoError(t, err)

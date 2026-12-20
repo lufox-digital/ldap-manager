@@ -282,13 +282,14 @@ The font and icon sources and their licences are listed in
 
 ### Directory views
 
-| Setting              | Environment Variable        | CLI Flag                 | Default | Description                           |
-| -------------------- | --------------------------- | ------------------------ | ------- | ------------------------------------- |
-| Directory views file | `LDAP_DIRECTORY_VIEWS_FILE` | `--directory-views-file` | empty   | YAML file with navigation entries     |
+| Setting              | Environment Variable        | CLI Flag                 | Default | Description                                     |
+| -------------------- | --------------------------- | ------------------------ | ------- | ----------------------------------------------- |
+| Directory views file | `LDAP_DIRECTORY_VIEWS_FILE` | `--directory-views-file` | empty   | YAML file: navigation entries, attribute labels |
 
-Without the setting there are no navigation entries. The file format is described in the
-[directory browser guide](directory-browser.md#navigation-entries). A file that does not pass the checks stops the
-server at startup, with a message that names the entry and the field.
+Without the setting there are no navigation entries and no attribute labels. The file format is described in the
+[directory browser guide](directory-browser.md#navigation-entries) and
+[Attribute labels](directory-browser.md#attribute-labels). A file that does not pass the checks stops the server at
+startup, with a message that names the entry and the field.
 
 ## Configuration Examples
 
