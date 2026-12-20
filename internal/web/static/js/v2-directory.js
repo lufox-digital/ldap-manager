@@ -12,7 +12,10 @@
  * entry shown; the attribute list itself is not a live region. The search form
  * (shown only when this script runs) searches below the selected entry; the
  * summary of the answer goes to the status line, and the matches are links to
- * /directory?dn=<DN>.
+ * /directory?dn=<DN>. The copy buttons of the attribute view (the DN and each
+ * text value) are shown only where the clipboard can be written; a click copies
+ * the text next to the button, the button says "Copied" and the status line
+ * names what was copied.
  *
  * CSP-clean: external file, no inline script, no innerHTML. The fragments are
  * parsed with DOMParser and their nodes imported.
@@ -26,6 +29,16 @@
   var tree = root.querySelector('[role="tree"]');
   var panel = root.querySelector("[data-directory-entry]");
   var status = root.querySelector("[data-directory-status]");
+  var statusTimer = 0;
+  var statusEpoch = 0;
+
+  // Every write to the status line goes through here, so a copy announcement
+  // still waiting for its turn cannot overwrite a newer message.
+  function setStatus(text) {
+    statusEpoch++;
+    clearTimeout(statusTimer);
+    if (status) status.textContent = text;
+  }
   var childrenURL = root.getAttribute("data-children-url");
   var entryURL = root.getAttribute("data-entry-url");
   var searchURL = root.getAttribute("data-search-url");
@@ -120,7 +133,7 @@
   // status line, or a screen reader user hears only "expanded".
   function announceNote(group) {
     var n = group.querySelector(":scope > .dir-note");
-    if (n && status) status.textContent = n.textContent;
+    if (n) setStatus(n.textContent);
   }
 
   function open(item) {
@@ -188,7 +201,7 @@
         if (token !== selectToken) return;
         replaceChildren(panel, parse(html, false).childNodes);
         // The attribute list is long: announce only which entry is shown.
-        if (status) status.textContent = "Showing the attributes of " + item.getAttribute("aria-label") + ".";
+        setStatus("Showing the attributes of " + item.getAttribute("aria-label") + ".");
         window.history.replaceState(null, "", "/directory?dn=" + encodeURIComponent(dn));
       })
       .catch(function (err) {
@@ -199,7 +212,7 @@
         p.textContent = "The entry could not be loaded (" + err.message + ").";
         replaceChildren(panel, [p]);
         // The panel is no live region and focus stays in the tree.
-        if (status) status.textContent = p.textContent;
+        setStatus(p.textContent);
       });
   }
 
@@ -261,6 +274,76 @@
     if (handled) e.preventDefault();
   });
 
+  // Copy buttons: the server renders them hidden, so a browser with an older
+  // script or stylesheet shows none; this script shows them once the page can
+  // write to the clipboard, also in panels loaded later.
+  // The text to copy is the JSON string in data-copy-value, which keeps line
+  // breaks exactly as the directory sent them.
+  if (navigator.clipboard && window.isSecureContext) {
+    // A message set twice in a row is announced twice: clear, then set.
+    var announce = function (text) {
+      if (!status) return;
+      setStatus("");
+      statusTimer = setTimeout(function () {
+        status.textContent = text;
+      }, 50);
+    };
+    var showCopy = function (button, what, state) {
+      clearTimeout(button.copyTimer);
+      button.removeAttribute("data-copied");
+      button.removeAttribute("data-failed");
+      if (state === "copied") {
+        button.textContent = "Copied";
+        button.setAttribute("aria-label", "Copied " + what);
+        button.setAttribute("data-copied", "true");
+      } else if (state === "failed") {
+        button.textContent = "Copy failed: copy by hand";
+        // The name starts with the visible text (WCAG 2.5.3 Label in Name).
+        button.setAttribute("aria-label", "Copy failed: copy by hand. Select the text of " + what + " and copy it by hand.");
+        button.setAttribute("data-failed", "true");
+      } else {
+        button.textContent = "Copy";
+        button.setAttribute("aria-label", "Copy " + what);
+        return;
+      }
+      button.copyTimer = setTimeout(function () {
+        showCopy(button, what, "idle");
+      }, state === "failed" ? 4000 : 2000);
+    };
+    var revealCopy = function () {
+      var hiddenButtons = panel.querySelectorAll("[data-copy][hidden]");
+      for (var b = 0; b < hiddenButtons.length; b++) hiddenButtons[b].removeAttribute("hidden");
+    };
+    revealCopy();
+    new MutationObserver(revealCopy).observe(panel, { childList: true, subtree: true });
+    root.setAttribute("data-copy-ready", "");
+    panel.addEventListener("click", function (e) {
+      var button = e.target.closest && e.target.closest("[data-copy]");
+      if (!button) return;
+      var what = button.getAttribute("data-copy-what");
+      var text;
+      try {
+        text = JSON.parse(button.getAttribute("data-copy-value"));
+      } catch (err) {
+        text = null;
+      }
+      // A copy result is announced only if nothing else wrote the status line
+      // since the click.
+      var epoch = statusEpoch;
+      var fail = function () {
+        showCopy(button, what, "failed");
+        if (epoch !== statusEpoch) return;
+        announce("Could not copy " + what + ". Select the text and copy it by hand.");
+      };
+      if (typeof text !== "string") return fail();
+      navigator.clipboard.writeText(text).then(function () {
+        showCopy(button, what, "copied");
+        if (epoch !== statusEpoch) return;
+        announce("Copied " + what + ".");
+      }, fail);
+    });
+  }
+
   if (form && results && searchURL) {
     form.hidden = false;
     form.addEventListener("submit", function (e) {
@@ -268,18 +351,18 @@
       var text = form.querySelector('[name="q"]').value.trim();
       var length = Array.from(text).length;
       if (length < 2 || length > 64) {
-        if (status) status.textContent = "Enter 2 to 64 characters to search.";
+        setStatus("Enter 2 to 64 characters to search.");
         return;
       }
       var dn = form.querySelector("[data-directory-search-dn]").value;
       var token = ++searchToken;
-      if (status) status.textContent = "Searching.";
+      setStatus("Searching.");
       fetchHTML(searchURL + "?dn=" + encodeURIComponent(dn) + "&q=" + encodeURIComponent(text))
         .then(function (html) {
           if (token !== searchToken) return;
           replaceChildren(results, parse(html, false).childNodes);
           var summary = results.querySelector("[data-dir-summary]");
-          if (status && summary) status.textContent = summary.textContent;
+          if (summary) setStatus(summary.textContent);
           results.focus();
         })
         .catch(function (err) {
@@ -289,7 +372,7 @@
           p.setAttribute("data-dir-state", "error");
           p.textContent = "The search could not be run (" + err.message + ").";
           replaceChildren(results, [p]);
-          if (status) status.textContent = p.textContent;
+          setStatus(p.textContent);
         });
     });
   }
@@ -326,14 +409,14 @@
       if (kind === "save") {
         var textLength = Array.from(text).length;
         if (textLength < 2 || textLength > 64) {
-          if (status) status.textContent = "Enter 2 to 64 characters in the search box to save it.";
+          setStatus("Enter 2 to 64 characters in the search box to save it.");
           return;
         }
         // The browser counts UTF-16 units; the server counts code points.
         var nameField = f.querySelector('[name="name"]');
         var nameLength = Array.from(nameField.value.trim()).length;
         if (nameLength < 1 || nameLength > Number(nameField.getAttribute("data-name-max"))) {
-          if (status) status.textContent = "Give the search a name of 1 to " + nameField.getAttribute("data-name-max") + " characters.";
+          setStatus("Give the search a name of 1 to " + nameField.getAttribute("data-name-max") + " characters.");
           return;
         }
         f.querySelector("[data-directory-saved-dn]").value = form.querySelector("[data-directory-search-dn]").value;
@@ -346,7 +429,7 @@
         .then(function (html) {
           setBusy(false);
           showSaved(html);
-          if (status) status.textContent = done;
+          setStatus(done);
           focusName();
         })
         .catch(function (err) {
@@ -354,7 +437,7 @@
           if (err.message === "signed out") return;
           var again = f.querySelector('button[type="submit"]');
           if (again && again.isConnected) again.focus();
-          if (status) status.textContent = err.fromServer ? err.message : "The saved searches could not be changed (" + err.message + ").";
+          setStatus(err.fromServer ? err.message : "The saved searches could not be changed (" + err.message + ").");
         });
     });
 

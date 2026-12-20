@@ -1,7 +1,10 @@
 // internal/web/templates/directory.templ
 package templates
 
-import "strconv"
+import (
+	"encoding/json"
+	"strconv"
+)
 
 // DirectoryNode is one entry of the tree. Level is its depth below the base
 // (1 for the base itself), Kind picks the icon, and Expandable is false only
@@ -33,6 +36,28 @@ type DirectoryValue struct {
 	Binary bool
 	Size   int
 	Hidden bool
+}
+
+// copyValue is the text a copy button puts on the clipboard, as a JSON
+// string: an attribute value keeps a carriage return that the HTML parser
+// would turn into a line feed in text.
+func copyValue(text string) string {
+	raw, err := json.Marshal(text)
+	if err != nil {
+		return "null"
+	}
+
+	return string(raw)
+}
+
+// copyWhat names one value for the copy button: the attribute, and the
+// position of the value where the attribute has several.
+func copyWhat(attr DirectoryAttribute, i int) string {
+	if len(attr.Values) > 1 {
+		return "value " + strconv.Itoa(i+1) + " of " + attr.Name
+	}
+
+	return "value of " + attr.Name
 }
 
 // DirectoryAttribute is one attribute of an entry.
@@ -270,7 +295,10 @@ templ DirectorySearchResults(vm DirectorySearchVM) {
 templ DirectoryEntry(vm DirectoryEntryVM) {
 	<div class="dir-entry" data-dir-dn={ vm.DN }>
 		<h2 class="dir-entry__title">{ vm.Label }</h2>
-		<p class="dir-entry__dn"><code>{ vm.DN }</code></p>
+		<p class="dir-entry__dn">
+			<code>{ vm.DN }</code>
+			<button type="button" class="dir-copy" hidden data-copy data-copy-what="the DN" data-copy-value={ copyValue(vm.DN) } aria-label="Copy the DN">Copy</button>
+		</p>
 		if vm.Unreadable {
 			<p class="dir-note" data-dir-state="unreadable">This entry does not exist, or your account may not read it. The directory does not tell the two apart.</p>
 		} else {
@@ -296,14 +324,15 @@ templ DirectoryEntry(vm DirectoryEntryVM) {
 						<tr>
 							<th scope="row" class="dir-attrs__name">{ attr.Name }</th>
 							<td>
-								for _, v := range attr.Values {
+								for i, v := range attr.Values {
 									<div class="dir-value">
 										if v.Hidden {
 											<em class="dir-value__note">hidden: sensitive attribute</em>
 										} else if v.Binary {
 											<em class="dir-value__note">{ "binary, " + strconv.Itoa(v.Size) + " bytes" }</em>
 										} else {
-											{ v.Text }
+											<span class="dir-value__text">{ v.Text }</span>
+											<button type="button" class="dir-copy" hidden data-copy data-copy-what={ copyWhat(attr, i) } data-copy-value={ copyValue(v.Text) } aria-label={ "Copy " + copyWhat(attr, i) }>Copy</button>
 										}
 									</div>
 								}
