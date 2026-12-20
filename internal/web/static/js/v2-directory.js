@@ -257,7 +257,8 @@
         button.setAttribute("data-copied", "true");
       } else if (state === "failed") {
         button.textContent = "Copy failed: copy by hand";
-        button.setAttribute("aria-label", "Copy of " + what + " failed: select the text and copy it by hand");
+        // The name starts with the visible text (WCAG 2.5.3 Label in Name).
+        button.setAttribute("aria-label", "Copy failed: copy by hand. Select the text of " + what + " and copy it by hand.");
         button.setAttribute("data-failed", "true");
       } else {
         button.textContent = "Copy";

@@ -88,7 +88,7 @@ func TestDirectory_CopyFailureIsVisible(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, description.Click())
 
-	_, err = page.WaitForFunction("() => { const b = document.querySelector(\"[data-copy-what='value of description']\"); return b.textContent === 'Copy failed: copy by hand' && !b.hasAttribute('data-copied') && b.hasAttribute('data-failed') && b.getAttribute('aria-label').startsWith('Copy of value of description failed'); }", nil)
+	_, err = page.WaitForFunction("() => { const b = document.querySelector(\"[data-copy-what='value of description']\"); return b.textContent === 'Copy failed: copy by hand' && !b.hasAttribute('data-copied') && b.hasAttribute('data-failed') && b.getAttribute('aria-label').startsWith(b.textContent); }", nil)
 	require.NoError(t, err, "the button shows the failure, not Copied")
 	statusHas("Could not copy value of description.")
 
@@ -138,7 +138,9 @@ Line 2</span>` +
 	require.NoError(t, root.Focus())
 	require.NoError(t, page.Keyboard().Press("Enter"))
 
-	button := page.Locator("[data-copy-what='value of description']")
+	// Only the routed entry's button: a panel opened earlier may hold a button
+	// with the same text, which would copy another value.
+	button := page.Locator(".dir-entry[data-dir-dn='x'] [data-copy-what='value of description']")
 	require.NoError(t, button.WaitFor())
 	require.NoError(t, button.Click())
 	statusHas("Copied value of description.")
