@@ -163,6 +163,9 @@ type DirectoryViewVM struct {
 	Truncated  bool
 	Unreadable bool
 	Cap        int
+	// Skipped counts matching entries whose values could not be read and that
+	// are left out.
+	Skipped int
 }
 
 // DirectoryViewPage renders one directory view as a table.
@@ -180,9 +183,11 @@ templ DirectoryViewPage(vm DirectoryViewVM, palettePinned []PinnedEntry) {
 			<div data-directory-view>
 				if vm.Unreadable {
 					<p class="dir-note" data-dir-state="unreadable">This entry does not exist, or your account may not read it. The directory does not tell the two apart.</p>
+				} else if len(vm.Rows) == 0 && vm.Truncated {
+					<p class="dir-note" data-dir-state="limited">The directory stopped the search for this view at a limit before it listed an entry. Entries may match: a narrower filter can find them.</p>
 				} else if len(vm.Rows) == 0 {
 					<p class="dir-note" data-dir-state="empty">No entries match this view.</p>
-				} else {
+				} else if len(vm.Rows) > 0 {
 					<table class="list-table dir-attrs dir-view">
 						<caption class="sr-only">{ vm.Label }</caption>
 						<thead>
@@ -214,6 +219,9 @@ templ DirectoryViewPage(vm DirectoryViewVM, palettePinned []PinnedEntry) {
 					if vm.Truncated {
 						<p class="dir-note" data-dir-state="truncated">{ "More entries match this view than the table shows. It lists " + strconv.Itoa(len(vm.Rows)) + " of them, chosen by the directory and sorted by name. A narrower filter shows the rest." }</p>
 					}
+				}
+				if vm.Skipped > 0 {
+					<p class="dir-note" data-dir-state="skipped">{ strconv.Itoa(vm.Skipped) + " matching entries could not be read completely and are not listed." }</p>
 				}
 			</div>
 			@paletteV2WithPinned(palettePinned)

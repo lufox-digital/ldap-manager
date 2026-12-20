@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"errors"
+	"iter"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -319,12 +320,25 @@ func TestDirectoryView_StopsAtTheCap(t *testing.T) {
 
 func TestDirectoryView_ServerLimitUnreadableAndEmpty(t *testing.T) {
 	f := newFakeDirectory()
-	f.children[dirOU] = viewMatches(2)
+	f.children[dirOU] = viewMatches(directoryPageSize + 2)
 	f.errs[dirOU] = &goldap.Error{ResultCode: goldap.LDAPResultSizeLimitExceeded}
 	app, cookies := viewApp(t, f, printersView)
 
 	_, body := dirGet(t, app, cookies, "/directory/views/printers", nil)
-	has(t, body, "It lists 2 of them, chosen by the directory and sorted by name.")
+	has(t, body, "It lists 100 of them, chosen by the directory and sorted by name.")
+
+	// The iterator drops the page the server stopped on: a stop on the first
+	// page leaves no row, and that is not "no entries match".
+	f = newFakeDirectory()
+	f.children[dirOU] = viewMatches(2)
+	f.errs[dirOU] = &goldap.Error{ResultCode: goldap.LDAPResultSizeLimitExceeded}
+	app, cookies = viewApp(t, f, printersView)
+
+	_, body = dirGet(t, app, cookies, "/directory/views/printers", nil)
+	has(t, body, `data-dir-state="limited"`)
+	has(t, body, "stopped the search for this view at a limit")
+	lacks(t, body, "No entries match this view")
+	lacks(t, body, "<table")
 
 	f = newFakeDirectory()
 	f.errs[dirOU] = &goldap.Error{ResultCode: goldap.LDAPResultNoSuchObject}
@@ -339,6 +353,114 @@ func TestDirectoryView_ServerLimitUnreadableAndEmpty(t *testing.T) {
 
 	_, body = dirGet(t, app, cookies, "/directory/views/printers", nil)
 	has(t, body, `data-dir-state="empty"`)
+}
+
+// On Active Directory a column that is multi-valued by nature is asked for
+// with its first range only; elsewhere, and for other columns, it is not.
+func TestDirectoryView_AsksForTheFirstRangeOnActiveDirectory(t *testing.T) {
+	view := printersView
+	view.Columns = []templates.DirectoryViewColumn{{Attribute: "cn", Label: "n"}, {Attribute: "Member", Label: "m"}, {Attribute: "userPassword", Label: "p"}}
+
+	for _, ad := range []bool{true, false} {
+		f := newFakeDirectory()
+		app, cookies := viewApp(t, f, view)
+		app.ldapConfig.IsActiveDirectory = ad
+
+		status, _ := dirGet(t, app, cookies, "/directory/views/printers", nil)
+		require.Equal(t, http.StatusOK, status)
+
+		want := []string{"objectClass", "cn", "Member"}
+		if ad {
+			want = []string{"objectClass", "cn", "Member;range=0-" + itoa(directoryViewCellCap)}
+		}
+
+		assert.Equal(t, want, f.asked()[0].Attributes, "active directory: %v", ad)
+	}
+}
+
+// A first range matches its column by name and shows the cut as "more".
+func TestDirectoryView_RangedValuesShowMore(t *testing.T) {
+	entry := dirEntry("cn=g,"+dirOU, map[string][]string{"objectClass": {"group"}})
+	members := []string{"cn=1", "cn=2", "cn=3", "cn=4", "cn=5", "cn=6"}
+	entry.Attributes = append(entry.Attributes, goldap.NewEntryAttribute("member;range=0-5", members))
+
+	cells := directoryViewCells(entry, []templates.DirectoryViewColumn{{Attribute: "member", Label: "m"}})
+	assert.Equal(t, []string{"cn=1", "cn=2", "cn=3", "cn=4", "cn=5", "more"}, cells[0])
+
+	last := dirEntry("cn=g,"+dirOU, map[string][]string{"objectClass": {"group"}})
+	last.Attributes = append(last.Attributes, goldap.NewEntryAttribute("member;range=0-*", members[:2]))
+
+	cells = directoryViewCells(last, []templates.DirectoryViewColumn{{Attribute: "member", Label: "m"}})
+	assert.Equal(t, []string{"cn=1", "cn=2"}, cells[0], "the last range is complete")
+
+	short := dirEntry("cn=g,"+dirOU, map[string][]string{"objectClass": {"group"}})
+	short.Attributes = append(short.Attributes, goldap.NewEntryAttribute("member;range=0-199", members[:2]))
+
+	cells = directoryViewCells(short, []templates.DirectoryViewColumn{{Attribute: "member", Label: "m"}})
+	assert.Equal(t, []string{"cn=1", "cn=2", "more"}, cells[0])
+}
+
+// scriptedReader yields what it is given, as the library's paged iterator does
+// when the follow-up of one entry's ranges fails and the search goes on.
+type scriptedReader struct {
+	*fakeDirectory
+	steps []scriptStep
+}
+
+type scriptStep struct {
+	entry *goldap.Entry
+	err   error
+}
+
+func (s scriptedReader) SearchPagedIter(context.Context, *goldap.SearchRequest, uint32) iter.Seq2[*goldap.Entry, error] {
+	return func(yield func(*goldap.Entry, error) bool) {
+		for _, step := range s.steps {
+			if !yield(step.entry, step.err) {
+				return
+			}
+		}
+	}
+}
+
+// An entry whose follow-up failed is left out and counted while the search
+// goes on; an error with nothing after it is the search's own and fails the
+// read.
+func TestDirectoryView_AFailedRowIsSkippedAndASearchErrorFails(t *testing.T) {
+	rows := viewMatches(3)
+	rowErr := errors.New("ranged retrieval of member on \"cn=m1\": timeout")
+
+	run := func(steps ...scriptStep) (int, string) {
+		f := newFakeDirectory()
+		app, cookies := viewApp(t, f, printersView)
+		app.directoryDial = func(context.Context, string, string) (directoryReader, func(), error) {
+			return scriptedReader{f, steps}, func() {}, nil
+		}
+
+		return dirGet(t, app, cookies, "/directory/views/printers", nil)
+	}
+
+	status, body := run(scriptStep{entry: rows[0]}, scriptStep{err: rowErr}, scriptStep{entry: rows[2]})
+	require.Equal(t, http.StatusOK, status)
+	has(t, body, "cn=m0")
+	has(t, body, "cn=m2")
+	lacks(t, body, "cn=m1")
+	has(t, body, `data-dir-state="skipped"`)
+	has(t, body, "1 matching entries could not be read completely")
+
+	status, _ = run(scriptStep{entry: rows[0]}, scriptStep{err: errors.New("connection reset")})
+	assert.Equal(t, http.StatusBadGateway, status, "an error with nothing after it fails the read")
+
+	status, body = run(scriptStep{err: rowErr}, scriptStep{err: rowErr}, scriptStep{err: &goldap.Error{ResultCode: goldap.LDAPResultSizeLimitExceeded}})
+	require.Equal(t, http.StatusOK, status)
+	has(t, body, `data-dir-state="limited"`)
+	has(t, body, `data-dir-state="skipped"`)
+	has(t, body, "2 matching entries")
+	lacks(t, body, "No entries match this view")
+
+	status, body = run(scriptStep{err: rowErr}, scriptStep{err: &goldap.Error{ResultCode: goldap.LDAPResultNoSuchObject}})
+	require.Equal(t, http.StatusOK, status)
+	has(t, body, `data-dir-state="unreadable"`)
+	lacks(t, body, `data-dir-state="skipped"`)
 }
 
 func TestDirectoryView_UnknownIDSessionAndFailures(t *testing.T) {

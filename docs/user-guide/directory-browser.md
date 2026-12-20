@@ -100,6 +100,10 @@ entries match, the directory chooses which 200 are listed, not the name, and a n
 the rest. A cell shows up to five values and counts the rest. The search runs with the signed-in user's own bind, so the
 table shows what that account may read, within 8 seconds.
 
+If the directory stops the search at a limit before it lists any entry, the page says so and that a narrower filter can
+find entries. An entry whose values could not be read completely is left out, and a note counts such entries. On Active
+Directory the `member` column is read as its first range only; a cell with more values ends in "more".
+
 The filter is the operator's own and may be any LDAP filter. The file is trusted; the denylist of secret attributes
 still applies: the file is refused if a filter names one of them (`userPassword`, `unicodePwd` and the others listed
 above) or a column is one, and a secret value is never shown. The filter check reads attribute names by their

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -361,7 +362,7 @@ func (a *App) handleDirectoryView(c fiber.Ctx) error {
 	}
 
 	vm, err := readDirectory(a, c, func(ctx context.Context, r directoryReader) (templates.DirectoryViewVM, error) {
-		return runDirectoryView(ctx, r, view)
+		return runDirectoryView(ctx, r, view, a.ldapConfig.IsActiveDirectory)
 	})
 	if err != nil {
 		return directoryFailure(c, err)
@@ -374,39 +375,63 @@ func (a *App) handleDirectoryView(c fiber.Ctx) error {
 		Render(c.Context(), c.Response().BodyWriter())
 }
 
-// runDirectoryView reads the entries of a view: up to directoryViewCap, with
-// the columns the view names and nothing else but the classes.
-func runDirectoryView(ctx context.Context, r directoryReader, view DirectoryView) (templates.DirectoryViewVM, error) {
-	vm := templates.DirectoryViewVM{
-		ID: view.ID, Label: view.Label, Kind: view.Icon, Base: view.BaseDN, Columns: view.Columns, Cap: directoryViewCap,
-	}
-
+// directoryViewAttrs is the attribute list of a view read: the classes and the
+// columns that are not on the secret list. On Active Directory a column that
+// directoryRangedAttrs names is asked for with its first range only, as for the
+// entry read: otherwise the library fetches every range of every row before it
+// yields the row, and a view over large groups runs into the deadline.
+func directoryViewAttrs(columns []templates.DirectoryViewColumn, isActiveDirectory bool) []string {
 	attrs := []string{"objectClass"}
 
-	for _, col := range view.Columns {
-		if !isSensitiveAttribute(col.Attribute) {
+	for _, col := range columns {
+		switch {
+		case isSensitiveAttribute(col.Attribute):
+		case isActiveDirectory && slices.ContainsFunc(directoryRangedAttrs, func(n string) bool { return strings.EqualFold(n, col.Attribute) }):
+			attrs = append(attrs, col.Attribute+";range=0-"+strconv.Itoa(directoryViewCellCap))
+		default:
 			attrs = append(attrs, col.Attribute)
 		}
 	}
 
+	return attrs
+}
+
+// runDirectoryView reads the entries of a view: up to directoryViewCap, with
+// the columns the view names and nothing else but the classes.
+//
+// An error the iterator yields and then goes on after is one entry's failed
+// range follow-up: that entry is left out and counted. An error with nothing
+// after it is the search's own and fails the read. The iterator ends after a
+// page error, so a follow-up that fails on the very last entry reads as a
+// search error as well.
+func runDirectoryView(
+	ctx context.Context, r directoryReader, view DirectoryView, isActiveDirectory bool,
+) (templates.DirectoryViewVM, error) {
+	vm := templates.DirectoryViewVM{
+		ID: view.ID, Label: view.Label, Kind: view.Icon, Base: view.BaseDN, Columns: view.Columns, Cap: directoryViewCap,
+	}
+
 	req := goldap.NewSearchRequest(
 		view.BaseDN, goldap.ScopeWholeSubtree, goldap.NeverDerefAliases,
-		0, int(directoryTimeout/time.Second), false, view.Filter, attrs, nil,
+		0, int(directoryTimeout/time.Second), false, view.Filter, directoryViewAttrs(view.Columns, isActiveDirectory), nil,
 	)
 
+	var pending error
+
 	for entry, err := range r.SearchPagedIter(ctx, req, directoryPageSize) {
+		if pending != nil {
+			vm.Skipped++
+			pending = nil
+		}
+
 		if err != nil {
-			switch {
-			case hidden(err):
-				vm.Unreadable = true
-				vm.Rows = nil
-			case resultCode(err) == int(goldap.LDAPResultSizeLimitExceeded):
-				vm.Truncated = true
-			default:
-				return vm, fmt.Errorf("view %s: %w", view.ID, err)
+			if endsViewRead(&vm, err) {
+				break
 			}
 
-			break
+			pending = fmt.Errorf("view %s: %w", view.ID, err)
+
+			continue
 		}
 
 		if len(vm.Rows) >= directoryViewCap {
@@ -424,6 +449,10 @@ func runDirectoryView(ctx context.Context, r directoryReader, view DirectoryView
 		})
 	}
 
+	if pending != nil {
+		return vm, pending
+	}
+
 	sort.SliceStable(vm.Rows, func(i, j int) bool {
 		a, b := vm.Rows[i], vm.Rows[j]
 		if la, lb := strings.ToLower(a.Label), strings.ToLower(b.Label); la != lb {
@@ -434,6 +463,24 @@ func runDirectoryView(ctx context.Context, r directoryReader, view DirectoryView
 	})
 
 	return vm, nil
+}
+
+// endsViewRead records an error that ends the read as a state of the view: an
+// entry the bind cannot see, or a size limit of the server. It reports false
+// for any other error.
+func endsViewRead(vm *templates.DirectoryViewVM, err error) bool {
+	switch {
+	case hidden(err):
+		vm.Unreadable = true
+		vm.Rows = nil
+		vm.Skipped = 0
+	case resultCode(err) == int(goldap.LDAPResultSizeLimitExceeded):
+		vm.Truncated = true
+	default:
+		return false
+	}
+
+	return true
 }
 
 // directoryViewCells lists the display values of each column of an entry. A
@@ -447,8 +494,8 @@ func directoryViewCells(entry *goldap.Entry, columns []templates.DirectoryViewCo
 		}
 
 		for _, attr := range entry.Attributes {
-			if strings.EqualFold(attr.Name, col.Attribute) {
-				cells[i] = append(cells[i], directoryViewValues(attr.ByteValues)...)
+			if name, partial := rangedName(attr.Name); strings.EqualFold(name, col.Attribute) {
+				cells[i] = append(cells[i], directoryViewValues(attr.ByteValues, partial)...)
 			}
 		}
 	}
@@ -457,12 +504,16 @@ func directoryViewCells(entry *goldap.Entry, columns []templates.DirectoryViewCo
 }
 
 // directoryViewValues lists the first directoryViewCellCap values of one
-// attribute for display and counts the rest.
-func directoryViewValues(values [][]byte) []string {
+// attribute for display and counts the rest. A partial attribute (the server
+// returned a first range only) has more values than it holds, so the rest is
+// "more" without a count.
+func directoryViewValues(values [][]byte, partial bool) []string {
 	out := make([]string, 0, min(len(values), directoryViewCellCap+1))
 
 	for j, raw := range values {
 		switch {
+		case j >= directoryViewCellCap && partial:
+			return append(out, "more")
 		case j >= directoryViewCellCap:
 			return append(out, "+"+strconv.Itoa(len(values)-directoryViewCellCap)+" more")
 		case isDisplayText(raw):
@@ -470,6 +521,10 @@ func directoryViewValues(values [][]byte) []string {
 		default:
 			out = append(out, "binary, "+strconv.Itoa(len(raw))+" bytes")
 		}
+	}
+
+	if partial && len(values) <= directoryViewCellCap {
+		out = append(out, "more")
 	}
 
 	return out
