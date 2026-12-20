@@ -42,6 +42,8 @@
   var searchURL = root.getAttribute("data-search-url");
   var form = root.querySelector("[data-directory-search]");
   var results = root.querySelector("[data-directory-results]");
+  var saved = root.querySelector("[data-directory-saved]");
+  var savedURL = root.getAttribute("data-saved-url");
   var selected = null;
   var selectToken = 0;
   var searchToken = 0;
@@ -102,15 +104,26 @@
     for (var i = 0; i < nodes.length; i++) target.appendChild(document.importNode(nodes[i], true));
   }
 
-  function fetchHTML(url) {
-    return fetch(url, { credentials: "same-origin", headers: { Accept: "text/html" } }).then(function (res) {
+  function fetchHTML(url, init) {
+    // Accept names no HTML: a refusal then comes back as its plain-text message
+    // and not as a whole error page.
+    var opts = { credentials: "same-origin", headers: { Accept: "text/plain, */*;q=0.1" } };
+    if (init) opts.method = init.method, opts.body = init.body;
+    return fetch(url, opts).then(function (res) {
       if (res.redirected) {
         // A lapsed session answers with the sign-in page.
         window.location.assign("/login");
         throw new Error("signed out");
       }
-      if (!res.ok) throw new Error("status " + res.status);
-      return res.text();
+      if (res.ok) return res.text();
+      // The server's own message, where it sent one; else the status code.
+      var type = res.headers.get("Content-Type") || "";
+      return (type.indexOf("text/plain") === 0 ? res.text() : Promise.resolve("")).then(function (text) {
+        text = text.trim();
+        var e = new Error(text && text.length <= 300 ? text : "status " + res.status);
+        e.fromServer = e.message !== "status " + res.status;
+        throw e;
+      });
     });
   }
 
@@ -354,6 +367,79 @@
           replaceChildren(results, [p]);
           setStatus(p.textContent);
         });
+    });
+  }
+
+  // Saved searches: shown only when the server keeps them (the list answers
+  // 503 when its store is off). Running one fills the search form and submits it.
+  if (form && saved && savedURL) {
+    var showSaved = function (html) {
+      replaceChildren(saved, parse(html, false).childNodes);
+      saved.hidden = false;
+    };
+    var focusName = function () {
+      var name = saved.querySelector('[name="name"]');
+      if (name) name.focus();
+    };
+    // One change at a time: while a save or delete is on its way the controls
+    // that start another are disabled, so two answers cannot cross and restore
+    // a list that is already out of date.
+    var busy = false;
+    var setBusy = function (on) {
+      busy = on;
+      var controls = saved.querySelectorAll('button[type="submit"], input[name="name"]');
+      for (var c = 0; c < controls.length; c++) controls[c].disabled = on;
+    };
+    fetchHTML(savedURL).then(showSaved).catch(function () {});
+
+    saved.addEventListener("submit", function (e) {
+      var f = e.target;
+      var kind = f.getAttribute && f.getAttribute("data-directory-saved-form");
+      if (!kind) return;
+      e.preventDefault();
+      if (busy) return;
+      var text = form.querySelector('[name="q"]').value.trim();
+      if (kind === "save") {
+        var textLength = Array.from(text).length;
+        if (textLength < 2 || textLength > 64) {
+          if (status) status.textContent = "Enter 2 to 64 characters in the search box to save it.";
+          return;
+        }
+        // The browser counts UTF-16 units; the server counts code points.
+        var nameField = f.querySelector('[name="name"]');
+        var nameLength = Array.from(nameField.value.trim()).length;
+        if (nameLength < 1 || nameLength > Number(nameField.getAttribute("data-name-max"))) {
+          if (status) status.textContent = "Give the search a name of 1 to " + nameField.getAttribute("data-name-max") + " characters.";
+          return;
+        }
+        f.querySelector("[data-directory-saved-dn]").value = form.querySelector("[data-directory-search-dn]").value;
+        f.querySelector("[data-directory-saved-q]").value = text;
+      }
+      var done = kind === "save" ? "Search saved." : "Saved search deleted.";
+      var body = new URLSearchParams(new FormData(f));
+      setBusy(true);
+      fetchHTML(f.getAttribute("action"), { method: "POST", body: body })
+        .then(function (html) {
+          setBusy(false);
+          showSaved(html);
+          if (status) status.textContent = done;
+          focusName();
+        })
+        .catch(function (err) {
+          setBusy(false);
+          if (err.message === "signed out") return;
+          var again = f.querySelector('button[type="submit"]');
+          if (again && again.isConnected) again.focus();
+          if (status) status.textContent = err.fromServer ? err.message : "The saved searches could not be changed (" + err.message + ").";
+        });
+    });
+
+    saved.addEventListener("click", function (e) {
+      var run = e.target.closest && e.target.closest("[data-saved-text]");
+      if (!run) return;
+      setSearchBase(run.getAttribute("data-saved-base"));
+      form.querySelector('[name="q"]').value = run.getAttribute("data-saved-text");
+      form.requestSubmit();
     });
   }
 
