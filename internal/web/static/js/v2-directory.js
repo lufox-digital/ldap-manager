@@ -199,6 +199,8 @@
     fetchHTML(entryURL + "?dn=" + encodeURIComponent(dn))
       .then(function (html) {
         if (token !== selectToken) return;
+        // A count for the entry that is going away must not reach the status line.
+        clearTimeout(filterTimer);
         replaceChildren(panel, parse(html, false).childNodes);
         // The attribute list is long: announce only which entry is shown.
         setStatus("Showing the attributes of " + item.getAttribute("aria-label") + ".");
@@ -210,6 +212,7 @@
         p.className = "dir-note";
         p.setAttribute("data-dir-state", "error");
         p.textContent = "The entry could not be loaded (" + err.message + ").";
+        clearTimeout(filterTimer);
         replaceChildren(panel, [p]);
         // The panel is no live region and focus stays in the tree.
         setStatus(p.textContent);
@@ -489,6 +492,8 @@
     var tools = input.closest("[data-attrs-tools]");
     clearTimeout(filterTimer);
     filterTimer = setTimeout(function () {
+      // The panel may have shown another entry since the key.
+      if (!panel.contains(tools)) return;
       applyFilter(tools);
     }, 250);
   });

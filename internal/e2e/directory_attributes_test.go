@@ -155,3 +155,30 @@ func TestDirectoryAttributes_SortKeepsTheOrderOfEqualNames(t *testing.T) {
 		assert.Less(t, first, second, "equal names keep their order")
 	}
 }
+
+// TestDirectoryAttributes_FilterCountDoesNotOutliveItsEntry selects another
+// entry within the pause of the filter: the status line says which entry is
+// shown and carries no count of the previous entry's attributes.
+func TestDirectoryAttributes_FilterCountDoesNotOutliveItsEntry(t *testing.T) {
+	page, _ := attributesPage(t)
+
+	filter := page.Locator("[data-attrs-filter]")
+	require.NoError(t, filter.WaitFor())
+	require.NoError(t, filter.Fill("zzz"))
+
+	root := treeItem(page, bootstrapBaseDN)
+	require.NoError(t, root.WaitFor())
+	require.NoError(t, root.Focus())
+	require.NoError(t, page.Keyboard().Press("Enter"))
+
+	_, err := page.WaitForFunction("() => document.querySelector('[data-directory-status]').textContent.startsWith('Showing the attributes of')", nil)
+	require.NoError(t, err)
+
+	// Longer than the pause of the filter.
+	_, err = page.Evaluate("() => new Promise((resolve) => setTimeout(resolve, 600))")
+	require.NoError(t, err)
+
+	text, err := page.Locator("[data-directory-status]").TextContent()
+	require.NoError(t, err)
+	assert.NotContains(t, text, "attributes shown", "the timer of the previous panel is cleared")
+}
