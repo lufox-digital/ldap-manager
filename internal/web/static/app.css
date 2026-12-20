@@ -3483,6 +3483,25 @@ button.kv-edit__save {
 .dir-entry code { color: inherit; background: transparent; padding: 0; font-size: inherit; }
 .dir-entry__subtitle { margin: 1rem 0 0.5rem; font-size: 1rem; }
 .dir-classes { display: flex; flex-wrap: wrap; gap: 0.25rem 0.75rem; list-style: none; margin: 0; padding: 0; }
+.dir-attrs__attr { display: block; font-family: var(--font-mono, monospace); font-size: 0.8rem; font-weight: 400; color: var(--fg-muted); }
+.dir-attrs-tools { display: none; flex-wrap: wrap; align-items: center; gap: 0.4rem; margin-bottom: 0.5rem; }
+[data-attrs-ready] .dir-attrs-tools { display: flex; }
+.dir-attrs-tools__label { font-size: 0.85rem; color: var(--fg-muted); }
+.dir-attrs-tools__input { flex: 1; min-width: 10rem; margin: 0; }
+.dir-attrs-tools .dir-attrs-tools__sort[type="button"] {
+  margin: 0;
+  width: auto;
+  min-height: var(--density-touch-size);
+  padding: 0 1rem;
+  background: var(--accent);
+  color: var(--accent-fg);
+  border: 1px solid var(--accent);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.dir-attrs-tools .dir-attrs-tools__sort[type="button"]:hover,
+.dir-attrs-tools .dir-attrs-tools__sort[type="button"]:focus-visible { background: var(--bg); color: var(--fg); }
 .list-table th.dir-attrs__name { width: 12rem; max-width: 40%; background: transparent; text-transform: none; letter-spacing: 0; font-size: 0.9rem; overflow-wrap: anywhere; }
 .dir-value { display: flex; align-items: flex-start; gap: 0.5rem; font-family: var(--font-mono, monospace); font-size: 0.85rem; overflow-wrap: anywhere; }
 .dir-value__text { flex: 1 1 auto; min-width: 0; white-space: pre-wrap; }

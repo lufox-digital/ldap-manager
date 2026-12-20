@@ -111,6 +111,9 @@ type App struct {
 	// directoryViews are the operator's extra navigation entries, read once at
 	// startup from --directory-views-file. Empty means none.
 	directoryViews []DirectoryView
+	// attributeLabels maps a lower-case attribute name to the label the
+	// directory entry view shows, from the same file. Empty means the names.
+	attributeLabels map[string]string
 }
 
 // pinnedStorePath returns the bbolt file path for the per-user pinned
@@ -253,7 +256,7 @@ func NewApp(opts *options.Opts) (*App, error) {
 	logger := slog.Default()
 
 	// An invalid views file stops the start before anything else is opened.
-	directoryViews, err := loadDirectoryViews(opts.DirectoryViewsFile, opts.LDAP.BaseDN)
+	directoryConfig, err := loadDirectoryConfig(opts.DirectoryViewsFile, opts.LDAP.BaseDN)
 	if err != nil {
 		return nil, err
 	}
@@ -378,7 +381,8 @@ func NewApp(opts *options.Opts) (*App, error) {
 		pinnedDB:        pinnedDB,
 
 		savedSearchStore: savedSearchStore,
-		directoryViews:   directoryViews,
+		directoryViews:   directoryConfig.Views,
+		attributeLabels:  directoryConfig.AttributeLabels,
 	}
 
 	// Setup all routes

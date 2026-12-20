@@ -404,7 +404,7 @@ func (a *App) handleDirectory(c fiber.Ctx) error {
 
 	if c.Query("dn") != "" {
 		entry, err := readDirectory(a, c, func(ctx context.Context, r directoryReader) (templates.DirectoryEntryVM, error) {
-			return buildDirectoryEntry(ctx, r, dn, a.ldapConfig.IsActiveDirectory)
+			return buildDirectoryEntry(ctx, r, dn, a.ldapConfig.IsActiveDirectory, a.attributeLabels)
 		})
 		if err != nil {
 			return directoryFailure(c, err)
@@ -450,7 +450,7 @@ func (a *App) handleDirectoryEntry(c fiber.Ctx) error {
 	}
 
 	vm, err := readDirectory(a, c, func(ctx context.Context, r directoryReader) (templates.DirectoryEntryVM, error) {
-		return buildDirectoryEntry(ctx, r, dn, a.ldapConfig.IsActiveDirectory)
+		return buildDirectoryEntry(ctx, r, dn, a.ldapConfig.IsActiveDirectory, a.attributeLabels)
 	})
 	if err != nil {
 		return directoryFailure(c, err)
@@ -608,8 +608,12 @@ func directoryKind(classes []string) string {
 }
 
 // buildDirectoryEntry reads the entry dn and turns it into rows. An entry the
-// bind cannot see gives a view with Unreadable set, not an error.
-func buildDirectoryEntry(ctx context.Context, r directoryReader, dn string, isActiveDirectory bool) (templates.DirectoryEntryVM, error) {
+// bind cannot see gives a view with Unreadable set, not an error. labels maps
+// a lower-case attribute name to the label shown for it; the rows are ordered
+// by the shown name.
+func buildDirectoryEntry(
+	ctx context.Context, r directoryReader, dn string, isActiveDirectory bool, labels map[string]string,
+) (templates.DirectoryEntryVM, error) {
 	vm := templates.DirectoryEntryVM{DN: dn, Label: directoryLabel(dn)}
 
 	entry, err := readOwnEntry(ctx, r, dn, directoryEntryAttrsFor(isActiveDirectory))
@@ -644,11 +648,14 @@ func buildDirectoryEntry(ctx context.Context, r directoryReader, dn string, isAc
 			seen[strings.ToLower(name)] = true
 		}
 
-		vm.Attributes = append(vm.Attributes, directoryAttribute(attr))
+		row := directoryAttribute(attr)
+		row.Label = labels[strings.ToLower(row.Name)]
+
+		vm.Attributes = append(vm.Attributes, row)
 	}
 
 	sort.SliceStable(vm.Attributes, func(i, j int) bool {
-		return strings.ToLower(vm.Attributes[i].Name) < strings.ToLower(vm.Attributes[j].Name)
+		return strings.ToLower(vm.Attributes[i].DisplayName()) < strings.ToLower(vm.Attributes[j].DisplayName())
 	})
 
 	return vm, nil

@@ -35,3 +35,13 @@ func DirectoryViewPath(id string) string {
 func directoryViewHref(id string) templ.SafeURL {
 	return templ.SafeURL(DirectoryViewPath(id))
 }
+
+// DisplayName is the label of the attribute where one is configured, else its
+// name. It is the text the rows are ordered by.
+func (a DirectoryAttribute) DisplayName() string {
+	if a.Label != "" {
+		return a.Label
+	}
+
+	return a.Name
+}

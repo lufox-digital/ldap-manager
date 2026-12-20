@@ -4,6 +4,7 @@ package templates
 import (
 	"encoding/json"
 	"strconv"
+	"strings"
 )
 
 // DirectoryNode is one entry of the tree. Level is its depth below the base
@@ -62,7 +63,10 @@ func copyWhat(attr DirectoryAttribute, i int) string {
 
 // DirectoryAttribute is one attribute of an entry.
 type DirectoryAttribute struct {
-	Name   string
+	Name string
+	// Label is the text the operator configured for the name; empty shows the
+	// name itself.
+	Label  string
 	Values []DirectoryValue
 	// More counts the values left out because the attribute has more than
 	// the page shows.
@@ -420,7 +424,12 @@ templ DirectoryEntry(vm DirectoryEntryVM) {
 				</ul>
 			}
 			<h3 class="dir-entry__subtitle">Attributes</h3>
-			<table class="list-table dir-attrs">
+			<div class="dir-attrs-tools" data-attrs-tools>
+				<label class="dir-attrs-tools__label" for="dir-attrs-filter">Filter attributes by name</label>
+				<input type="search" id="dir-attrs-filter" class="dir-attrs-tools__input" autocomplete="off" spellcheck="false" data-attrs-filter/>
+				<button type="button" class="dir-attrs-tools__sort" data-attrs-sort>Sort by name: A to Z</button>
+			</div>
+			<table class="list-table dir-attrs" data-attrs-table>
 				<caption class="sr-only">{ "Attributes of " + vm.Label }</caption>
 				<thead>
 					<tr>
@@ -430,8 +439,12 @@ templ DirectoryEntry(vm DirectoryEntryVM) {
 				</thead>
 				<tbody>
 					for _, attr := range vm.Attributes {
-						<tr>
-							<th scope="row" class="dir-attrs__name">{ attr.Name }</th>
+						<tr data-attr-sort={ strings.ToLower(attr.DisplayName()) }>
+							if attr.Label != "" {
+								<th scope="row" class="dir-attrs__name">{ attr.Label + " " }<span class="dir-attrs__attr">{ attr.Name }</span></th>
+							} else {
+								<th scope="row" class="dir-attrs__name">{ attr.Name }</th>
+							}
 							<td>
 								for i, v := range attr.Values {
 									<div class="dir-value">
@@ -455,6 +468,7 @@ templ DirectoryEntry(vm DirectoryEntryVM) {
 					}
 				</tbody>
 			</table>
+			<p class="dir-note" data-attrs-none hidden>No attribute matches the filter.</p>
 			<p class="dir-note">An attribute your account may not read is missing from this list; the directory does not tell it apart from one that has no value. Operational attributes are shown where the directory returns them.</p>
 		}
 	</div>

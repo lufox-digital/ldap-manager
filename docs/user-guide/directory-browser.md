@@ -33,6 +33,11 @@ the entry you choose. It only reads. It is also available in [read-only mode](co
   base and the text only, never a filter, and the search runs again as you, with your current access. With
   `--pinned-path=none` the panel is not shown. Saving works in read-only mode, because it writes the app's own file,
   not the directory.
+- **Sort and filter.** With JavaScript, a button above the attribute list sorts the rows by name, A to Z or Z to A, and
+  keeps the order of equal names. A filter box narrows the list to the attributes whose name or label contains the
+  text, ignoring case; the status line announces the count ("3 of 24 attributes shown."). Without JavaScript the list
+  is sorted A to Z and both controls are absent.
+- **Labels.** An operator can show a label instead of an attribute name (see [Attribute labels](#attribute-labels)).
 - **Address.** `/directory?dn=<DN>` shows the attributes of that entry without JavaScript. The tree starts closed;
   opening it down to that entry is not done yet.
 
@@ -117,8 +122,26 @@ A file that is missing, is no valid YAML, has an unknown field, or breaks a rule
 a message such as `directory views file views.yaml: entry 2 (id "field-employees"), field base_dn: must be
 dc=example,dc=com or below`. At most 12 entries are accepted.
 
+## Attribute labels
+
+The same file can hold a map from attribute name to the label the entry view shows for it. A file may hold views,
+labels or both; without the file the entry view shows the names.
+
+```yaml
+attribute_labels:
+  serialNumber: Article number
+  mail: E-mail address
+```
+
+The label replaces the name in the row, and the attribute name stays under it. The rows are ordered by the shown text,
+and the filter matches the label and the name. A name is matched without regard to case. A label is 1 to 40
+characters without control characters, a name is a plain attribute name (no options such as `;lang-en`), and at most
+200 labels are accepted; the server does not start otherwise, with a message that names the label. A label changes the
+text of a row only: the values and the list of hidden secret attributes are not affected.
+
 ## Not included yet
 
 A search with its own filter and scope (a typed filter would let a yes-or-no answer reveal attributes that the entry
-view hides), sorting and attribute labels in the entry view, an attribute filter in the entry view, and opening the tree
-down to a linked entry.
+view hides), and opening the tree down to a linked entry. The icon names `printer`, `package` and `users` of the
+original request are not accepted for a view because the application has no such icons; the accepted names are
+`user`, `group`, `computer` and `container`.
