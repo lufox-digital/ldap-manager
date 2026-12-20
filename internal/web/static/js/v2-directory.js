@@ -153,8 +153,11 @@
   }
 
   // The search runs below the selected entry; the form names it.
+  // A search still running for the previous base is dropped, so its late
+  // answer neither replaces the results nor takes focus.
   function setSearchBase(dn) {
     if (!form) return;
+    searchToken++;
     form.querySelector("[data-directory-search-dn]").value = dn;
     form.querySelector("[data-directory-search-base]").textContent = "Searching below " + dn;
   }
@@ -250,8 +253,9 @@
     form.addEventListener("submit", function (e) {
       e.preventDefault();
       var text = form.querySelector('[name="q"]').value.trim();
-      if (text.length < 2) {
-        if (status) status.textContent = "Enter at least 2 characters to search.";
+      var length = Array.from(text).length;
+      if (length < 2 || length > 64) {
+        if (status) status.textContent = "Enter 2 to 64 characters to search.";
         return;
       }
       var dn = form.querySelector("[data-directory-search-dn]").value;

@@ -84,6 +84,16 @@ type DirectoryPageVM struct {
 	Selected *DirectoryEntryVM
 }
 
+// directorySearchBase is the entry a search starts from: the selected entry of
+// a deep link, else the root.
+func directorySearchBase(vm DirectoryPageVM) string {
+	if vm.Selected != nil {
+		return vm.Selected.DN
+	}
+
+	return vm.Root.DN
+}
+
 // DirectoryPageV2 renders the directory browser.
 templ DirectoryPageV2(vm DirectoryPageVM, palettePinned []PinnedEntry) {
 	@baseV2PageScroll("Directory") {
@@ -98,11 +108,11 @@ templ DirectoryPageV2(vm DirectoryPageVM, palettePinned []PinnedEntry) {
 					<form class="dir-search" role="search" action="/directory/search" method="get" data-directory-search hidden>
 						<label for="dir-search-q" class="dir-search__label">Search below the selected entry</label>
 						<div class="dir-search__row">
-							<input id="dir-search-q" class="dir-search__input" type="search" name="q" minlength="2" maxlength="64" required autocomplete="off"/>
+							<input id="dir-search-q" class="dir-search__input" type="search" name="q" minlength="2" required autocomplete="off"/>
 							<button type="submit" class="dir-search__button">Search</button>
 						</div>
-						<input type="hidden" name="dn" value={ vm.Root.DN } data-directory-search-dn/>
-						<p class="dir-note" data-directory-search-base>{ "Searching below " + vm.Root.DN }</p>
+						<input type="hidden" name="dn" value={ directorySearchBase(vm) } data-directory-search-dn/>
+						<p class="dir-note" data-directory-search-base>{ "Searching below " + directorySearchBase(vm) }</p>
 					</form>
 					<div class="dir-results" id="directory-results" tabindex="-1" data-directory-results></div>
 					<ul class="dir-tree" role="tree" aria-label="Directory tree">

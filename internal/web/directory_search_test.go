@@ -345,5 +345,21 @@ func TestDirectory_PageOffersTheSearchToScripts(t *testing.T) {
 	has(t, body, `data-search-url="/directory/search"`)
 	has(t, body, `role="search"`)
 	has(t, body, `minlength="2"`)
-	has(t, body, `maxlength="64"`)
+	lacks(t, body, "maxlength", "the browser counts UTF-16 units; the script counts code points")
+}
+
+func TestDirectory_SearchStartsFromTheSelectedEntryOfADeepLink(t *testing.T) {
+	app, cookies := directoryApp(t, newFakeDirectory())
+
+	_, body := dirGet(t, app, cookies, "/directory", nil)
+	has(t, body, `name="dn" value="`+dirBase+`"`)
+
+	f := newFakeDirectory()
+	f.entries[strings.ToLower(dirOU)] = dirEntry(dirOU, map[string][]string{"objectClass": {"organizationalUnit"}, "ou": {"users"}})
+	app, cookies = directoryApp(t, f)
+
+	status, body := dirGet(t, app, cookies, "/directory", url.Values{"dn": {dirOU}})
+	require.Equal(t, http.StatusOK, status)
+	has(t, body, `name="dn" value="`+dirOU+`"`)
+	has(t, body, "Searching below "+dirOU)
 }
