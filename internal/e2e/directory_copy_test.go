@@ -78,13 +78,18 @@ func TestDirectory_CopyButtonsCopyTheDNAndValues(t *testing.T) {
 func TestDirectory_CopyFailureIsVisible(t *testing.T) {
 	page, statusHas, _ := copyPage(t)
 
-	description := page.Locator("[aria-label='Copy value of description']")
+	// The aria-label changes with the state, so the button is found by its
+	// stable data attribute.
+	description := page.Locator("[data-copy-what='value of description']")
 	require.NoError(t, description.WaitFor())
+
+	_, err := page.Evaluate("() => { window.__firstCopy = performance.now(); }")
+	require.NoError(t, err)
 	require.NoError(t, description.Click())
 	statusHas("Copied value of description.")
 
-	// A refusal within the two seconds of the "Copied" state.
-	_, err := page.Evaluate("() => { navigator.clipboard.writeText = () => Promise.reject(new Error('denied')); }")
+	// A refusal while the "Copied" state is still on.
+	_, err = page.Evaluate("() => { navigator.clipboard.writeText = () => Promise.reject(new Error('denied')); }")
 	require.NoError(t, err)
 	require.NoError(t, description.Click())
 
@@ -92,11 +97,56 @@ func TestDirectory_CopyFailureIsVisible(t *testing.T) {
 	require.NoError(t, err, "the button shows the failure, not Copied")
 	statusHas("Could not copy value of description.")
 
-	// It goes back by itself, and the old success timer does not touch it first.
-	_, err = page.WaitForFunction("() => { const b = document.querySelector(\"[data-copy-what='value of description']\"); return b.textContent === 'Copy' && !b.hasAttribute('data-failed'); }", nil)
+	// The success timer of the first click would fire 2 s after it. The
+	// failure stays past that moment and goes back only on its own timer.
+	_, err = page.WaitForFunction("() => performance.now() - window.__firstCopy > 2400", nil)
 	require.NoError(t, err)
 
+	failed, err := page.Evaluate("() => { const b = document.querySelector(\"[data-copy-what='value of description']\"); return b.textContent === 'Copy failed: copy by hand' && b.hasAttribute('data-failed'); }")
+	require.NoError(t, err)
+	assert.Equal(t, true, failed, "the earlier success timer does not reset the failed button")
+
+	_, err = page.WaitForFunction("() => { const b = document.querySelector(\"[data-copy-what='value of description']\"); return b.textContent === 'Copy' && !b.hasAttribute('data-failed'); }", nil)
+	require.NoError(t, err, "the failure goes back by itself")
+
 	requireNoAxeViolations(t, page, "/directory (copy failed)")
+}
+
+// TestDirectory_CopyResultIsNotAnnouncedOverANewerStatus writes the status
+// line while the clipboard write is still pending: the late result updates the
+// button only, and the newer message stays.
+func TestDirectory_CopyResultIsNotAnnouncedOverANewerStatus(t *testing.T) {
+	page, _, _ := copyPage(t)
+
+	require.NoError(t, page.Locator("[data-copy-what='the DN']").WaitFor())
+
+	for _, outcome := range []string{"resolve", "reject"} {
+		got, err := page.Evaluate(`async (outcome) => {
+			let settle;
+			navigator.clipboard.writeText = () => new Promise((resolve, reject) => {
+				settle = outcome === 'resolve' ? resolve : () => reject(new Error('denied'));
+			});
+			const button = document.querySelector("[data-copy-what='the DN']");
+			button.click();
+			const f = document.querySelector('[data-directory-search]');
+			f.querySelector('[name=q]').value = 'a';
+			f.dispatchEvent(new Event('submit', {cancelable: true}));
+			settle();
+			await new Promise((resolve) => setTimeout(resolve, 300));
+			return [document.querySelector('[data-directory-status]').textContent, button.hasAttribute('data-copied'), button.hasAttribute('data-failed')];
+		}`, outcome)
+		require.NoError(t, err, outcome)
+
+		parts, ok := got.([]any)
+		require.True(t, ok, outcome)
+		require.Len(t, parts, 3, outcome)
+		assert.Equal(t, "Enter 2 to 64 characters to search.", parts[0], "%s: the newer status stays", outcome)
+		assert.Equal(t, outcome == "resolve", parts[1], "%s: the button shows the result", outcome)
+		assert.Equal(t, outcome == "reject", parts[2], "%s: the button shows the result", outcome)
+
+		_, err = page.WaitForFunction("() => { const b = document.querySelector(\"[data-copy-what='the DN']\"); return b.textContent === 'Copy'; }", nil)
+		require.NoError(t, err, outcome)
+	}
 }
 
 // TestDirectory_RepeatedCopyIsAnnouncedAgain clears the status line before it

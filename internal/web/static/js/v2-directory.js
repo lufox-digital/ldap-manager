@@ -30,10 +30,12 @@
   var panel = root.querySelector("[data-directory-entry]");
   var status = root.querySelector("[data-directory-status]");
   var statusTimer = 0;
+  var statusEpoch = 0;
 
   // Every write to the status line goes through here, so a copy announcement
   // still waiting for its turn cannot overwrite a newer message.
   function setStatus(text) {
+    statusEpoch++;
     clearTimeout(statusTimer);
     if (status) status.textContent = text;
   }
@@ -325,13 +327,18 @@
       } catch (err) {
         text = null;
       }
+      // A copy result is announced only if nothing else wrote the status line
+      // since the click.
+      var epoch = statusEpoch;
       var fail = function () {
         showCopy(button, what, "failed");
+        if (epoch !== statusEpoch) return;
         announce("Could not copy " + what + ". Select the text and copy it by hand.");
       };
       if (typeof text !== "string") return fail();
       navigator.clipboard.writeText(text).then(function () {
         showCopy(button, what, "copied");
+        if (epoch !== statusEpoch) return;
         announce("Copied " + what + ".");
       }, fail);
     });
