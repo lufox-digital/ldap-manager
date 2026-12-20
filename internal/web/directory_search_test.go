@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	goldap "github.com/go-ldap/ldap/v3"
 	"github.com/stretchr/testify/assert"
@@ -105,7 +106,7 @@ func TestDirectory_SearchReadsBelowTheEntryAsTheViewer(t *testing.T) {
 	require.Len(t, reqs, 1)
 	assert.Equal(t, dirOU, reqs[0].BaseDN)
 	assert.Equal(t, goldap.ScopeWholeSubtree, reqs[0].Scope)
-	assert.Equal(t, 7, reqs[0].TimeLimit, "one second less than the 8 second deadline")
+	assert.InDelta(t, 7, reqs[0].TimeLimit, 1, "about one second less than the 8 second deadline")
 	assert.Equal(t, directorySearchFilter("a*"), reqs[0].Filter)
 	assert.Equal(t, []string{"objectClass"}, reqs[0].Attributes)
 	assert.Equal(t, []string{"cn=john.doe,ou=users,dc=test,dc=com|testpass"}, f.dialedAs)
@@ -147,45 +148,106 @@ func TestDirectory_SearchStopsAtTheCap(t *testing.T) {
 
 func TestDirectory_SearchServerLimitKeepsTheMatches(t *testing.T) {
 	f := newFakeDirectory()
+	f.children[dirBase] = matches(directoryPageSize + 20)
+	f.errs[dirBase] = &goldap.Error{ResultCode: goldap.LDAPResultSizeLimitExceeded}
+	app, cookies := directoryApp(t, f)
+
+	status, body := searchGet(t, app, cookies, dirBase, "mm")
+	require.Equal(t, http.StatusOK, status)
+	has(t, body, "Showing the first 100 matches")
+	assert.Equal(t, directoryPageSize, strings.Count(body, "dir-results__item"), "the page the server failed on is dropped")
+}
+
+// The iterator drops the page a server limit stops, so a limit on the first
+// page leaves no match: a size limit says so, and neither "no match" nor a list.
+func TestDirectory_SearchLimitOnTheFirstPageIsNotAnEmptyResult(t *testing.T) {
+	f := newFakeDirectory()
 	f.children[dirBase] = matches(3)
 	f.errs[dirBase] = &goldap.Error{ResultCode: goldap.LDAPResultSizeLimitExceeded}
 	app, cookies := directoryApp(t, f)
 
 	status, body := searchGet(t, app, cookies, dirBase, "mm")
 	require.Equal(t, http.StatusOK, status)
-	has(t, body, "Showing the first 3 matches")
+	has(t, body, `data-dir-state="limited"`)
+	has(t, body, "stopped the search")
+	has(t, body, "use a longer text")
+	lacks(t, body, "No entries match")
+	lacks(t, body, "dir-results__item")
 }
 
-// A server stop on its time or administrative limit keeps the matches read so
-// far; with none read it stays a gateway timeout.
-func TestDirectory_SearchKeepsTheMatchesOfAServerLimit(t *testing.T) {
+// A server stop on its time or administrative limit keeps the matches of the
+// pages completed before it, marked cut.
+func TestDirectory_SearchKeepsTheMatchesOfCompletePages(t *testing.T) {
 	for name, code := range map[string]uint16{"time limit": goldap.LDAPResultTimeLimitExceeded, "admin limit": goldap.LDAPResultAdminLimitExceeded} {
 		t.Run(name, func(t *testing.T) {
 			f := newFakeDirectory()
-			f.children[dirBase] = matches(3)
+			f.children[dirBase] = matches(directoryPageSize + 3)
 			f.errs[dirBase] = &goldap.Error{ResultCode: code}
 			app, cookies := directoryApp(t, f)
 
 			status, body := searchGet(t, app, cookies, dirBase, "mm")
 			require.Equal(t, http.StatusOK, status)
 			has(t, body, `data-dir-state="truncated"`)
-			has(t, body, "Showing the first 3 matches")
+			has(t, body, "Showing the first 100 matches")
 		})
 	}
+}
 
+// With no complete page before the stop, a time or administrative limit is an
+// error that tells the user to narrow the search; the entries of the failed
+// page are not listed.
+func TestDirectory_SearchLimitWithoutAKeptMatchIsAnErrorToNarrow(t *testing.T) {
+	cases := map[string]struct {
+		code uint16
+		want int
+	}{
+		"time limit":  {goldap.LDAPResultTimeLimitExceeded, http.StatusGatewayTimeout},
+		"admin limit": {goldap.LDAPResultAdminLimitExceeded, http.StatusBadGateway},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeDirectory()
+			f.children[dirBase] = matches(3)
+			f.errs[dirBase] = &goldap.Error{ResultCode: tc.code}
+			app, cookies := directoryApp(t, f)
+
+			status, body := searchGet(t, app, cookies, dirBase, "mm")
+			assert.Equal(t, tc.want, status)
+			has(t, body, "to narrow the search")
+			lacks(t, body, "dir-results__item")
+		})
+	}
+}
+
+// The server's time limit follows the time left on the request: one second
+// less, whole seconds, never below one.
+func TestDirectorySearchServerLimit(t *testing.T) {
+	at := func(left time.Duration) int {
+		ctx, cancel := context.WithTimeout(t.Context(), left)
+		defer cancel()
+
+		return directorySearchServerLimit(ctx)
+	}
+
+	assert.Equal(t, 9, at(10500*time.Millisecond))
+	assert.Equal(t, 2, at(3500*time.Millisecond))
+	assert.Equal(t, 1, at(1500*time.Millisecond))
+	assert.Equal(t, 1, at(300*time.Millisecond), "at least one second")
+	assert.Equal(t, 1, at(-time.Second), "an expired deadline")
+	assert.Equal(t, int(directoryTimeout/time.Second)-1, directorySearchServerLimit(context.Background()))
+}
+
+// The request carries the limit computed from the context it is built with.
+func TestDirectory_SearchRequestUsesTheTimeLeft(t *testing.T) {
 	f := newFakeDirectory()
-	f.errs[dirBase] = &goldap.Error{ResultCode: goldap.LDAPResultTimeLimitExceeded}
-	app, cookies := directoryApp(t, f)
+	ctx, cancel := context.WithTimeout(t.Context(), 4500*time.Millisecond)
+	defer cancel()
 
-	status, _ := searchGet(t, app, cookies, dirBase, "mm")
-	assert.Equal(t, http.StatusGatewayTimeout, status, "nothing read before the limit stays a timeout")
-
-	f = newFakeDirectory()
-	f.errs[dirBase] = &goldap.Error{ResultCode: goldap.LDAPResultAdminLimitExceeded}
-	app, cookies = directoryApp(t, f)
-
-	status, _ = searchGet(t, app, cookies, dirBase, "mm")
-	assert.NotEqual(t, http.StatusOK, status, "an admin limit with no match is a failure, not an empty result")
+	_, err := searchDirectory(ctx, f, dirBase, "mm")
+	require.NoError(t, err)
+	require.Len(t, f.asked(), 1)
+	assert.Equal(t, 3, f.asked()[0].TimeLimit)
 }
 
 func TestDirectory_SearchOfAHiddenBaseIsNotReadable(t *testing.T) {

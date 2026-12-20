@@ -13,6 +13,7 @@ import (
 
 	goldap "github.com/go-ldap/ldap/v3"
 	"github.com/gofiber/fiber/v3"
+	"github.com/rs/zerolog/log"
 
 	"github.com/netresearch/ldap-manager/internal/web/templates"
 )
@@ -26,10 +27,9 @@ const (
 	directorySearchMin = 2
 	directorySearchMax = 64
 
-	// directorySearchServerLimit is the time limit the server gets: one second
-	// less than the request deadline, so the server stops first and the matches
-	// it has found arrive as a partial answer.
-	directorySearchServerLimit = int((directoryTimeout - time.Second) / time.Second)
+	// directorySearchServerMargin is how much shorter than the time left on the
+	// request the server's own time limit is.
+	directorySearchServerMargin = time.Second
 )
 
 var errDirectorySearchText = errors.New("directory search: text outside the allowed length or with control characters")
@@ -89,6 +89,20 @@ func directorySearchFilter(text string) string {
 	return b.String()
 }
 
+// directorySearchServerLimit is the time limit, in whole seconds, that a search
+// request carries: the time left on ctx less directorySearchServerMargin, at
+// least one second. The server's clock and the network are not ours, so this
+// asks the server to stop first without guaranteeing it; a search that ends on
+// the deadline is a timeout.
+func directorySearchServerLimit(ctx context.Context) int {
+	left := directoryTimeout
+	if deadline, ok := ctx.Deadline(); ok {
+		left = time.Until(deadline)
+	}
+
+	return max(int((left-directorySearchServerMargin)/time.Second), 1)
+}
+
 // partialSearch reports a server stop on its time or administrative limit.
 func partialSearch(err error) bool {
 	code := resultCode(err)
@@ -98,14 +112,16 @@ func partialSearch(err error) bool {
 
 // searchDirectory lists the entries below base whose name attributes contain
 // text, up to directorySearchCap. A base the bind cannot see gives Unreadable;
-// a server that stops at its own size limit gives the matches so far with
-// Truncated.
+// a server that stops on a size, time or administrative limit gives the
+// matches of the pages it completed with Truncated, and nothing when it stopped
+// on the first page: a time or administrative limit then is an error, and a
+// size limit is Truncated with no matches.
 func searchDirectory(ctx context.Context, r directoryReader, base, text string) (templates.DirectorySearchVM, error) {
 	vm := templates.DirectorySearchVM{Base: base, Query: text, Cap: directorySearchCap}
 
 	req := goldap.NewSearchRequest(
 		base, goldap.ScopeWholeSubtree, goldap.NeverDerefAliases,
-		0, directorySearchServerLimit, false,
+		0, directorySearchServerLimit(ctx), false,
 		directorySearchFilter(text), directorySearchResultAttrs, nil,
 	)
 
@@ -118,8 +134,9 @@ func searchDirectory(ctx context.Context, r directoryReader, base, text string) 
 			case resultCode(err) == int(goldap.LDAPResultSizeLimitExceeded):
 				vm.Truncated = true
 			case partialSearch(err) && len(vm.Results) > 0:
-				// The server stopped on a limit of its own after it had found
-				// matches: they are listed, and more may exist.
+				// A page the server stopped on is dropped whole, so these are the
+				// matches of the pages before it: they are listed, and more may
+				// exist.
 				vm.Truncated = true
 			default:
 				return vm, fmt.Errorf("search: %w", err)
@@ -156,6 +173,25 @@ func searchDirectory(ctx context.Context, r directoryReader, base, text string) 
 
 // handleDirectorySearch answers GET /directory/search?dn=<DN>&q=<text>: the
 // entries below dn that match the text, as an HTML fragment.
+// directorySearchFailure answers a search that returned nothing because the
+// directory ran out of time or stopped on a limit: the user can narrow the
+// search. Every other failure reads as for the rest of the browser.
+func directorySearchFailure(c fiber.Ctx, err error) error {
+	const narrow = " Use a longer text or select a deeper entry to narrow the search."
+
+	switch {
+	case errors.Is(err, errDirectoryTimeout):
+		return sendError(c, fiber.StatusGatewayTimeout, "The directory did not answer", msgNoAnswer+narrow)
+	case partialSearch(err):
+		log.Warn().Err(err).Msg("directory browser: search stopped on a server limit")
+
+		return sendError(c, fiber.StatusBadGateway, "The directory stopped the search",
+			"The directory stopped the search on a limit of its own."+narrow)
+	default:
+		return directoryFailure(c, err)
+	}
+}
+
 func (a *App) handleDirectorySearch(c fiber.Ctx) error {
 	base, err := a.directoryDN(strings.Clone(c.Query("dn")))
 	if err != nil {
@@ -172,7 +208,7 @@ func (a *App) handleDirectorySearch(c fiber.Ctx) error {
 		return searchDirectory(ctx, r, base, text)
 	})
 	if err != nil {
-		return directoryFailure(c, err)
+		return directorySearchFailure(c, err)
 	}
 
 	c.Set(fiber.HeaderContentType, fiber.MIMETextHTMLCharsetUTF8)

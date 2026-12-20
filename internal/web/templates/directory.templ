@@ -233,6 +233,8 @@ templ DirectorySearchResults(vm DirectorySearchVM) {
 	<div class="dir-results__body" data-dir-search-dn={ vm.Base }>
 		if vm.Unreadable {
 			<p class="dir-note" data-dir-summary data-dir-state="unreadable">This entry does not exist, or your account may not read it. The directory does not tell the two apart.</p>
+		} else if len(vm.Results) == 0 && vm.Truncated {
+			<p class="dir-note" data-dir-summary data-dir-state="limited">{ "The directory stopped the search for “" + vm.Query + "” at a limit before it listed a match. Matches may exist: use a longer text or select a deeper entry." }</p>
 		} else if len(vm.Results) == 0 {
 			<p class="dir-note" data-dir-summary data-dir-state="empty">{ "No entries match “" + vm.Query + "” below " + vm.Base + "." }</p>
 		} else if vm.Truncated {
