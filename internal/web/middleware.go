@@ -89,7 +89,7 @@ func (a *App) requireAuth(loadDirectory bool) fiber.Handler {
 }
 
 // featureContext marks the switches the templates read: read-only mode,
-// the CSV export and Active Directory.
+// the CSV export, Active Directory and the operator's directory views.
 func (a *App) featureContext(ctx context.Context) context.Context {
 	if a.readOnlyMode {
 		ctx = templates.WithReadOnlyMode(ctx)
@@ -99,6 +99,9 @@ func (a *App) featureContext(ctx context.Context) context.Context {
 	}
 	if a.ldapConfig.IsActiveDirectory {
 		ctx = templates.WithActiveDirectory(ctx)
+	}
+	if len(a.directoryViews) > 0 {
+		ctx = templates.WithDirectoryViews(ctx, a.directoryViewNav())
 	}
 
 	return ctx

@@ -280,6 +280,16 @@ The value is case-insensitive. Any other value stops the server at startup with 
 The font and icon sources and their licences are listed in
 [`internal/web/static/brand/lufox/SOURCES.md`](../../internal/web/static/brand/lufox/SOURCES.md).
 
+### Directory views
+
+| Setting              | Environment Variable        | CLI Flag                 | Default | Description                           |
+| -------------------- | --------------------------- | ------------------------ | ------- | ------------------------------------- |
+| Directory views file | `LDAP_DIRECTORY_VIEWS_FILE` | `--directory-views-file` | empty   | YAML file with navigation entries     |
+
+Without the setting there are no navigation entries. The file format is described in the
+[directory browser guide](directory-browser.md#navigation-entries). A file that does not pass the checks stops the
+server at startup, with a message that names the entry and the field.
+
 ## Configuration Examples
 
 ### Standard LDAP Server

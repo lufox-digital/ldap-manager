@@ -108,6 +108,9 @@ type App struct {
 	// savedSearchStore keeps the directory browser's saved searches in the
 	// same bbolt file as the pins. Nil when that file is off.
 	savedSearchStore *SavedSearchStore
+	// directoryViews are the operator's extra navigation entries, read once at
+	// startup from --directory-views-file. Empty means none.
+	directoryViews []DirectoryView
 }
 
 // pinnedStorePath returns the bbolt file path for the per-user pinned
@@ -249,6 +252,12 @@ func warnLDAPTLSSettings(opts *options.Opts, logger *slog.Logger) {
 func NewApp(opts *options.Opts) (*App, error) {
 	logger := slog.Default()
 
+	// An invalid views file stops the start before anything else is opened.
+	directoryViews, err := loadDirectoryViews(opts.DirectoryViewsFile, opts.LDAP.BaseDN)
+	if err != nil {
+		return nil, err
+	}
+
 	// Build LDAP client options
 	ldapOpts := []ldap.Option{ldap.WithLogger(logger)}
 
@@ -369,6 +378,7 @@ func NewApp(opts *options.Opts) (*App, error) {
 		pinnedDB:        pinnedDB,
 
 		savedSearchStore: savedSearchStore,
+		directoryViews:   directoryViews,
 	}
 
 	// Setup all routes
@@ -568,6 +578,7 @@ func (a *App) setupRoutes() {
 	// Directory browser: reads with the viewer's own bind, writes nothing, so
 	// read-only mode keeps it. Uncached because every answer is per viewer.
 	a.registerDirectoryPage(protected)
+	a.registerDirectoryViews(protected)
 
 	// Detail pages contain CSRF tokens in forms — must NOT be cached
 	// to avoid serving stale tokens that cause 403 on form submission

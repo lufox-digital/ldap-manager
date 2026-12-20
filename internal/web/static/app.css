@@ -551,7 +551,10 @@ html:has(> body.has-page-scroll) {
 
 .topnav-secondary__links {
     display: flex;
-    gap: 1.5rem;
+    /* Many links wrap onto further rows instead of overflowing the bar
+     * (WCAG 1.4.10 reflow). */
+    flex-wrap: wrap;
+    gap: 0.25rem 1.5rem;
     align-items: stretch;
     /* Center the primary nav tabs so they form a balanced cluster across
      * the full-width bar; flex-start made the three links hug the left
@@ -636,6 +639,10 @@ summary.topnav-secondary__summary:focus-visible {
     text-decoration: none;
     padding: 0 0.75rem;
     border-radius: 0.25rem;
+    /* A long label without a space breaks inside the link instead of
+     * pushing it past the bar. */
+    min-width: 0;
+    overflow-wrap: anywhere;
 }
 
 .topnav-secondary__link:hover,
@@ -715,13 +722,22 @@ kbd[data-shortcut-hint] {
     }
     .topnav-secondary[open] .topnav-secondary__links {
         flex-direction: column;
+        /* A wrapping column would start a second column at max-height. */
+        flex-wrap: nowrap;
         gap: 0.125rem;
         padding: 0.25rem 0.5rem 0.5rem;
         border-top: 1px solid var(--border);
+        /* The page shell does not scroll, so a long list scrolls inside the
+         * menu and every link stays reachable. */
+        max-height: 60dvh;
+        overflow-y: auto;
+        overscroll-behavior: contain;
     }
     .topnav-secondary[open] .topnav-secondary__link {
         padding: 0 0.75rem;
         width: 100%;
+        /* In the scrolling menu a link keeps its height. */
+        flex-shrink: 0;
     }
 }
 
@@ -3457,6 +3473,10 @@ button.kv-edit__save {
 .dir-results__item { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.1rem 0.5rem; padding: 0.2rem 0.4rem; margin: 0; list-style: none; }
 .dir-results__link { color: var(--fg); text-decoration: underline; overflow-wrap: anywhere; font-size: 0.9rem; }
 .dir-results__dn { flex-basis: 100%; padding-left: 1.5rem; color: var(--fg-muted); font-family: var(--font-mono, monospace); font-size: 0.8rem; overflow-wrap: anywhere; }
+.dir-view__link { color: var(--fg); text-decoration: underline; overflow-wrap: anywhere; }
+/* A table with many columns scrolls inside its container, not the page. */
+.dir-view-scroll { max-width: 100%; overflow-x: auto; }
+.dir-view th { overflow-wrap: anywhere; }
 .dir-note { list-style: none; margin: 0; padding: 0.25rem 0.4rem; color: var(--fg-muted); font-size: 0.9rem; }
 .dir-entry__title { margin: 0; overflow-wrap: anywhere; }
 .dir-entry__dn { margin: 0.25rem 0 1rem; color: var(--fg-muted); font-family: var(--font-mono, monospace); font-size: 0.85rem; overflow-wrap: anywhere; }

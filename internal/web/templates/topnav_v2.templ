@@ -77,6 +77,9 @@ templ topnavV2(activePath string) {
 			<a href="/groups" class={ navLinkClass(activePath, "/groups") }>Groups</a>
 			<a href="/computers" class={ navLinkClass(activePath, "/computers") }>Computers</a>
 			<a href="/directory" class={ navLinkClass(activePath, "/directory") }>Directory</a>
+			for _, v := range directoryViews(ctx) {
+				<a href={ directoryViewHref(v.ID) } class={ navLinkClass(activePath, DirectoryViewPath(v.ID)) }>{ v.Label }</a>
+			}
 		</nav>
 	</details>
 }
