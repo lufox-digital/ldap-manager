@@ -34,7 +34,9 @@ type fakeDirectory struct {
 	errs     map[string]error           // error for a DN, either scope
 	block    chan struct{}              // when set, every read waits for it
 	requests []*goldap.SearchRequest
-	pulled   int // children the paged iterator handed out
+	pulled   int    // children the paged iterator handed out
+	pages    int    // pages the paged iterator fetched
+	pageSize uint32 // the page size of the last paged read
 	dialedAs []string
 }
 
@@ -89,6 +91,7 @@ func (f *fakeDirectory) SearchPagedIter(_ context.Context, req *goldap.SearchReq
 		f.wait()
 		f.mu.Lock()
 		f.requests = append(f.requests, req)
+		f.pageSize = pageSize
 		err, kids := f.errs[strings.ToLower(req.BaseDN)], f.children[strings.ToLower(req.BaseDN)]
 		f.mu.Unlock()
 
@@ -96,9 +99,14 @@ func (f *fakeDirectory) SearchPagedIter(_ context.Context, req *goldap.SearchReq
 			kids = kids[:len(kids)/int(pageSize)*int(pageSize)]
 		}
 
-		for _, kid := range kids {
+		for i, kid := range kids {
 			f.mu.Lock()
 			f.pulled++
+
+			if pageSize == 0 || i%int(pageSize) == 0 {
+				f.pages++
+			}
+
 			f.mu.Unlock()
 
 			if !yield(kid, nil) {
