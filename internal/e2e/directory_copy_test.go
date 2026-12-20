@@ -155,8 +155,9 @@ func TestDirectory_PendingCopyAnnouncementDoesNotOverwriteANewerStatus(t *testin
 
 	dn := page.Locator("[aria-label='Copy the DN']")
 	require.NoError(t, dn.WaitFor())
+	require.NoError(t, page.Locator("[data-directory-saved-form=save]").WaitFor())
 
-	for _, name := range []string{"nothing", "search", "select"} {
+	for _, name := range []string{"nothing", "search", "save", "select"} {
 		// The write resolves at once, so the announcement is armed when the
 		// click handler's promise settles; the status line is written next.
 		got, err := page.Evaluate(`async (name) => {
@@ -176,6 +177,9 @@ func TestDirectory_PendingCopyAnnouncementDoesNotOverwriteANewerStatus(t *testin
 				const f = document.querySelector('[data-directory-search]');
 				f.querySelector('[name=q]').value = 'a';
 				f.dispatchEvent(new Event('submit', {cancelable: true}));
+			} else if (name === 'save') {
+				const f = document.querySelector('[data-directory-saved-form=save]');
+				f.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
 			} else if (name === 'select') {
 				answer();
 			}

@@ -402,14 +402,14 @@
       if (kind === "save") {
         var textLength = Array.from(text).length;
         if (textLength < 2 || textLength > 64) {
-          if (status) status.textContent = "Enter 2 to 64 characters in the search box to save it.";
+          setStatus("Enter 2 to 64 characters in the search box to save it.");
           return;
         }
         // The browser counts UTF-16 units; the server counts code points.
         var nameField = f.querySelector('[name="name"]');
         var nameLength = Array.from(nameField.value.trim()).length;
         if (nameLength < 1 || nameLength > Number(nameField.getAttribute("data-name-max"))) {
-          if (status) status.textContent = "Give the search a name of 1 to " + nameField.getAttribute("data-name-max") + " characters.";
+          setStatus("Give the search a name of 1 to " + nameField.getAttribute("data-name-max") + " characters.");
           return;
         }
         f.querySelector("[data-directory-saved-dn]").value = form.querySelector("[data-directory-search-dn]").value;
@@ -422,7 +422,7 @@
         .then(function (html) {
           setBusy(false);
           showSaved(html);
-          if (status) status.textContent = done;
+          setStatus(done);
           focusName();
         })
         .catch(function (err) {
@@ -430,7 +430,7 @@
           if (err.message === "signed out") return;
           var again = f.querySelector('button[type="submit"]');
           if (again && again.isConnected) again.focus();
-          if (status) status.textContent = err.fromServer ? err.message : "The saved searches could not be changed (" + err.message + ").";
+          setStatus(err.fromServer ? err.message : "The saved searches could not be changed (" + err.message + ").");
         });
     });
 
