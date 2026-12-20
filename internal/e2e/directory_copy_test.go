@@ -146,3 +146,58 @@ Line 2</span>` +
 	statusHas("Copied value of description.")
 	assert.Equal(t, "Line 1\r\nLine 2", clipboard())
 }
+
+// TestDirectory_PendingCopyAnnouncementDoesNotOverwriteANewerStatus arms the
+// copy announcement and writes the status line again before it fires, from the
+// search form and from selecting an entry: the newer message stays.
+func TestDirectory_PendingCopyAnnouncementDoesNotOverwriteANewerStatus(t *testing.T) {
+	page, _, _ := copyPage(t)
+
+	dn := page.Locator("[aria-label='Copy the DN']")
+	require.NoError(t, dn.WaitFor())
+
+	for _, name := range []string{"nothing", "search", "select"} {
+		// The write resolves at once, so the announcement is armed when the
+		// click handler's promise settles; the status line is written next.
+		got, err := page.Evaluate(`async (name) => {
+			navigator.clipboard.writeText = () => Promise.resolve();
+			let answer = null;
+			if (name === 'select') {
+				// The entry answer arrives while the announcement is pending.
+				const realFetch = window.fetch;
+				window.fetch = (url, init) => new Promise((resolve) => {
+					answer = () => { window.fetch = realFetch; resolve(new Response('<p>entry</p>', {status: 200})); };
+				});
+				document.querySelector('[role=treeitem] > .dir-node__row .dir-node__label, [role=treeitem] > .dir-node__row').click();
+			}
+			document.querySelector("[data-copy-what='the DN']").click();
+			await new Promise((resolve) => setTimeout(resolve, 5));
+			if (name === 'search') {
+				const f = document.querySelector('[data-directory-search]');
+				f.querySelector('[name=q]').value = 'a';
+				f.dispatchEvent(new Event('submit', {cancelable: true}));
+			} else if (name === 'select') {
+				answer();
+			}
+			await new Promise((resolve) => setTimeout(resolve, 300));
+			return document.querySelector('[data-directory-status]').textContent;
+		}`, name)
+		require.NoError(t, err, name)
+
+		text, ok := got.(string)
+		require.True(t, ok, name)
+
+		if name == "nothing" {
+			assert.Equal(t, "Copied the DN.", text, "without another write the announcement is made")
+
+			continue
+		}
+
+		assert.NotContains(t, text, "Copied", "%s: the newer status stays", name)
+		assert.NotEmpty(t, text, name)
+
+		if name == "select" {
+			assert.Contains(t, text, "Showing the attributes of")
+		}
+	}
+}

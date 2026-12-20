@@ -29,6 +29,14 @@
   var tree = root.querySelector('[role="tree"]');
   var panel = root.querySelector("[data-directory-entry]");
   var status = root.querySelector("[data-directory-status]");
+  var statusTimer = 0;
+
+  // Every write to the status line goes through here, so a copy announcement
+  // still waiting for its turn cannot overwrite a newer message.
+  function setStatus(text) {
+    clearTimeout(statusTimer);
+    if (status) status.textContent = text;
+  }
   var childrenURL = root.getAttribute("data-children-url");
   var entryURL = root.getAttribute("data-entry-url");
   var searchURL = root.getAttribute("data-search-url");
@@ -110,7 +118,7 @@
   // status line, or a screen reader user hears only "expanded".
   function announceNote(group) {
     var n = group.querySelector(":scope > .dir-note");
-    if (n && status) status.textContent = n.textContent;
+    if (n) setStatus(n.textContent);
   }
 
   function open(item) {
@@ -178,7 +186,7 @@
         if (token !== selectToken) return;
         replaceChildren(panel, parse(html, false).childNodes);
         // The attribute list is long: announce only which entry is shown.
-        if (status) status.textContent = "Showing the attributes of " + item.getAttribute("aria-label") + ".";
+        setStatus("Showing the attributes of " + item.getAttribute("aria-label") + ".");
         window.history.replaceState(null, "", "/directory?dn=" + encodeURIComponent(dn));
       })
       .catch(function (err) {
@@ -189,7 +197,7 @@
         p.textContent = "The entry could not be loaded (" + err.message + ").";
         replaceChildren(panel, [p]);
         // The panel is no live region and focus stays in the tree.
-        if (status) status.textContent = p.textContent;
+        setStatus(p.textContent);
       });
   }
 
@@ -258,10 +266,9 @@
   // breaks exactly as the directory sent them.
   if (navigator.clipboard && window.isSecureContext) {
     // A message set twice in a row is announced twice: clear, then set.
-    var statusTimer = 0;
     var announce = function (text) {
       if (!status) return;
-      if (status) status.textContent = "";
+      setStatus("");
       statusTimer = setTimeout(function () {
         status.textContent = text;
       }, 50);
@@ -324,18 +331,18 @@
       var text = form.querySelector('[name="q"]').value.trim();
       var length = Array.from(text).length;
       if (length < 2 || length > 64) {
-        if (status) status.textContent = "Enter 2 to 64 characters to search.";
+        setStatus("Enter 2 to 64 characters to search.");
         return;
       }
       var dn = form.querySelector("[data-directory-search-dn]").value;
       var token = ++searchToken;
-      if (status) status.textContent = "Searching.";
+      setStatus("Searching.");
       fetchHTML(searchURL + "?dn=" + encodeURIComponent(dn) + "&q=" + encodeURIComponent(text))
         .then(function (html) {
           if (token !== searchToken) return;
           replaceChildren(results, parse(html, false).childNodes);
           var summary = results.querySelector("[data-dir-summary]");
-          if (status && summary) status.textContent = summary.textContent;
+          if (summary) setStatus(summary.textContent);
           results.focus();
         })
         .catch(function (err) {
@@ -345,7 +352,7 @@
           p.setAttribute("data-dir-state", "error");
           p.textContent = "The search could not be run (" + err.message + ").";
           replaceChildren(results, [p]);
-          if (status) status.textContent = p.textContent;
+          setStatus(p.textContent);
         });
     });
   }
