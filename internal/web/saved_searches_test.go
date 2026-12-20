@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -219,6 +220,8 @@ func TestSavedSearches_SaveListDeleteForTheSignedInUser(t *testing.T) {
 	has(t, body, `data-saved-base="`+dirOU+`"`)
 	has(t, body, `data-saved-text="printer"`)
 	has(t, body, `action="/directory/searches/delete"`)
+	has(t, body, `data-name-max="`+strconv.Itoa(savedSearchNameMax)+`"`)
+	lacks(t, body, "maxlength", "the browser counts UTF-16 units; the script counts code points")
 
 	items, err := app.savedSearchStore.List(savedViewer)
 	require.NoError(t, err)

@@ -211,7 +211,7 @@ templ DirectorySavedList(vm DirectorySavedVM) {
 			<input type="hidden" name="q" value="" data-directory-saved-q/>
 			<label for="dir-saved-name" class="dir-search__label">Name for the search above</label>
 			<div class="dir-search__row">
-				<input id="dir-saved-name" class="dir-search__input" type="text" name="name" maxlength={ strconv.Itoa(vm.NameMax) } required autocomplete="off"/>
+				<input id="dir-saved-name" class="dir-search__input" type="text" name="name" data-name-max={ strconv.Itoa(vm.NameMax) } required autocomplete="off"/>
 				<button type="submit" class="dir-search__button">Save</button>
 			</div>
 		</form>

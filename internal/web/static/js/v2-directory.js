@@ -305,6 +305,15 @@
       var name = saved.querySelector('[name="name"]');
       if (name) name.focus();
     };
+    // One change at a time: while a save or delete is on its way the controls
+    // that start another are disabled, so two answers cannot cross and restore
+    // a list that is already out of date.
+    var busy = false;
+    var setBusy = function (on) {
+      busy = on;
+      var controls = saved.querySelectorAll('button[type="submit"], input[name="name"]');
+      for (var c = 0; c < controls.length; c++) controls[c].disabled = on;
+    };
     fetchHTML(savedURL).then(showSaved).catch(function () {});
 
     saved.addEventListener("submit", function (e) {
@@ -312,24 +321,39 @@
       var kind = f.getAttribute && f.getAttribute("data-directory-saved-form");
       if (!kind) return;
       e.preventDefault();
+      if (busy) return;
       var text = form.querySelector('[name="q"]').value.trim();
       if (kind === "save") {
-        if (text.length < 2) {
-          if (status) status.textContent = "Enter at least 2 characters in the search box to save it.";
+        var textLength = Array.from(text).length;
+        if (textLength < 2 || textLength > 64) {
+          if (status) status.textContent = "Enter 2 to 64 characters in the search box to save it.";
+          return;
+        }
+        // The browser counts UTF-16 units; the server counts code points.
+        var nameField = f.querySelector('[name="name"]');
+        var nameLength = Array.from(nameField.value.trim()).length;
+        if (nameLength < 1 || nameLength > Number(nameField.getAttribute("data-name-max"))) {
+          if (status) status.textContent = "Give the search a name of 1 to " + nameField.getAttribute("data-name-max") + " characters.";
           return;
         }
         f.querySelector("[data-directory-saved-dn]").value = form.querySelector("[data-directory-search-dn]").value;
         f.querySelector("[data-directory-saved-q]").value = text;
       }
       var done = kind === "save" ? "Search saved." : "Saved search deleted.";
-      fetchHTML(f.getAttribute("action"), { method: "POST", body: new URLSearchParams(new FormData(f)) })
+      var body = new URLSearchParams(new FormData(f));
+      setBusy(true);
+      fetchHTML(f.getAttribute("action"), { method: "POST", body: body })
         .then(function (html) {
+          setBusy(false);
           showSaved(html);
           if (status) status.textContent = done;
           focusName();
         })
         .catch(function (err) {
+          setBusy(false);
           if (err.message === "signed out") return;
+          var again = f.querySelector('button[type="submit"]');
+          if (again && again.isConnected) again.focus();
           if (status) status.textContent = err.fromServer ? err.message : "The saved searches could not be changed (" + err.message + ").";
         });
     });
