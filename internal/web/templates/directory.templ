@@ -195,40 +195,42 @@ templ DirectoryViewPage(vm DirectoryViewVM, palettePinned []PinnedEntry) {
 				} else if len(vm.Rows) == 0 {
 					<p class="dir-note" data-dir-state="empty">No entries match this view.</p>
 				} else if len(vm.Rows) > 0 {
-					<table class="list-table dir-attrs dir-view">
-						<caption class="sr-only">{ vm.Label }</caption>
-						<thead>
-							<tr>
-								<th scope="col">Entry</th>
-								for _, col := range vm.Columns {
-									<th scope="col">{ col.Label }</th>
-								}
-							</tr>
-						</thead>
-						<tbody>
-							for _, row := range vm.Rows {
-								<tr data-kind={ row.Kind }>
-									<th scope="row" class="dir-attrs__name">
-										<span class="dir-node__icon" aria-hidden="true">@iconForEntity(row.Kind)</span>
-										<a href={ templ.SafeURL(row.URL) } class="dir-view__link">{ row.Label }</a>
-									</th>
-									for _, cell := range row.Cells {
-										<td>
-											for _, v := range cell {
-												<div class="dir-value">
-													if v.Note {
-														<em class="dir-value__note">{ v.Text }</em>
-													} else {
-														<span class="dir-value__text">{ v.Text }</span>
-													}
-												</div>
-											}
-										</td>
+					<div class="dir-view-scroll" role="region" tabindex="0" aria-label={ vm.Label + ", table" }>
+						<table class="list-table dir-attrs dir-view">
+							<caption class="sr-only">{ vm.Label }</caption>
+							<thead>
+								<tr>
+									<th scope="col">Entry</th>
+									for _, col := range vm.Columns {
+										<th scope="col">{ col.Label }</th>
 									}
 								</tr>
-							}
-						</tbody>
-					</table>
+							</thead>
+							<tbody>
+								for _, row := range vm.Rows {
+									<tr data-kind={ row.Kind }>
+										<th scope="row" class="dir-attrs__name">
+											<span class="dir-node__icon" aria-hidden="true">@iconForEntity(row.Kind)</span>
+											<a href={ templ.SafeURL(row.URL) } class="dir-view__link">{ row.Label }</a>
+										</th>
+										for _, cell := range row.Cells {
+											<td>
+												for _, v := range cell {
+													<div class="dir-value">
+														if v.Note {
+															<em class="dir-value__note">{ v.Text }</em>
+														} else {
+															<span class="dir-value__text">{ v.Text }</span>
+														}
+													</div>
+												}
+											</td>
+										}
+									</tr>
+								}
+							</tbody>
+						</table>
+					</div>
 					if vm.Truncated {
 						<p class="dir-note" data-dir-state="truncated">{ "More entries match this view than the table shows. It lists " + strconv.Itoa(len(vm.Rows)) + " of them, chosen by the directory and sorted by name. A narrower filter shows the rest." }</p>
 					}

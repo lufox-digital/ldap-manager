@@ -176,3 +176,62 @@ func TestDirectoryViews_MobileMenuScrollsAndWrapsLongLabels(t *testing.T) {
 	assert.Equal(t, true, result["overflows"], "the links do not fit the menu, so it has to scroll")
 	assert.LessOrEqual(t, cut, 1.0, "the long label breaks inside its link")
 }
+
+// TestDirectoryViews_WideTableScrollsInsideItsRegion gives the table of a view
+// eight columns, one named like the longest attribute of Active Directory, at
+// 320 px: the page does not scroll sideways, the region around the table does,
+// and it is a focusable, named region.
+func TestDirectoryViews_WideTableScrollsInsideItsRegion(t *testing.T) {
+	cfg := DefaultTestConfig()
+	tb := NewTestBrowser(t, cfg)
+	defer tb.Close()
+
+	page := tb.NewPage(t)
+	tp := NewTestPage(t, page, cfg)
+	require.NoError(t, tp.LoginAsTestUser())
+	require.NoError(t, page.SetViewportSize(320, 700))
+	tp.Navigate("/directory/views/printers")
+
+	require.NoError(t, page.Locator(".dir-view-scroll table").WaitFor())
+
+	got, err := page.Evaluate(`() => {
+		const region = document.querySelector('.dir-view-scroll');
+		const table = region.querySelector('table');
+		const names = ['cn', 'description', 'sn', 'mail', 'telephoneNumber', 'title', 'msDS-FailedInteractiveLogonCountAtLastSuccessfulLogon'];
+		const head = table.querySelector('thead tr');
+		for (const name of names.slice(2)) {
+			const th = head.lastElementChild.cloneNode(true);
+			th.textContent = name;
+			head.appendChild(th);
+		}
+		head.lastElementChild.textContent = names[names.length - 1];
+		for (const row of table.querySelectorAll('tbody tr')) {
+			for (let i = 0; i < names.length - 2; i++) {
+				const td = document.createElement('td');
+				td.textContent = 'x'.repeat(24);
+				row.appendChild(td);
+			}
+		}
+		const de = document.documentElement;
+		return {
+			columns: head.children.length,
+			sideways: de.scrollWidth - de.clientWidth,
+			regionScrolls: region.scrollWidth > region.clientWidth,
+			overflowX: getComputedStyle(region).overflowX,
+			role: region.getAttribute('role'),
+			tabindex: region.getAttribute('tabindex'),
+			label: region.getAttribute('aria-label'),
+		};
+	}`)
+	require.NoError(t, err)
+
+	result, ok := got.(map[string]interface{})
+	require.True(t, ok)
+	assert.EqualValues(t, 8, result["columns"])
+	assert.EqualValues(t, 0, result["sideways"], "the page does not scroll sideways")
+	assert.Equal(t, true, result["regionScrolls"], "the region around the table scrolls")
+	assert.Equal(t, "auto", result["overflowX"])
+	assert.Equal(t, "region", result["role"])
+	assert.Equal(t, "0", result["tabindex"])
+	assert.Contains(t, result["label"], "Printers")
+}
