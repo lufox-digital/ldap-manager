@@ -95,9 +95,10 @@ directory_views:
 | `filter`  | Optional, default `(objectClass=*)`. An LDAP filter of up to 1024 characters.              |
 | `columns` | Optional, up to 8, default `cn`. An attribute name, or `attribute` with a `label`.         |
 
-The table lists up to 200 entries, sorted by name, with a link to each entry in the browser. A cell shows up to five
-values and counts the rest. The search runs with the signed-in user's own bind, so the table shows what that account
-may read, within 8 seconds.
+The table lists up to 200 of the matching entries, sorted by name, with a link to each entry in the browser. When more
+entries match, the directory chooses which 200 are listed, not the name, and a note says so; a narrower filter shows
+the rest. A cell shows up to five values and counts the rest. The search runs with the signed-in user's own bind, so the
+table shows what that account may read, within 8 seconds.
 
 The filter is the operator's own and may be any LDAP filter. The file is trusted; the denylist of secret attributes
 still applies: the file is refused if a filter names one of them (`userPassword`, `unicodePwd` and the others listed

@@ -212,7 +212,7 @@ templ DirectoryViewPage(vm DirectoryViewVM, palettePinned []PinnedEntry) {
 						</tbody>
 					</table>
 					if vm.Truncated {
-						<p class="dir-note" data-dir-state="truncated">{ "Showing the first " + strconv.Itoa(len(vm.Rows)) + " entries. More match this view." }</p>
+						<p class="dir-note" data-dir-state="truncated">{ "More entries match this view than the table shows. It lists " + strconv.Itoa(len(vm.Rows)) + " of them, chosen by the directory and sorted by name. A narrower filter shows the rest." }</p>
 					}
 				}
 			</div>

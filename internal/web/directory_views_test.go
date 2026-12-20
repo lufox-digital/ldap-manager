@@ -311,7 +311,8 @@ func TestDirectoryView_StopsAtTheCap(t *testing.T) {
 	require.Equal(t, http.StatusOK, status)
 
 	has(t, body, `data-dir-state="truncated"`)
-	has(t, body, "Showing the first 200 entries")
+	has(t, body, "It lists 200 of them, chosen by the directory and sorted by name. A narrower filter shows the rest.")
+	lacks(t, body, "Showing the first")
 	assert.Equal(t, directoryViewCap, strings.Count(body, `<tr data-kind=`))
 	assert.LessOrEqual(t, f.pulled, directoryViewCap+1)
 }
@@ -323,7 +324,7 @@ func TestDirectoryView_ServerLimitUnreadableAndEmpty(t *testing.T) {
 	app, cookies := viewApp(t, f, printersView)
 
 	_, body := dirGet(t, app, cookies, "/directory/views/printers", nil)
-	has(t, body, "Showing the first 2 entries")
+	has(t, body, "It lists 2 of them, chosen by the directory and sorted by name.")
 
 	f = newFakeDirectory()
 	f.errs[dirOU] = &goldap.Error{ResultCode: goldap.LDAPResultNoSuchObject}
