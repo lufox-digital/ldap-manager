@@ -111,11 +111,13 @@ func partialSearch(err error) bool {
 }
 
 // searchDirectory lists the entries below base whose name attributes contain
-// text, up to directorySearchCap. A base the bind cannot see gives Unreadable;
-// a server that stops on a size, time or administrative limit gives the
-// matches of the pages it completed with Truncated, and nothing when it stopped
-// on the first page: a time or administrative limit then is an error, and a
-// size limit is Truncated with no matches.
+// text, up to directorySearchCap. A base the bind cannot see gives Unreadable.
+//
+// The one page asked for holds directorySearchCap+1 entries: the extra entry
+// shows that more match and ends the read, with no second page to ask for. The
+// iterator drops the page a server limit stops, so a stop on a size limit is
+// Truncated with no matches, and a stop on a time or administrative limit is an
+// error that tells the user to narrow the search.
 func searchDirectory(ctx context.Context, r directoryReader, base, text string) (templates.DirectorySearchVM, error) {
 	vm := templates.DirectorySearchVM{Base: base, Query: text, Cap: directorySearchCap}
 
@@ -125,18 +127,13 @@ func searchDirectory(ctx context.Context, r directoryReader, base, text string) 
 		directorySearchFilter(text), directorySearchResultAttrs, nil,
 	)
 
-	for entry, err := range r.SearchPagedIter(ctx, req, directoryPageSize) {
+	for entry, err := range r.SearchPagedIter(ctx, req, directorySearchCap+1) {
 		if err != nil {
 			switch {
 			case hidden(err):
 				vm.Unreadable = true
 				vm.Results = nil
 			case resultCode(err) == int(goldap.LDAPResultSizeLimitExceeded):
-				vm.Truncated = true
-			case partialSearch(err) && len(vm.Results) > 0:
-				// A page the server stopped on is dropped whole, so these are the
-				// matches of the pages before it: they are listed, and more may
-				// exist.
 				vm.Truncated = true
 			default:
 				return vm, fmt.Errorf("search: %w", err)

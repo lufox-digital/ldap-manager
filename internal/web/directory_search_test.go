@@ -146,16 +146,43 @@ func TestDirectory_SearchStopsAtTheCap(t *testing.T) {
 	assert.LessOrEqual(t, f.pulled, directorySearchCap+1)
 }
 
-func TestDirectory_SearchServerLimitKeepsTheMatches(t *testing.T) {
+// The cap is detected on the first page: it holds one entry more than the cap,
+// so a search with exactly the cap lists all and is not cut, and one with more
+// asks for no second page.
+func TestDirectory_SearchAsksForOnePageAndStopsAtTheExtraEntry(t *testing.T) {
 	f := newFakeDirectory()
-	f.children[dirBase] = matches(directoryPageSize + 20)
-	f.errs[dirBase] = &goldap.Error{ResultCode: goldap.LDAPResultSizeLimitExceeded}
+	f.children[dirBase] = matches(directorySearchCap)
 	app, cookies := directoryApp(t, f)
 
 	status, body := searchGet(t, app, cookies, dirBase, "mm")
 	require.Equal(t, http.StatusOK, status)
-	has(t, body, "Showing the first 100 matches")
-	assert.Equal(t, directoryPageSize, strings.Count(body, "dir-results__item"), "the page the server failed on is dropped")
+	has(t, body, `data-dir-state="found"`)
+	assert.Equal(t, directorySearchCap, strings.Count(body, "dir-results__item"))
+	assert.Equal(t, uint32(directorySearchCap+1), f.pageSize, "one page holds the cap and the extra entry")
+	assert.Equal(t, 1, f.pages)
+
+	f = newFakeDirectory()
+	f.children[dirBase] = matches(directorySearchCap + 1)
+	app, cookies = directoryApp(t, f)
+
+	status, body = searchGet(t, app, cookies, dirBase, "mm")
+	require.Equal(t, http.StatusOK, status)
+	has(t, body, `data-dir-state="truncated"`)
+	assert.Equal(t, directorySearchCap, strings.Count(body, "dir-results__item"))
+	assert.Equal(t, 1, f.pages)
+	assert.Equal(t, directorySearchCap+1, f.pulled)
+
+	// A server limit behind the full first page is never reached.
+	for _, code := range []uint16{goldap.LDAPResultSizeLimitExceeded, goldap.LDAPResultTimeLimitExceeded, goldap.LDAPResultAdminLimitExceeded} {
+		f = newFakeDirectory()
+		f.children[dirBase] = matches(directorySearchCap + 20)
+		f.errs[dirBase] = &goldap.Error{ResultCode: code}
+		app, cookies = directoryApp(t, f)
+
+		status, body = searchGet(t, app, cookies, dirBase, "mm")
+		require.Equal(t, http.StatusOK, status)
+		has(t, body, "Showing the first 100 matches")
+	}
 }
 
 // The iterator drops the page a server limit stops, so a limit on the first
@@ -173,24 +200,6 @@ func TestDirectory_SearchLimitOnTheFirstPageIsNotAnEmptyResult(t *testing.T) {
 	has(t, body, "use a longer text")
 	lacks(t, body, "No entries match")
 	lacks(t, body, "dir-results__item")
-}
-
-// A server stop on its time or administrative limit keeps the matches of the
-// pages completed before it, marked cut.
-func TestDirectory_SearchKeepsTheMatchesOfCompletePages(t *testing.T) {
-	for name, code := range map[string]uint16{"time limit": goldap.LDAPResultTimeLimitExceeded, "admin limit": goldap.LDAPResultAdminLimitExceeded} {
-		t.Run(name, func(t *testing.T) {
-			f := newFakeDirectory()
-			f.children[dirBase] = matches(directoryPageSize + 3)
-			f.errs[dirBase] = &goldap.Error{ResultCode: code}
-			app, cookies := directoryApp(t, f)
-
-			status, body := searchGet(t, app, cookies, dirBase, "mm")
-			require.Equal(t, http.StatusOK, status)
-			has(t, body, `data-dir-state="truncated"`)
-			has(t, body, "Showing the first 100 matches")
-		})
-	}
 }
 
 // With no complete page before the stop, a time or administrative limit is an
