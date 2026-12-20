@@ -105,6 +105,9 @@ type App struct {
 	stopCacheLog    chan struct{} // Stops periodicCacheLogging goroutine
 	pinnedStore     *PinnedStore  // Per-user pinned-items store (spec §6.5)
 	pinnedDB        *bolt.DB      // Underlying bbolt handle for pinnedStore (nil when in-memory)
+	// savedSearchStore keeps the directory browser's saved searches in the
+	// same bbolt file as the pins. Nil when that file is off.
+	savedSearchStore *SavedSearchStore
 }
 
 // pinnedStorePath returns the bbolt file path for the per-user pinned
@@ -342,6 +345,8 @@ func NewApp(opts *options.Opts) (*App, error) {
 		}
 	}
 
+	savedSearchStore := openSavedSearchStore(pinnedDB)
+
 	a := &App{
 		ldapConfig:      opts.LDAP,
 		ldapOpts:        ldapOpts,
@@ -362,6 +367,8 @@ func NewApp(opts *options.Opts) (*App, error) {
 		stopCacheLog:    make(chan struct{}),
 		pinnedStore:     pinnedStore,
 		pinnedDB:        pinnedDB,
+
+		savedSearchStore: savedSearchStore,
 	}
 
 	// Setup all routes
@@ -534,6 +541,7 @@ func (a *App) setupRoutes() {
 	// reason: they read through the viewer's own bind and need the session
 	// only, so a viewer snapshot (re)load must not hold or fail them.
 	a.registerDirectoryFragments(f, a.requireSession(), a.csrfHandler)
+	a.registerDirectorySavedSearches(f, a.requireSession(), a.csrfHandler)
 
 	// Protected routes with template caching for GET requests
 	protected := f.Group("/", a.RequireAuth(), a.csrfHandler)
