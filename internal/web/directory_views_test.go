@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -273,6 +274,12 @@ func TestDirectoryView_CellsShowTextBinaryAndMore(t *testing.T) {
 
 	has(t, body, "+2 more")
 	has(t, body, "binary, 3 bytes")
+
+	cells := regexp.MustCompile(`(?s)<td>(.*?)</td>`).FindAllStringSubmatch(body, -1)
+	require.Len(t, cells, 3)
+	assert.Contains(t, cells[0][1], ">1</span>", "each value in the cell of its column")
+	assert.Contains(t, cells[1][1], "binary, 3 bytes")
+	assert.NotContains(t, cells[2][1], "dir-value", "the entry has no mail")
 	assert.Equal(t, directoryViewCellCap+1, strings.Count(body, `class="dir-value__text"`)-1, "five values, the note and the binary one; the entry has no mail")
 }
 

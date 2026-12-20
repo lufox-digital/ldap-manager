@@ -447,25 +447,30 @@ func directoryViewCells(entry *goldap.Entry, columns []templates.DirectoryViewCo
 		}
 
 		for _, attr := range entry.Attributes {
-			if !strings.EqualFold(attr.Name, col.Attribute) {
-				continue
-			}
-
-			for j, raw := range attr.ByteValues {
-				if j >= directoryViewCellCap {
-					cells[i] = append(cells[i], "+"+strconv.Itoa(len(attr.ByteValues)-directoryViewCellCap)+" more")
-
-					break
-				}
-
-				if isDisplayText(raw) {
-					cells[i] = append(cells[i], string(raw))
-				} else {
-					cells[i] = append(cells[i], "binary, "+strconv.Itoa(len(raw))+" bytes")
-				}
+			if strings.EqualFold(attr.Name, col.Attribute) {
+				cells[i] = append(cells[i], directoryViewValues(attr.ByteValues)...)
 			}
 		}
 	}
 
 	return cells
+}
+
+// directoryViewValues lists the first directoryViewCellCap values of one
+// attribute for display and counts the rest.
+func directoryViewValues(values [][]byte) []string {
+	out := make([]string, 0, min(len(values), directoryViewCellCap+1))
+
+	for j, raw := range values {
+		switch {
+		case j >= directoryViewCellCap:
+			return append(out, "+"+strconv.Itoa(len(values)-directoryViewCellCap)+" more")
+		case isDisplayText(raw):
+			out = append(out, string(raw))
+		default:
+			out = append(out, "binary, "+strconv.Itoa(len(raw))+" bytes")
+		}
+	}
+
+	return out
 }
