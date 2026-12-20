@@ -19,6 +19,11 @@ the entry you choose. It only reads. It is also available in [read-only mode](co
   attributes and a few more) never show their value, also where the directory would return it.
 - **One read at a time.** A session reads the directory one request at a time: a second request waits for the first
   and answers "busy" (503) if the first has not ended within 8 seconds.
+- **Search.** The search box (shown with JavaScript on) looks below the selected entry, or below the base when none is
+  selected. The text must be 2 to 64 characters and is matched as a substring against `cn`, `uid`,
+  `sAMAccountName`, `displayName`, `mail` and `ou`; characters such as `*` and `(` are plain characters, not
+  filter syntax. It lists the first 100 matches as links to their entry view and says when more exist. A search is a
+  read like any other: with your own sign-in, one at a time, within 8 seconds.
 - **Address.** `/directory?dn=<DN>` shows the attributes of that entry without JavaScript. The tree starts closed;
   opening it down to that entry is not done yet.
 
@@ -47,6 +52,7 @@ rejects your sign-in ends the session.
 
 ## Not included yet
 
-Searching inside a subtree, a search with its own filter and scope, saved searches, navigation entries and table views
+A search with its own filter and scope (a typed filter would let a yes-or-no answer reveal attributes that the entry
+view hides), saved searches, navigation entries and table views
 defined in a configuration file, attribute labels and columns, copying values, and opening the tree down to a linked
 entry.
