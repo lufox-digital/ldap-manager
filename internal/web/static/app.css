@@ -551,7 +551,10 @@ html:has(> body.has-page-scroll) {
 
 .topnav-secondary__links {
     display: flex;
-    gap: 1.5rem;
+    /* Many links wrap onto further rows instead of overflowing the bar
+     * (WCAG 1.4.10 reflow). */
+    flex-wrap: wrap;
+    gap: 0.25rem 1.5rem;
     align-items: stretch;
     /* Center the primary nav tabs so they form a balanced cluster across
      * the full-width bar; flex-start made the three links hug the left

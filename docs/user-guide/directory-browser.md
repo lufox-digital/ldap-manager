@@ -101,7 +101,8 @@ the rest. A cell shows up to five values and counts the rest. The search runs wi
 table shows what that account may read, within 8 seconds.
 
 If the directory stops the search at a limit before it lists any entry, the page says so and that a narrower filter can
-find entries. An entry whose values could not be read completely is left out, and a note counts such entries. On Active
+find entries. If the directory reports an error after it has listed entries, the table keeps them and a note says
+that it may be incomplete. A lost connection or the 8-second limit still ends the read with an error. On Active
 Directory the `member` column is read as its first range only; a cell with more values ends in "more".
 
 The filter is the operator's own and may be any LDAP filter. The file is trusted; the denylist of secret attributes

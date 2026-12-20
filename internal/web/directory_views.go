@@ -399,13 +399,12 @@ func directoryViewAttrs(columns []templates.DirectoryViewColumn, isActiveDirecto
 // runDirectoryView reads the entries of a view: up to directoryViewCap, with
 // the columns the view names and nothing else but the classes.
 //
-// An error the iterator yields and then goes on after is one entry's failed
-// range follow-up: that entry is left out and counted, whatever its result
-// code. An error with nothing after it is the search's own: a size limit cuts
-// the view, an entry that cannot be read blanks it, anything else fails the
-// read. The iterator ends after a page error, so a follow-up that fails on the
-// very last entry reads as a search error as well. Before the first entry has
-// arrived, a size limit or an unreadable base ends the read at once.
+// Before the first entry, an error is the read's own: an entry the bind cannot
+// see is Unreadable, a size limit is Truncated, anything else fails the read.
+// Later errors may be one entry's failed range follow-up, which the iterator
+// yields before it goes on: the rows read so far stay and the page says that
+// it may be incomplete. Only an error of the context or the connection ends the
+// read then.
 func runDirectoryView(
 	ctx context.Context, r directoryReader, view DirectoryView, isActiveDirectory bool,
 ) (templates.DirectoryViewVM, error) {
@@ -418,24 +417,21 @@ func runDirectoryView(
 		0, int(directoryTimeout/time.Second), false, view.Filter, directoryViewAttrs(view.Columns, isActiveDirectory), nil,
 	)
 
-	var pending error
-
 	for entry, err := range r.SearchPagedIter(ctx, req, directoryPageSize) {
-		if pending != nil {
-			vm.Skipped++
-			pending = nil
-		}
-
 		if err != nil {
-			// Only before the first entry has arrived does an error end the
-			// read at once. Later it may be one entry's follow-up (whatever
-			// its result code), so it counts as a skipped entry when more
-			// follows, and ends the read when it is the last thing yielded.
-			if len(vm.Rows) == 0 && vm.Skipped == 0 && endsViewRead(&vm, err) {
-				break
+			if len(vm.Rows) == 0 && !vm.Incomplete {
+				if endsViewRead(&vm, err) {
+					break
+				}
+
+				return vm, fmt.Errorf("view %s: %w", view.ID, err)
 			}
 
-			pending = err
+			if readIsGone(ctx, err) {
+				return vm, fmt.Errorf("view %s: %w", view.ID, err)
+			}
+
+			vm.Incomplete = true
 
 			continue
 		}
@@ -455,10 +451,6 @@ func runDirectoryView(
 		})
 	}
 
-	if pending != nil && !endsViewRead(&vm, pending) {
-		return vm, fmt.Errorf("view %s: %w", view.ID, pending)
-	}
-
 	sort.SliceStable(vm.Rows, func(i, j int) bool {
 		a, b := vm.Rows[i], vm.Rows[j]
 		if la, lb := strings.ToLower(a.Label), strings.ToLower(b.Label); la != lb {
@@ -471,15 +463,20 @@ func runDirectoryView(
 	return vm, nil
 }
 
-// endsViewRead records an error that ends the read as a state of the view: an
-// entry the bind cannot see, or a size limit of the server. It reports false
+// readIsGone reports an error that ends the read whatever came before: the
+// context is over, or the connection is lost.
+func readIsGone(ctx context.Context, err error) bool {
+	return ctx.Err() != nil || isTimeout(err) || goldap.IsErrorWithCode(err, goldap.ErrorNetwork)
+}
+
+// endsViewRead records an error before the first entry as a state of the view:
+// an entry the bind cannot see, or a size limit of the server. It reports false
 // for any other error.
 func endsViewRead(vm *templates.DirectoryViewVM, err error) bool {
 	switch {
 	case hidden(err):
 		vm.Unreadable = true
 		vm.Rows = nil
-		vm.Skipped = 0
 	case resultCode(err) == int(goldap.LDAPResultSizeLimitExceeded):
 		vm.Truncated = true
 	default:

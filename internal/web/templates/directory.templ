@@ -163,9 +163,9 @@ type DirectoryViewVM struct {
 	Truncated  bool
 	Unreadable bool
 	Cap        int
-	// Skipped counts matching entries whose values could not be read and that
-	// are left out.
-	Skipped int
+	// Incomplete is set when the directory reported an error after entries
+	// had been read: the table may lack entries.
+	Incomplete bool
 }
 
 // DirectoryViewPage renders one directory view as a table.
@@ -220,8 +220,8 @@ templ DirectoryViewPage(vm DirectoryViewVM, palettePinned []PinnedEntry) {
 						<p class="dir-note" data-dir-state="truncated">{ "More entries match this view than the table shows. It lists " + strconv.Itoa(len(vm.Rows)) + " of them, chosen by the directory and sorted by name. A narrower filter shows the rest." }</p>
 					}
 				}
-				if vm.Skipped > 0 {
-					<p class="dir-note" data-dir-state="skipped">{ strconv.Itoa(vm.Skipped) + " matching entries could not be read completely and are not listed." }</p>
+				if vm.Incomplete {
+					<p class="dir-note" data-dir-state="incomplete">The directory did not deliver every entry, so the table may be incomplete.</p>
 				}
 			</div>
 			@paletteV2WithPinned(palettePinned)
