@@ -42,6 +42,7 @@ func (a *App) unlockLimit() time.Duration {
 const (
 	nothingSentText  = "so nothing was sent to the directory."
 	notUnlockedTitle = "Not unlocked."
+	unlockSentTitle  = "Unlock sent."
 )
 
 // Result tokens of an unlock request. They are the only outcome text of the
@@ -721,7 +722,7 @@ func unlockResultFor(refusal *unlockRefusal, vm *templates.AccountSecurityVM) *t
 	case vm.Locked && vm.LockKind == ldap.AccountLockTemporary:
 		// The form is offered only for a lock the unlock removes, so a
 		// temporary lockout that remains is one the unlock leaves in place.
-		return &templates.UnlockResult{Title: "Unlock sent.", Message: temporaryLockRemains(vm.TemporaryLockUntil)}
+		return &templates.UnlockResult{Title: unlockSentTitle, Message: temporaryLockRemains(vm.TemporaryLockUntil)}
 	case vm.Locked:
 		return &templates.UnlockResult{
 			Title: notUnlockedTitle,
@@ -731,13 +732,13 @@ func unlockResultFor(refusal *unlockRefusal, vm *templates.AccountSecurityVM) *t
 		}
 	case !vm.LockKnown:
 		return &templates.UnlockResult{
-			Title:   "Unlock sent.",
+			Title:   unlockSentTitle,
 			Message: "The directory accepted the request, but the state could not be read afterwards.",
 		}
 	}
 
 	return &templates.UnlockResult{
-		Title:   "Unlock sent.",
+		Title:   unlockSentTitle,
 		Message: "The directory accepted the request. The state read afterwards is shown below.",
 	}
 }
