@@ -126,7 +126,8 @@ func configurePpolicy(t *testing.T, env *ldapIntegrationEnv) {
 	overlay.Attribute("olcPPolicyHashCleartext", []string{"TRUE"})
 	require.NoError(t, cfg.Add(overlay), "enable the ppolicy overlay")
 
-	const opAttrs = "pwdAccountLockedTime,pwdFailureTime,pwdChangedTime,pwdReset,pwdPolicySubentry,pwdStartTime,pwdEndTime"
+	const opAttrs = "pwdAccountLockedTime,pwdAccountTmpLockoutEnd,pwdFailureTime,pwdChangedTime,pwdReset,pwdPolicySubentry," +
+		"pwdStartTime,pwdEndTime"
 
 	acl := goldap.NewModifyRequest("olcDatabase={1}mdb,cn=config", nil)
 	acl.Add("olcAccess", []string{
@@ -184,8 +185,10 @@ func seedPpolicyDirectory(t *testing.T, env *ldapIntegrationEnv) {
 		require.NoError(t, l.Add(add))
 	}
 
-	for _, cn := range []string{"viewer", "locked", "expired", "permanent", "unlocked", "shy", "secretpolicy", "implicit",
-		"future", "futurezero", "nodur", "zerodur", "hiddenflag", "notyet", "ended", "resetyes", "resetoff", "resetabsent"} {
+	for _, cn := range []string{
+		"viewer", "locked", "expired", "permanent", "unlocked", "shy", "secretpolicy", "implicit",
+		"future", "futurezero", "nodur", "zerodur", "hiddenflag", "notyet", "ended", "resetyes", "resetoff", "resetabsent",
+	} {
 		add := goldap.NewAddRequest(secUser(cn), nil)
 		add.Attribute("objectClass", []string{"inetOrgPerson", "organizationalPerson", "person", "top"})
 		add.Attribute("cn", []string{cn})
@@ -332,12 +335,13 @@ func TestAccountSecurity_PpolicyIntegration(t *testing.T) {
 	})
 
 	// What the service reader could read, the viewer's own bind cannot: the
-	// section must not show the service account's view.
+	// section must not show the service account's view. The library cannot
+	// prove the hidden stamp absent, so the lock reads Unknown.
 	t.Run("hidden attribute is not read with the service account", func(t *testing.T) {
 		text := section("shy")
 		assert.NotContains(t, text, "Locked Yes")
-		assert.Contains(t, text, "Locked No lock recorded")
-		assert.Contains(t, text, "absent or not readable")
+		assert.Contains(t, text, "Locked Unknown")
+		assert.Contains(t, text, "is not readable with your account")
 	})
 
 	t.Run("unreadable policy reads unknown", func(t *testing.T) {
@@ -408,4 +412,98 @@ func TestAccountSecurity_PpolicyIntegration(t *testing.T) {
 			assert.Equal(t, want, strings.Contains(body, ">locked</span>"), cn)
 		}
 	})
+}
+
+// seedLockCase adds, as the root DN, a policy and a user that names it, and
+// sets the user's lock attributes. pwdAccountTmpLockoutEnd is written with the
+// Relax control, which slapd requires for that attribute.
+func seedLockCase(t *testing.T, env *ldapIntegrationEnv, cn string, policy map[string]string, lock map[string]string) {
+	t.Helper()
+
+	l := dialScope(t, env)
+	require.NoError(t, l.Bind(secAdminDN, secAdminPass))
+
+	policyDN := "cn=" + cn + ",ou=policies," + secBaseDN
+	add := goldap.NewAddRequest(policyDN, nil)
+	add.Attribute("objectClass", []string{"top", "device", "pwdPolicy"})
+	add.Attribute("cn", []string{cn})
+	add.Attribute("pwdAttribute", []string{"2.5.4.35"})
+
+	for name, value := range policy {
+		add.Attribute(name, []string{value})
+	}
+
+	require.NoError(t, l.Add(add), "add policy %s", cn)
+
+	user := goldap.NewAddRequest(secUser(cn), nil)
+	user.Attribute("objectClass", []string{"inetOrgPerson", "organizationalPerson", "person", "top"})
+	user.Attribute("cn", []string{cn})
+	user.Attribute("sn", []string{cn})
+	user.Attribute("userPassword", []string{"pw-" + cn})
+	require.NoError(t, l.Add(user), "add user %s", cn)
+
+	setOp(t, l, secUser(cn), "pwdPolicySubentry", policyDN)
+
+	relax := goldap.NewControlString("1.3.6.1.4.1.4203.666.5.12", true, "")
+	for name, value := range lock {
+		mod := goldap.NewModifyRequest(secUser(cn), []goldap.Control{relax})
+		mod.Replace(name, []string{value})
+		require.NoError(t, l.Modify(mod), "set %s on %s", name, cn)
+	}
+}
+
+// A lock stamp and a temporary lockout after failed sign-ins can be in effect
+// together. The section shows both: the stamp, which an unlock removes, and
+// the temporary lockout, which stays until it ends.
+func TestAccountSecurity_PpolicyIntegrationTemporaryLockBesideTheStamp(t *testing.T) {
+	env := startPpolicyDirectory(t)
+
+	now := time.Now().UTC()
+	stamp := func(at time.Time) string { return at.Format("20060102150405Z") }
+
+	seedLockCase(t, env, "bothlocks", map[string]string{"pwdLockout": "TRUE", "pwdLockoutDuration": "3600"}, map[string]string{
+		"pwdAccountLockedTime":    stamp(now.Add(-10 * time.Minute)),
+		"pwdAccountTmpLockoutEnd": stamp(now.Add(30 * time.Minute)),
+	})
+
+	app, store := setupLDAPTestApp(t, env)
+	cookies := scopeSessionWith(t, store, secViewerDN, secViewerPass)
+
+	status, body := scopeBody(t, app, "/account-security/"+url.PathEscape(secUser("bothlocks")), cookies)
+	require.Equal(t, http.StatusOK, status)
+
+	text := securityText(t, body)
+	assert.Contains(t, text, "Locked Yes Locked since "+now.Add(-10*time.Minute).Format("2006-01-02 15:04")+" UTC.")
+	assert.Contains(t, text, "A temporary lock after failed sign-ins also applies until "+
+		now.Add(30*time.Minute).Format("2006-01-02 15:04")+" UTC")
+}
+
+// A policy without pwdLockout does not lock (slapd reads it as FALSE), so a
+// recorded lock stamp is no lock: the row says not locked and why, not Unknown.
+func TestAccountSecurity_PpolicyIntegrationLockoutNotEnforced(t *testing.T) {
+	env := startPpolicyDirectory(t)
+
+	at := time.Now().UTC().Add(-time.Minute)
+	stamp := at.Format("20060102150405Z")
+	want := "Locked No A lock is recorded at " + at.Format("2006-01-02 15:04") +
+		" UTC, but the password policy does not enforce lockout."
+
+	seedLockCase(t, env, "lockoutabsent", map[string]string{"pwdLockoutDuration": "3600"},
+		map[string]string{"pwdAccountLockedTime": stamp})
+	seedLockCase(t, env, "lockoutfalse", map[string]string{"pwdLockout": "FALSE", "pwdLockoutDuration": "3600"},
+		map[string]string{"pwdAccountLockedTime": stamp})
+
+	app, store := setupLDAPTestApp(t, env)
+	cookies := scopeSessionWith(t, store, secViewerDN, secViewerPass)
+
+	for _, cn := range []string{"lockoutabsent", "lockoutfalse"} {
+		t.Run(cn, func(t *testing.T) {
+			status, body := scopeBody(t, app, "/account-security/"+url.PathEscape(secUser(cn)), cookies)
+			require.Equal(t, http.StatusOK, status)
+
+			text := securityText(t, body)
+			assert.Contains(t, text, want)
+			assert.NotContains(t, text, "Locked Unknown")
+		})
+	}
 }

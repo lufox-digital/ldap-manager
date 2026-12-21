@@ -28,7 +28,6 @@ import (
 	"github.com/netresearch/ldap-manager/internal/ldap_cache"
 	"github.com/netresearch/ldap-manager/internal/ldap_cache/cachetest"
 	"github.com/netresearch/ldap-manager/internal/options"
-	"github.com/netresearch/ldap-manager/internal/web/templates"
 )
 
 const (
@@ -134,6 +133,7 @@ func lockedAlice() *fakeUnlockClient {
 			"badPwdCount":                        {"0"},
 			"pwdLastSet":                         {fileTime(time.Now().Add(-72 * time.Hour))},
 		})
+		base.lock(fxAliceDN, ldap.AccountLockState{Status: ldap.AccountNotLocked})
 	}
 
 	return u
@@ -359,6 +359,7 @@ func TestUnlock_AccountThatDoesNotReadAsLockedIsNotUnlocked(t *testing.T) {
 		"badPwdCount":                        {"0"},
 		"memberOf":                           {fxMidDN},
 	})
+	u.lock(fxAliceDN, ldap.AccountLockState{Status: ldap.AccountNotLocked})
 	app, cookies := unlockApp(t, false, u)
 	logged := captureLog(t)
 
@@ -389,7 +390,13 @@ func TestUnlock_OpenLDAPStateReadAfterTheUnlockIsNotReportedUnreadable(t *testin
 		"pwdAccountLockedTime": {ldapTime(time.Now().Add(-time.Minute))}, "pwdPolicySubentry": {secPolicyDN},
 	})
 	u.put(secPolicyDN, lockingPolicy("3600"))
-	u.onUnlock = func() { u.put(fxAliceDN, map[string][]string{"pwdPolicySubentry": {secPolicyDN}}) }
+	u.lock(fxAliceDN, ldap.AccountLockState{
+		Status: ldap.AccountLocked, Kind: ldap.AccountLockDuration, LockedAt: time.Now().Add(-time.Minute), Until: time.Now().Add(59 * time.Minute),
+	})
+	u.onUnlock = func() {
+		u.put(fxAliceDN, map[string][]string{"pwdPolicySubentry": {secPolicyDN}})
+		u.lock(fxAliceDN, ldap.AccountLockState{Status: ldap.AccountNotLocked})
+	}
 	app, cookies := unlockApp(t, false, u)
 	app.ldapConfig.IsActiveDirectory = false
 
@@ -1132,6 +1139,7 @@ func TestAccountSecurityFragment_OffersTheUnlockOnlyForALiftableLock(t *testing.
 	t.Run("directory that shows no lock state", func(t *testing.T) {
 		u := lockedAlice()
 		u.put(fxAliceDN, map[string][]string{})
+		u.lock(fxAliceDN, ldap.AccountLockState{Status: ldap.AccountLockUnknown, Reason: ldap.AccountLockAttributeNotReadable})
 		app, cookies := unlockApp(t, false, u)
 
 		_, body := getBody(t, app, sectionPath, cookies, htmxHeader)
@@ -1146,26 +1154,58 @@ func TestAccountSecurityFragment_OpenLDAPLocks(t *testing.T) {
 		return map[string][]string{"pwdAccountLockedTime": {ldapTime(at)}, "pwdPolicySubentry": {secPolicyDN}}
 	}
 
+	lockedAt := time.Now().Add(-time.Minute).UTC()
+	locked := func(kind ldap.AccountLockKind) ldap.AccountLockState {
+		return ldap.AccountLockState{Status: ldap.AccountLocked, Kind: kind, LockedAt: lockedAt, Until: lockedAt.Add(time.Hour)}
+	}
+
 	cases := map[string]struct {
 		user   map[string][]string
 		policy string
+		lock   ldap.AccountLockState
 		form   bool
 		admin  bool
 	}{
-		"lock stamp within the duration": {user: stamp(time.Now().Add(-time.Minute)), policy: "3600", form: true},
-		"lock stamp without a duration":  {user: stamp(time.Now().Add(-time.Minute)), policy: "0", form: true},
-		"administrative lock":            {user: map[string][]string{"pwdAccountLockedTime": {"000001010000Z"}, "pwdPolicySubentry": {secPolicyDN}}, policy: "3600", admin: true},
+		"lock stamp within the duration": {user: stamp(lockedAt), policy: "3600", lock: locked(ldap.AccountLockDuration), form: true},
+		"lock stamp without a duration": {
+			user: stamp(lockedAt), policy: "0", form: true,
+			lock: ldap.AccountLockState{Status: ldap.AccountLocked, Kind: ldap.AccountLockUntilUnlocked, LockedAt: lockedAt},
+		},
+		"administrative lock": {
+			user: map[string][]string{"pwdAccountLockedTime": {"000001010000Z"}, "pwdPolicySubentry": {secPolicyDN}}, policy: "3600", admin: true,
+			lock: ldap.AccountLockState{Status: ldap.AccountLocked, Kind: ldap.AccountLockAdministrative, AdministrativeLockRecorded: true},
+		},
 		"temporary lock after failures": {
 			user: map[string][]string{
 				"pwdAccountTmpLockoutEnd": {ldapTime(time.Now().Add(time.Hour))}, "pwdPolicySubentry": {secPolicyDN},
 			},
 			policy: "3600",
+			lock:   ldap.AccountLockState{Status: ldap.AccountLocked, Kind: ldap.AccountLockTemporary, Until: time.Now().Add(time.Hour)},
+		},
+		// The unlock removes the stamp; the temporary lockout stays until it ends.
+		"temporary lockout beside the lock stamp": {
+			user: stamp(lockedAt), policy: "3600", form: true,
+			lock: ldap.AccountLockState{
+				Status: ldap.AccountLocked, Kind: ldap.AccountLockDuration, LockedAt: lockedAt, Until: lockedAt.Add(time.Hour),
+				TemporaryUntil: time.Now().Add(30 * time.Minute),
+			},
 		},
 		"validity window passed": {
 			user: map[string][]string{
 				"pwdEndTime": {ldapTime(time.Now().Add(-time.Hour))}, "pwdPolicySubentry": {secPolicyDN},
 			},
 			policy: "3600",
+			lock:   ldap.AccountLockState{Status: ldap.AccountNotLocked},
+		},
+		// The library reads no lock, but the validity window locks; the unlock
+		// does not remove that.
+		"validity window passed beside a lock stamp": {
+			user: map[string][]string{
+				"pwdEndTime": {ldapTime(time.Now().Add(-time.Hour))}, "pwdAccountLockedTime": {ldapTime(lockedAt)},
+				"pwdPolicySubentry": {secPolicyDN},
+			},
+			policy: "3600",
+			lock:   locked(ldap.AccountLockDuration),
 		},
 	}
 
@@ -1174,6 +1214,7 @@ func TestAccountSecurityFragment_OpenLDAPLocks(t *testing.T) {
 			u := &fakeUnlockClient{fakeSecurityClient: newFakeSecurityClient()}
 			u.put(fxAliceDN, tc.user)
 			u.put(secPolicyDN, lockingPolicy(tc.policy))
+			u.lock(fxAliceDN, tc.lock)
 			app, cookies := unlockApp(t, false, u)
 			app.ldapConfig.IsActiveDirectory = false
 
@@ -1189,19 +1230,28 @@ func TestAccountSecurityFragment_OpenLDAPLocks(t *testing.T) {
 func TestLockKinds(t *testing.T) {
 	now := securityNow
 
-	ad := buildAccountSecurity(t.Context(), adUser(map[string][]string{
-		"msDS-User-Account-Control-Computed": {"16"},
-	}), true, secUserDN, now)
-	assert.Equal(t, templates.LockLiftable, ad.LockKind)
+	adClient := func(state ldap.AccountLockState) *fakeSecurityClient {
+		f := adUser(map[string][]string{"msDS-User-Account-Control-Computed": {"16"}})
+		f.lock(secUserDN, state)
 
-	notLocked := buildAccountSecurity(t.Context(), adUser(map[string][]string{
-		"msDS-User-Account-Control-Computed": {"0"},
-	}), true, secUserDN, now)
-	assert.Equal(t, templates.LockNone, notLocked.LockKind)
+		return f
+	}
 
-	permanent := buildPpolicy(t, policyClient(map[string][]string{"pwdAccountLockedTime": {"000001010000Z"}}, lockingPolicy("3600")))
+	ad := buildAccountSecurity(t.Context(), adClient(ldap.AccountLockState{
+		Status: ldap.AccountLocked, Kind: ldap.AccountLockActiveDirectory,
+	}), true, secUserDN, now)
+	assert.Equal(t, ldap.AccountLockActiveDirectory, ad.LockKind)
+
+	notLocked := buildAccountSecurity(t.Context(), adClient(ldap.AccountLockState{Status: ldap.AccountNotLocked}), true, secUserDN, now)
+	assert.Equal(t, ldap.AccountLockKindNone, notLocked.LockKind)
+
+	f := policyClient(map[string][]string{"pwdAccountLockedTime": {"000001010000Z"}}, lockingPolicy("3600"))
+	f.lock(secUserDN, ldap.AccountLockState{
+		Status: ldap.AccountLocked, Kind: ldap.AccountLockAdministrative, AdministrativeLockRecorded: true,
+	})
+	permanent := buildPpolicy(t, f)
 	assert.True(t, permanent.Locked)
-	assert.Equal(t, templates.LockAdministrative, permanent.LockKind)
+	assert.Equal(t, ldap.AccountLockAdministrative, permanent.LockKind)
 }
 
 // csrfUnlockApp mounts the unlock route behind the real session and CSRF
@@ -1577,8 +1627,10 @@ func TestAccountSecurityFragment_NoUnlockFormForADNTheLibraryRefuses(t *testing.
 	})
 	app, cookies := unlockApp(t, false, u)
 
+	// The library refuses the DN (ErrInvalidDN), so the lock state cannot be
+	// read for it.
 	_, body := getBody(t, app, "/account-security/"+url.PathEscape(awkward), cookies, htmxHeader)
-	has(t, body, "drawer__badge--danger", "the lock is shown")
+	has(t, body, "cannot use the name of this account")
 	lacks(t, body, "data-unlock-form")
 
 	_, body = getBody(t, app, sectionPath, cookies, htmxHeader)

@@ -4,11 +4,14 @@ import (
 	"testing"
 	"time"
 
+	ldap "github.com/netresearch/simple-ldap-go"
 	"github.com/stretchr/testify/assert"
 )
 
 // The checks of slapd 2.6.15 account_locked() beyond the lock stamp: validity
-// window first, then pwdLockout, the temporary lock and the idle limit.
+// window first, then pwdLockout, the temporary lock and the idle limit. The
+// library reads the lock attributes; a case without a lock state of its own
+// has the library find no lock.
 func TestAccountSecurityPpolicy_LockChecksOfSlapd(t *testing.T) {
 	policy := func(extra map[string]string) map[string][]string {
 		p := lockingPolicy("3600")
@@ -30,6 +33,7 @@ func TestAccountSecurityPpolicy_LockChecksOfSlapd(t *testing.T) {
 		name       string
 		user       map[string][]string
 		policy     map[string][]string
+		lock       ldap.AccountLockState
 		wantValue  string
 		wantDetail string
 	}{
@@ -67,10 +71,12 @@ func TestAccountSecurityPpolicy_LockChecksOfSlapd(t *testing.T) {
 		},
 		{
 			name: "temporary lock after failures", user: map[string][]string{"pwdAccountTmpLockoutEnd": {ahead(time.Minute)}},
+			lock:   ldap.AccountLockState{Status: ldap.AccountLocked, Kind: ldap.AccountLockTemporary, Until: securityNow.Add(time.Minute)},
 			policy: policy(nil), wantValue: "Yes", wantDetail: "Locked after failed sign-ins until 2026-12-18 12:01 UTC",
 		},
 		{
 			name: "temporary lock needs pwdLockout", user: map[string][]string{"pwdAccountTmpLockoutEnd": {ahead(time.Minute)}},
+			lock:   ldap.AccountLockState{Status: ldap.AccountNotLocked, LockoutNotEnforced: true},
 			policy: notLocking(), wantValue: "No lock recorded",
 		},
 		{
@@ -102,8 +108,11 @@ func TestAccountSecurityPpolicy_LockChecksOfSlapd(t *testing.T) {
 			policy: policy(map[string]string{"pwdMaxIdle": "86400"}), wantValue: "Unknown", wantDetail: "records last binds",
 		},
 		{
-			name:   "a lock by the stamp stands when the idle limit has passed",
-			user:   map[string][]string{"pwdLastSuccess": {ago(48 * time.Hour)}, "pwdAccountLockedTime": {ago(time.Minute)}},
+			name: "a lock by the stamp stands when the idle limit has passed",
+			user: map[string][]string{"pwdLastSuccess": {ago(48 * time.Hour)}, "pwdAccountLockedTime": {ago(time.Minute)}},
+			lock: ldap.AccountLockState{
+				Status: ldap.AccountLocked, Kind: ldap.AccountLockDuration, LockedAt: securityNow.Add(-time.Minute), Until: securityNow.Add(59 * time.Minute),
+			},
 			policy: policy(map[string]string{"pwdMaxIdle": "86400"}), wantValue: "Yes", wantDetail: "Locked since",
 		},
 		{
@@ -127,7 +136,15 @@ func TestAccountSecurityPpolicy_LockChecksOfSlapd(t *testing.T) {
 				user["pwdChangedTime"] = []string{ago(time.Minute)}
 			}
 
-			row := rowOf(t, buildPpolicy(t, policyClient(user, tc.policy)), labelLocked)
+			lock := tc.lock
+			if lock == (ldap.AccountLockState{}) {
+				lock = ldap.AccountLockState{Status: ldap.AccountNotLocked}
+			}
+
+			f := policyClient(user, tc.policy)
+			f.lock(secUserDN, lock)
+
+			row := rowOf(t, buildPpolicy(t, f), labelLocked)
 
 			assert.Equal(t, tc.wantValue, row.Value)
 			assert.Contains(t, row.Detail, tc.wantDetail)

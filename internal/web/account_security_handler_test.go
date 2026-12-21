@@ -68,6 +68,9 @@ func lockedAliceFixture() *fakeSecurityClient {
 		"badPwdCount":                        {"4"},
 		"pwdLastSet":                         {fileTime(time.Now().Add(-72 * time.Hour))},
 	})
+	f.lock(fxAliceDN, ldap.AccountLockState{
+		Status: ldap.AccountLocked, Kind: ldap.AccountLockActiveDirectory, LockedAt: time.Now().Add(-time.Minute).UTC(),
+	})
 
 	return f
 }
