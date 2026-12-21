@@ -901,6 +901,7 @@ func ppolicySecurity(
 
 	if vm.Locked {
 		vm.LockKind = kind
+		vm.TemporaryLockUntil = state.TemporaryUntil
 	}
 
 	return vm

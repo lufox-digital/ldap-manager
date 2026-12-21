@@ -409,6 +409,46 @@ func TestUnlock_OpenLDAPStateReadAfterTheUnlockIsNotReportedUnreadable(t *testin
 	lacks(t, body, "could not be read")
 }
 
+// A temporary lockout after failed sign-ins beside the lock stamp: the unlock
+// removes the stamp, and the state read afterwards shows the temporary lock,
+// which ends by itself. The write worked, so the result is no refusal.
+func TestUnlock_TemporaryLockoutThatOutlastsTheUnlockIsNoRefusal(t *testing.T) {
+	tmpEnd := time.Now().Add(30 * time.Minute).UTC()
+
+	u := &fakeUnlockClient{fakeSecurityClient: newFakeSecurityClient()}
+	u.put(fxAliceDN, map[string][]string{
+		"pwdAccountLockedTime": {ldapTime(time.Now().Add(-time.Minute))}, "pwdAccountTmpLockoutEnd": {ldapTime(tmpEnd)},
+		"pwdPolicySubentry": {secPolicyDN},
+	})
+	u.put(secPolicyDN, lockingPolicy("3600"))
+	u.lock(fxAliceDN, ldap.AccountLockState{
+		Status: ldap.AccountLocked, Kind: ldap.AccountLockDuration, LockedAt: time.Now().Add(-time.Minute),
+		Until: time.Now().Add(59 * time.Minute), TemporaryUntil: tmpEnd,
+	})
+	u.onUnlock = func() {
+		u.put(fxAliceDN, map[string][]string{"pwdAccountTmpLockoutEnd": {ldapTime(tmpEnd)}, "pwdPolicySubentry": {secPolicyDN}})
+		u.lock(fxAliceDN, ldap.AccountLockState{
+			Status: ldap.AccountLocked, Kind: ldap.AccountLockTemporary, Until: tmpEnd, TemporaryUntil: tmpEnd,
+		})
+	}
+	app, cookies := unlockApp(t, false, u)
+	app.ldapConfig.IsActiveDirectory = false
+	logged := captureLog(t)
+
+	status, body := postForm(t, app, "/users/unlock", cookies, unlockForm(fxAliceDN), htmxHeader)
+
+	require.Equal(t, http.StatusOK, status)
+	assert.Len(t, u.unlockCalls(), 1)
+	has(t, body, "Unlock sent.")
+	has(t, body, "The temporary lock after failed sign-ins lasts until "+formatSecurityTime(tmpEnd)+" and ends by itself.")
+	lacks(t, body, "Not unlocked.")
+	lacks(t, body, "data-unlock-form")
+
+	lines := auditLines(logged.String())
+	require.Len(t, lines, 1)
+	assert.Contains(t, lines[0], `"result":"unlocked"`)
+}
+
 // A lock state that cannot be read is not "not locked": the refusal says so,
 // and the directory is not asked.
 func TestUnlock_LockStateThatCannotBeReadIsNotUnlocked(t *testing.T) {

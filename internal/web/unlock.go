@@ -718,6 +718,10 @@ func unlockResultFor(refusal *unlockRefusal, vm *templates.AccountSecurityVM) *t
 		return &templates.UnlockResult{Title: "Outcome unknown.", Message: refusal.message, Refused: true}
 	case refusal != nil:
 		return &templates.UnlockResult{Title: notUnlockedTitle, Message: refusal.message, Refused: true}
+	case vm.Locked && vm.LockKind == ldap.AccountLockTemporary:
+		// The form is offered only for a lock the unlock removes, so a
+		// temporary lockout that remains is one the unlock leaves in place.
+		return &templates.UnlockResult{Title: "Unlock sent.", Message: temporaryLockRemains(vm.TemporaryLockUntil)}
 	case vm.Locked:
 		return &templates.UnlockResult{
 			Title: notUnlockedTitle,
@@ -736,6 +740,17 @@ func unlockResultFor(refusal *unlockRefusal, vm *templates.AccountSecurityVM) *t
 		Title:   "Unlock sent.",
 		Message: "The directory accepted the request. The state read afterwards is shown below.",
 	}
+}
+
+// temporaryLockRemains words an accepted unlock after which a temporary lockout
+// after failed sign-ins still applies.
+func temporaryLockRemains(until time.Time) string {
+	if until.IsZero() {
+		return "The directory accepted the request. A temporary lock after failed sign-ins still applies and ends by itself."
+	}
+
+	return "The directory accepted the request. The temporary lock after failed sign-ins lasts until " +
+		formatSecurityTime(until) + " and ends by itself."
 }
 
 // offerUnlock adds the unlock form to a section that shows a lock the unlock

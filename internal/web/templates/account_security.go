@@ -1,6 +1,10 @@
 package templates
 
-import ldap "github.com/netresearch/simple-ldap-go"
+import (
+	"time"
+
+	ldap "github.com/netresearch/simple-ldap-go"
+)
 
 // SecurityLevel says how a value of the account security section is drawn.
 // The text of the value always says the same thing; the level only adds a
@@ -61,6 +65,10 @@ type AccountSecurityVM struct {
 	// row. It is AccountLockKindNone unless Locked, and also for a lock the
 	// library does not evaluate, such as the account validity window.
 	LockKind ldap.AccountLockKind
+	// TemporaryLockUntil is the end of a temporary lockout after failed
+	// sign-ins in effect while Locked; zero when none applies or its end is
+	// not readable.
+	TemporaryLockUntil time.Time
 	// LockKnown is true when the "Locked" row states a lock or none, false when
 	// the live read could not establish it.
 	LockKnown bool

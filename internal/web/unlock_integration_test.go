@@ -158,6 +158,26 @@ func TestUnlock_PpolicyIntegration(t *testing.T) {
 			lockStamp(t, env, secUser("lockedplain")))
 	})
 
+	// The unlock removes the stamp; the temporary lockout after failed sign-ins
+	// stays until it ends, and the result says so instead of a refusal.
+	t.Run("a temporary lockout beside the stamp outlasts the unlock", func(t *testing.T) {
+		tmpEnd := time.Now().UTC().Add(30 * time.Minute)
+		seedLockCase(t, env, "lockedboth", map[string]string{"pwdLockout": "TRUE", "pwdLockoutDuration": "3600"},
+			map[string]string{"pwdAccountLockedTime": stamp, "pwdAccountTmpLockoutEnd": tmpEnd.Format("20060102150405Z")})
+
+		has(t, fragment(helpdesk, "lockedboth"), "data-unlock-form")
+
+		status, body := unlock(helpdesk, "lockedboth")
+
+		require.Equal(t, http.StatusOK, status)
+		has(t, body, "Unlock sent.")
+		has(t, body, "The temporary lock after failed sign-ins lasts until "+formatSecurityTime(tmpEnd)+" and ends by itself.")
+		lacks(t, body, "Not unlocked.")
+		assert.Contains(t, securityText(t, body), "Locked Yes Locked after failed sign-ins until "+formatSecurityTime(tmpEnd))
+		assert.True(t, strings.HasPrefix(lockStamp(t, env, secUser("lockedboth")), "|"), "the stamp is gone: %s",
+			lockStamp(t, env, secUser("lockedboth")))
+	})
+
 	t.Run("the directory's refusal is shown and the service account does not take over", func(t *testing.T) {
 		status, body := unlock(viewer, "lockedrefused")
 
