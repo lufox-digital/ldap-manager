@@ -63,6 +63,8 @@ const (
 	lockedSincePrefix   = "Locked since "
 	msgEntryNotReadable = "Your account cannot read this entry's security attributes."
 	msgDependsOnPolicy  = "Whether the account is locked depends on the password policy. "
+	msgNoLockRecorded   = "No lock recorded"
+	msgNotEnforced      = "The password policy does not enforce lockout."
 	msgNoPolicy         = "The entry names no password policy. " +
 		"A default policy that only the server configuration names is not visible to this page."
 )
@@ -1010,7 +1012,7 @@ func ppolicyLockedRow(
 				ldap.AccountLockKindNone
 		}
 
-		return lockedNo("No lock recorded", "The password policy does not enforce lockout."), ldap.AccountLockKindNone
+		return lockedNo(msgNoLockRecorded, msgNotEnforced), ldap.AccountLockKindNone
 	}
 
 	if why := idleUnknown(entry, state, policy, policyWhy, now); why != "" {
@@ -1031,9 +1033,9 @@ func ppolicyNotLockedRow(state ldap.AccountLockState, policy *ppolicyPolicy, now
 	case !state.LockedAt.IsZero():
 		return lockedNo("No", "")
 	case policy != nil && policy.lockoutWhy == "" && !policy.lockout:
-		return lockedNo("No lock recorded", "The password policy does not enforce lockout.")
+		return lockedNo(msgNoLockRecorded, msgNotEnforced)
 	default:
-		return lockedNo("No lock recorded", "")
+		return lockedNo(msgNoLockRecorded, "")
 	}
 }
 

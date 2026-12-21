@@ -417,7 +417,7 @@ func TestAccountSecurity_PpolicyIntegration(t *testing.T) {
 // seedLockCase adds, as the root DN, a policy and a user that names it, and
 // sets the user's lock attributes. pwdAccountTmpLockoutEnd is written with the
 // Relax control, which slapd requires for that attribute.
-func seedLockCase(t *testing.T, env *ldapIntegrationEnv, cn string, policy map[string]string, lock map[string]string) {
+func seedLockCase(t *testing.T, env *ldapIntegrationEnv, cn string, policy, lock map[string]string) {
 	t.Helper()
 
 	l := dialScope(t, env)
