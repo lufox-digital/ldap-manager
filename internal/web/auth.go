@@ -73,24 +73,7 @@ func (a *App) loginHandler(c fiber.Ctx) error {
 	if username != "" && password != "" {
 		dn, authErr := a.authenticateUser(username, password)
 		if authErr != nil {
-			// Record failed attempt for rate limiting
-			ip := c.IP()
-			blocked := a.rateLimiter.RecordAttempt(ip)
-
-			// Log username for security audit trail - intentional per OWASP logging guidelines
-			log.Warn().
-				Err(authErr).
-				Str("username", username).
-				Str("ip", ip).
-				Int("remaining_attempts", a.rateLimiter.GetRemainingAttempts(ip)).
-				Msg("failed login attempt")
-
-			// If blocked after this attempt, return rate limit error
-			if blocked {
-				return renderLogin("Too many failed login attempts. Please try again later.")
-			}
-
-			return renderLogin("Invalid username or password.")
+			return renderLogin(a.recordFailedLogin(c.IP(), username, authErr))
 		}
 
 		// The directory accepted the credentials; the login restriction
@@ -126,6 +109,26 @@ func (a *App) loginHandler(c fiber.Ctx) error {
 	}
 
 	return renderLogin("")
+}
+
+// recordFailedLogin counts a login that the directory rejected, logs it and
+// returns the message for the form.
+func (a *App) recordFailedLogin(ip, username string, err error) string {
+	blocked := a.rateLimiter.RecordAttempt(ip)
+
+	// Log username for security audit trail - intentional per OWASP logging guidelines
+	log.Warn().
+		Err(err).
+		Str("username", username).
+		Str("ip", ip).
+		Int("remaining_attempts", a.rateLimiter.GetRemainingAttempts(ip)).
+		Msg("failed login attempt")
+
+	if blocked {
+		return "Too many failed login attempts. Please try again later."
+	}
+
+	return "Invalid username or password."
 }
 
 // refuseLogin applies the login restriction to an account whose credentials the
