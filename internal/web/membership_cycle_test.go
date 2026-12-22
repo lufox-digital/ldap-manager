@@ -29,10 +29,12 @@ var errReferral = goldap.NewError(goldap.LDAPResultReferral, errors.New("held el
 // fakeMembershipClient answers base reads and membership filters from groups
 // and records the writes.
 type fakeMembershipClient struct {
-	groups   map[string]fakeGroup
-	fail     func(*goldap.SearchRequest) error
-	searches int
-	written  []string
+	groups map[string]fakeGroup
+	// exactCase makes the base read compare DNs exactly.
+	exactCase bool
+	fail      func(*goldap.SearchRequest) error
+	searches  int
+	written   []string
 }
 
 func (f *fakeMembershipClient) AddUserToGroup(dn, groupDN string) error {
@@ -61,7 +63,8 @@ func (f *fakeMembershipClient) SearchIter(_ context.Context, req *goldap.SearchR
 
 		for dn, g := range f.groups {
 			// A server ignores case and repeated spaces when it looks up a DN.
-			found := req.Scope == goldap.ScopeBaseObject && strings.EqualFold(dn, strings.Join(strings.Fields(req.BaseDN), " "))
+			asked := strings.ReplaceAll(req.BaseDN, "  ", " ")
+			found := req.Scope == goldap.ScopeBaseObject && (dn == asked || !f.exactCase && strings.EqualFold(dn, asked))
 			for attr, values := range map[string][]string{"member": g.member, "uniqueMember": g.uniqueMember} {
 				for _, value := range values {
 					found = found || strings.Contains(req.Filter, "("+attr+"="+goldap.EscapeFilter(value)+")")
@@ -256,9 +259,44 @@ func TestMembershipWriter_ActiveDirectoryFilter(t *testing.T) {
 	}
 }
 
-// Active Directory accepts <GUID=...> and <SID=...> as a DN. Such a name can be
-// compared only by the entry it reads.
-func TestMembershipWriter_ObjectIdentifierNeedsTheEntry(t *testing.T) {
+// A name that the directory does not know must not answer for a group whose
+// name only looks the same, and two groups with such names are two groups.
+func TestMembershipWriter_LookalikeNames(t *testing.T) {
+	t.Parallel()
+
+	top, mid, decoy := cycleDN("top"), cycleDN("zz mid"), cycleDN("zz\u1680mid")
+
+	t.Run("decoy target before the real one", func(t *testing.T) {
+		t.Parallel()
+
+		w := cycleWriter(&fakeMembershipClient{groups: map[string]fakeGroup{top: {member: []string{mid}}, mid: {}}})
+		require.NoError(t, w.add(t.Context(), top, decoy))
+		require.ErrorIs(t, w.add(t.Context(), top, mid), errMembershipCycle)
+	})
+
+	t.Run("decoy member before the real one", func(t *testing.T) {
+		t.Parallel()
+
+		w := cycleWriter(&fakeMembershipClient{groups: map[string]fakeGroup{top: {member: []string{mid}}, mid: {}}})
+		require.NoError(t, w.add(t.Context(), decoy, mid))
+		require.ErrorIs(t, w.add(t.Context(), top, mid), errMembershipCycle)
+	})
+
+	t.Run("two groups that differ in a letter the key folds", func(t *testing.T) {
+		t.Parallel()
+
+		small, capital := cycleDN("straße"), cycleDN("STRAẞE")
+		client := &fakeMembershipClient{exactCase: true, groups: map[string]fakeGroup{small: {}, capital: {}, top: {member: []string{capital}}}}
+		w := cycleWriter(client)
+		require.NoError(t, w.add(t.Context(), capital, small))
+		require.NoError(t, w.add(t.Context(), top, small))
+		require.ErrorIs(t, w.add(t.Context(), top, capital), errMembershipCycle)
+	})
+}
+
+// A name that is no DN, such as Active Directory's <GUID=...>, cannot be
+// compared and is refused.
+func TestMembershipWriter_RefusesWhatIsNoDN(t *testing.T) {
 	t.Parallel()
 
 	client := &fakeMembershipClient{groups: map[string]fakeGroup{cycleDN("a"): {}}}

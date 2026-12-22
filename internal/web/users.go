@@ -126,9 +126,9 @@ func humaniseLDAPError(err error) string {
 
 	switch {
 	case errors.Is(err, errMembershipCycle):
-		return membershipCycleText
+		return "Nothing was added. " + membershipCycleText
 	case errors.Is(err, errMembershipUnchecked):
-		return membershipUncheckedText
+		return "Nothing was added. " + membershipUncheckedText
 	case strings.Contains(msg, "Insufficient Access Rights"),
 		strings.Contains(msg, "Code 50"):
 		return "The signed-in account does not have permission to make this change on the directory."

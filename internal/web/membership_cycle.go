@@ -55,16 +55,27 @@ type membershipWriter struct {
 	client  membershipClient
 	baseDN  string
 	isAD    bool
-	entries map[string]memberEntry // by dnKey, also of the spelling asked for
-	parents map[string][]string    // by dnKey: the groups that list the entry
+	entries map[string]memberEntry // by the DN asked for, and by the entry's own
+	parents map[string][]string    // by memberEntry.dn: the groups that list it
 }
 
-// memberEntry is what the bind reads of an entry: the key of its DN in the
-// directory's own spelling, and its memberOf values.
+// memberEntry is what the bind reads of an entry. dn is the directory's own
+// spelling when the entry is readable, else the one asked for.
 type memberEntry struct {
-	key      string
 	dn       string
+	readable bool
 	memberOf []string
+}
+
+// same reports whether e and other are one entry. The directory returns one
+// spelling for each entry, so two readable ones compare exactly. A name that the
+// bind cannot read is compared by dnKey.
+func (e memberEntry) same(other memberEntry) bool {
+	if e.readable && other.readable {
+		return e.dn == other.dn
+	}
+
+	return dnKey(e.dn) == dnKey(other.dn)
 }
 
 func (a *App) newMembershipWriter(client membershipClient) *membershipWriter {
@@ -94,17 +105,19 @@ func (w *membershipWriter) add(ctx context.Context, memberDN, groupDN string) er
 		return err
 	}
 
-	if _, above := lineage[member.key]; above {
+	if slices.ContainsFunc(lineage, member.same) {
 		return errMembershipCycle
 	}
 
 	return w.client.AddUserToGroup(memberDN, groupDN)
 }
 
-// lineage returns the keys of the group and of every group it is a member of,
-// directly or through other groups.
-func (w *membershipWriter) lineage(ctx context.Context, groupDN string) (map[string]struct{}, error) {
-	keys := make(map[string]struct{})
+// lineage returns the group and every group it is a member of, directly or
+// through other groups.
+func (w *membershipWriter) lineage(ctx context.Context, groupDN string) ([]memberEntry, error) {
+	var lineage []memberEntry
+
+	seen := make(map[string]struct{})
 	queue := []string{groupDN}
 
 	for len(queue) > 0 {
@@ -116,11 +129,12 @@ func (w *membershipWriter) lineage(ctx context.Context, groupDN string) (map[str
 			return nil, err
 		}
 
-		if _, seen := keys[entry.key]; seen {
+		if _, dup := seen[entry.dn]; dup {
 			continue
 		}
 
-		keys[entry.key] = struct{}{}
+		seen[entry.dn] = struct{}{}
+		lineage = append(lineage, entry)
 
 		// Both sources count, because each can miss a membership that the other
 		// records: OpenLDAP fills memberOf only with the memberof overlay, and a
@@ -133,14 +147,14 @@ func (w *membershipWriter) lineage(ctx context.Context, groupDN string) (map[str
 		queue = slices.Concat(queue, entry.memberOf, parents)
 	}
 
-	return keys, nil
+	return lineage, nil
 }
 
 // readEntry reads the entry dn. An entry that the bind cannot see, or that
 // another server holds, is known only by the DN asked for: the directory
 // decides about the write.
 func (w *membershipWriter) readEntry(ctx context.Context, dn string) (memberEntry, error) {
-	if entry, known := w.entries[dnKey(dn)]; known {
+	if entry, known := w.entries[dn]; known {
 		return entry, nil
 	}
 
@@ -164,24 +178,22 @@ func (w *membershipWriter) readEntry(ctx context.Context, dn string) (memberEntr
 			return memberEntry{}, fmt.Errorf("%w: entry %q: %w", errMembershipUnchecked, dn, err)
 		}
 
-		return w.keep(dn, entry), nil
+		kept := w.keep(entry)
+		w.entries[dn] = kept
+
+		return kept, nil
 	}
 
-	// Active Directory accepts <GUID=...> and <SID=...> as a DN, which says
-	// nothing about the entry's name when the entry cannot be read.
-	if strings.HasPrefix(strings.TrimSpace(dn), "<") {
-		return memberEntry{}, fmt.Errorf("%w: entry %q is not readable", errMembershipUnchecked, dn)
-	}
+	unread := memberEntry{dn: dn}
+	w.entries[dn] = unread
 
-	return w.keep(dn, goldap.NewEntry(dn, nil)), nil
+	return unread, nil
 }
 
-// keep stores an entry under its own DN and under the one it was asked for,
-// which dnKey may not equate.
-func (w *membershipWriter) keep(asked string, entry *goldap.Entry) memberEntry {
-	kept := memberEntry{key: dnKey(entry.DN), dn: entry.DN, memberOf: entry.GetEqualFoldAttributeValues("memberOf")}
-	w.entries[kept.key] = kept
-	w.entries[dnKey(asked)] = kept
+// keep stores a readable entry under its own DN.
+func (w *membershipWriter) keep(entry *goldap.Entry) memberEntry {
+	kept := memberEntry{dn: entry.DN, readable: true, memberOf: entry.GetEqualFoldAttributeValues("memberOf")}
+	w.entries[entry.DN] = kept
 
 	return kept
 }
@@ -190,7 +202,7 @@ func (w *membershipWriter) keep(asked string, entry *goldap.Entry) memberEntry {
 // values. Active Directory groups use member alone, and a filter on
 // uniqueMember, which is not indexed there, would scan the whole base.
 func (w *membershipWriter) readParents(ctx context.Context, entry memberEntry) ([]string, error) {
-	if parents, known := w.parents[entry.key]; known {
+	if parents, known := w.parents[entry.dn]; known {
 		return parents, nil
 	}
 
@@ -215,10 +227,10 @@ func (w *membershipWriter) readParents(ctx context.Context, entry memberEntry) (
 		}
 
 		parents = append(parents, parent.DN)
-		w.keep(parent.DN, parent)
+		w.keep(parent)
 	}
 
-	w.parents[entry.key] = parents
+	w.parents[entry.dn] = parents
 
 	return parents, nil
 }
@@ -254,6 +266,9 @@ func membershipRefusalText(added int, refused error) string {
 	return text
 }
 
+// isDNSpace reports whether r is a space that a directory folds in a name.
+func isDNSpace(r rune) bool { return r == ' ' || r == '\u00a0' }
+
 // dnTypeNames maps the other names of the attribute types that DNs use
 // (RFC 4514 section 3, RFC 4519) to the short one.
 var dnTypeNames = map[string]string{
@@ -268,11 +283,12 @@ var dnTypeNames = map[string]string{
 	"0.9.2342.19200300.100.1.25": "dc", "domaincomponent": "dc",
 }
 
-// dnKey is dn in one spelling, so that two DNs of one entry compare equal as a
-// directory compares them: attribute types by their short name, values without
-// regard to case and to leading, trailing and repeated spaces (RFC 4518), and
-// the parts of a multi-valued RDN in one order. Text that is no DN is its own
-// key.
+// dnKey is dn in one spelling, for a name that the bind cannot read and so
+// cannot ask the directory about: attribute types of dnTypeNames by their short
+// name, values without regard to case and to leading, trailing and repeated
+// spaces, and the parts of a multi-valued RDN in one order. It approximates the
+// matching of a directory, which knows more spellings, for example composed and
+// decomposed letters. Text that is no DN is its own key.
 func dnKey(dn string) string {
 	parsed, err := goldap.ParseDN(dn)
 	if err != nil {
@@ -291,7 +307,7 @@ func dnKey(dn string) string {
 			}
 
 			// %q keeps a separator inside a value apart from a real one.
-			parts = append(parts, fmt.Sprintf("%s=%q", name, strings.ToLower(strings.Join(strings.Fields(attr.Value), " "))))
+			parts = append(parts, fmt.Sprintf("%s=%q", name, strings.ToLower(strings.Join(strings.FieldsFunc(attr.Value, isDNSpace), " "))))
 		}
 
 		slices.Sort(parts)
