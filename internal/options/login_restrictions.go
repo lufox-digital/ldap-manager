@@ -113,22 +113,23 @@ func parseAllowedGroups(raw string) ([]string, error) {
 	return groups, nil
 }
 
-// refuseQuotes refuses a value or an entry in quotes. A shell and a .env file
-// remove them, docker run --env-file does not, and the quoted name would then
-// match nobody. An apostrophe on one side only can belong to a name.
+// refuseQuotes refuses a value or an entry that starts with a quoted part. A
+// shell and a .env file remove the quotes, docker run --env-file does not, and
+// the quoted name would then match nobody. A single apostrophe can belong to a
+// username, so there one without a counterpart is accepted.
 func refuseQuotes(field, value string) error {
 	value = strings.TrimSpace(value)
 
-	for _, quote := range []string{"'", "\""} {
-		if len(value) > 1 && strings.HasPrefix(value, quote) && strings.HasSuffix(value, quote) {
-			return ValidationError{
-				Field:   field,
-				Message: fmt.Sprintf("%s is in quotes; docker run --env-file keeps quotes, so leave them out there", value),
-			}
-		}
+	quoted := strings.HasPrefix(value, "\"") || strings.HasPrefix(value, "'") &&
+		(field == allowedGroupsFlag || strings.Count(value, "'") > 1)
+	if !quoted {
+		return nil
 	}
 
-	return nil
+	return ValidationError{
+		Field:   field,
+		Message: fmt.Sprintf("%s starts with a quote; docker run --env-file keeps quotes, so leave them out there", value),
+	}
 }
 
 // splitUnescaped splits s at every sep that no backslash escapes. The parts

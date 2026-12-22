@@ -94,28 +94,9 @@ func (a *App) loginHandler(c fiber.Ctx) error {
 		}
 
 		// The directory accepted the credentials; the login restriction
-		// decides before any session exists. A refusal counts as a failed
-		// attempt; a check that could not be completed does not, because the
-		// block would hit everyone behind this address for a fault of the
-		// directory or the configuration. Neither resets the counter.
-		if accessErr := a.checkLoginAccess(dn, username, password, nil); accessErr != nil {
-			ip := c.IP()
-			if errors.Is(accessErr, errLoginNotPermitted) {
-				a.rateLimiter.RecordAttempt(ip)
-			}
-
-			log.Warn().
-				Err(accessErr).
-				Str("username", username).
-				Str("dn", dn).
-				Str("ip", ip).
-				Msg("login refused by the login restriction")
-
-			if errors.Is(accessErr, errLoginNotPermitted) {
-				return renderLogin("Your account is not permitted to use LDAP Manager.")
-			}
-
-			return renderLogin("Your permission to use LDAP Manager could not be checked. Please try again later.")
+		// decides before any session exists.
+		if refusal := a.refuseLogin(c.IP(), dn, username, password); refusal != "" {
+			return renderLogin(refusal)
 		}
 
 		// Successful login - reset rate limit counter
@@ -145,6 +126,35 @@ func (a *App) loginHandler(c fiber.Ctx) error {
 	}
 
 	return renderLogin("")
+}
+
+// refuseLogin applies the login restriction to an account whose credentials the
+// directory accepted. It returns the message for a refused account and "" for
+// an admitted one.
+//
+// A refusal counts as a failed attempt; a check that could not be completed does
+// not, because the block would hit everyone behind this address for a fault of
+// the directory or the configuration. Neither resets the counter.
+func (a *App) refuseLogin(ip, dn, username, password string) string {
+	err := a.checkLoginAccess(dn, username, password, nil)
+	if err == nil {
+		return ""
+	}
+
+	log.Warn().
+		Err(err).
+		Str("username", username).
+		Str("dn", dn).
+		Str("ip", ip).
+		Msg("login refused by the login restriction")
+
+	if errors.Is(err, errLoginNotPermitted) {
+		a.rateLimiter.RecordAttempt(ip)
+
+		return "Your account is not permitted to use LDAP Manager."
+	}
+
+	return "Your permission to use LDAP Manager could not be checked. Please try again later."
 }
 
 // authenticateUser verifies credentials and returns the user's DN.

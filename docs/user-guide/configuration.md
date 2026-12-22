@@ -77,25 +77,26 @@ anyone by itself.
   members count: nested groups are not followed, and neither are `memberUid` lists or the primary group of an Active
   Directory user.
 - **Quoting:** put the group list in single quotes in a shell and in a `.env` file that LDAP Manager or Docker Compose
-  reads. A shell ends the value at an unquoted `;`, and double quotes in a `.env` file remove the backslash of an
-  escape. `docker run --env-file` keeps quotes as part of the value, so leave them out there; a value or an entry
-  in quotes stops the start. A semicolon that belongs to a DN is written `\;` or `\3B`. A username that contains a
-  comma, a semicolon or an equals sign cannot be listed; admit that user through a group.
+  reads. A shell ends the value at an unquoted `;`, and LDAP Manager removes the backslash of an escape inside double
+  quotes. `docker run --env-file` keeps quotes as part of the value, so leave them out there; a value or an entry that
+  starts with a quote stops the start. A semicolon that belongs to a DN is written `\;` or `\3B`. A username that
+  contains a comma, a semicolon or an equals sign cannot be listed; admit that user through a group.
 - **Fail closed:** a value that is set but names nobody, or a group that is no DN, stops the start. When the directory
-  cannot answer whether a user is admitted (it is unreachable, a group does not exist, it rejects the service account),
-  the user is refused, unless
-  another configured name or group admits them. The log names the group that failed.
+  cannot answer whether a user is admitted, the user is refused: it is unreachable, it rejects the service account, or a
+  configured group does not exist. In the last case another configured name or group can still admit the user. The log
+  names the cause.
 - **Who reads** the groups and looks up the usernames: the service account (`LDAP_READONLY_USER`), or the user's own bind
   when none is configured. That account must be allowed to read the member list; if it cannot, nobody is admitted
   through the group. The check signs in on connections of its own, which the `LDAP_POOL_*` options do not limit. After
   a change of the service account's password, restart LDAP Manager with the new one: until then every check fails.
 
 The restriction applies to every way of signing in, including the direct bind of accounts such as `cn=admin`, and to
-every page and JSON route behind the sign-in. It is checked at the sign-in and again during the session, at most every
-30 seconds. A user who is removed from the group, or a session kept by `PERSIST_SESSIONS` across a restart with a new
-restriction, therefore loses access at the next request after that time and goes back to the sign-in page. If the check
-cannot be completed during a session, the request is refused with HTTP 503 and the session stays; the account security
-section then shows every value as unknown.
+every page and JSON route behind the sign-in. It is checked at the sign-in and again during the session; an answer is
+reused for 30 seconds. A user who is removed from the group, or a session kept by `PERSIST_SESSIONS` across a restart with
+a new restriction, therefore loses access at the next request after that time and goes back to the sign-in page. If the
+check cannot be completed during a session, the request is refused with HTTP 503, the session stays, and the check is
+repeated after 5 seconds. After a directory that accepted a connection and never answered, it can take 30 seconds until
+the session works again. The account security section shows every value as unknown in the meantime.
 
 A refused sign-in shows "Your account is not permitted to use LDAP Manager" and counts as a failed attempt for the login
 rate limiter. A sign-in whose permission could not be checked says so and is not counted. Both are logged as
