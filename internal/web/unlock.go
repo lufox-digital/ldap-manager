@@ -42,6 +42,7 @@ func (a *App) unlockLimit() time.Duration {
 const (
 	nothingSentText  = "so nothing was sent to the directory."
 	notUnlockedTitle = "Not unlocked."
+	unlockSentTitle  = "Unlock sent."
 )
 
 // Result tokens of an unlock request. They are the only outcome text of the
@@ -277,6 +278,19 @@ func awaitUnlock(ctx context.Context, done <-chan error) error {
 	}
 }
 
+// unlockLifts reports whether the library's UnlockUser removes a lock of
+// kind. It leaves a temporary lockout and an administrative lock in place.
+func unlockLifts(kind ldap.AccountLockKind) bool {
+	switch kind {
+	case ldap.AccountLockDuration, ldap.AccountLockUntilUnlocked, ldap.AccountLockActiveDirectory:
+		return true
+	case ldap.AccountLockKindNone, ldap.AccountLockTemporary, ldap.AccountLockAdministrative:
+		return false
+	default:
+		return false
+	}
+}
+
 // unlockableLockRefusal sends only a lock the section reads as removable to
 // the directory, the same test that offers the button. A request for an
 // account that does not read as locked would change nothing, and the log must
@@ -285,9 +299,9 @@ func (a *App) unlockableLockRefusal(c fiber.Ctx, target string, deadline time.Ti
 	vm := a.accountSecurityWithin(c, target, timeLeft(deadline))
 
 	switch {
-	case vm.Locked && vm.LockKind == templates.LockLiftable:
+	case vm.Locked && unlockLifts(vm.LockKind):
 		return nil
-	case vm.Locked && vm.LockKind == templates.LockAdministrative:
+	case vm.Locked && vm.LockKind == ldap.AccountLockAdministrative:
 		return &unlockRefusal{unlockAdminLock, adminLockText}
 	case !vm.LockKnown:
 		return &unlockRefusal{unlockStateUnreadable, "The lock state of this account could not be read just now, " +
@@ -705,6 +719,10 @@ func unlockResultFor(refusal *unlockRefusal, vm *templates.AccountSecurityVM) *t
 		return &templates.UnlockResult{Title: "Outcome unknown.", Message: refusal.message, Refused: true}
 	case refusal != nil:
 		return &templates.UnlockResult{Title: notUnlockedTitle, Message: refusal.message, Refused: true}
+	case vm.Locked && vm.LockKind == ldap.AccountLockTemporary:
+		// The form is offered only for a lock the unlock removes, so a
+		// temporary lockout that remains is one the unlock leaves in place.
+		return &templates.UnlockResult{Title: unlockSentTitle, Message: temporaryLockRemains(vm.TemporaryLockUntil)}
 	case vm.Locked:
 		return &templates.UnlockResult{
 			Title: notUnlockedTitle,
@@ -714,22 +732,33 @@ func unlockResultFor(refusal *unlockRefusal, vm *templates.AccountSecurityVM) *t
 		}
 	case !vm.LockKnown:
 		return &templates.UnlockResult{
-			Title:   "Unlock sent.",
+			Title:   unlockSentTitle,
 			Message: "The directory accepted the request, but the state could not be read afterwards.",
 		}
 	}
 
 	return &templates.UnlockResult{
-		Title:   "Unlock sent.",
+		Title:   unlockSentTitle,
 		Message: "The directory accepted the request. The state read afterwards is shown below.",
 	}
+}
+
+// temporaryLockRemains words an accepted unlock after which a temporary lockout
+// after failed sign-ins still applies.
+func temporaryLockRemains(until time.Time) string {
+	if until.IsZero() {
+		return "The directory accepted the request. A temporary lock after failed sign-ins still applies and ends by itself."
+	}
+
+	return "The directory accepted the request. The temporary lock after failed sign-ins lasts until " +
+		formatSecurityTime(until) + " and ends by itself."
 }
 
 // offerUnlock adds the unlock form to a section that shows a lock the unlock
 // removes. Read-only mode offers none. The group and privilege rules are
 // applied when the form is sent, so a refusal can say why.
 func (a *App) offerUnlock(c fiber.Ctx, vm *templates.AccountSecurityVM, userDN string) {
-	if a.readOnlyMode || vm == nil || !vm.Locked || vm.LockKind != templates.LockLiftable {
+	if a.readOnlyMode || vm == nil || !vm.Locked || !unlockLifts(vm.LockKind) {
 		return
 	}
 

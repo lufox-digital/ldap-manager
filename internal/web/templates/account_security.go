@@ -1,5 +1,11 @@
 package templates
 
+import (
+	"time"
+
+	ldap "github.com/netresearch/simple-ldap-go"
+)
+
 // SecurityLevel says how a value of the account security section is drawn.
 // The text of the value always says the same thing; the level only adds a
 // badge colour.
@@ -16,32 +22,12 @@ const (
 	SecurityUnknown SecurityLevel = "unknown"
 )
 
-// LockKind says whether the lock a "Locked: Yes" row reports is one that an
-// unlock removes. Only the row of the lock state sets it.
-type LockKind string
-
-const (
-	// LockNone is the kind of every row that is not a lock reading.
-	LockNone LockKind = ""
-	// LockLiftable is a lock that the unlock removes: an Active Directory
-	// lockout, or the lock stamp of the OpenLDAP password policy.
-	LockLiftable LockKind = "liftable"
-	// LockAdministrative is a lock an administrator set on purpose (OpenLDAP
-	// lock stamp of time 0). The page offers no way to remove it.
-	LockAdministrative LockKind = "administrative"
-	// LockOther is a lock the unlock does not remove, such as an account
-	// validity window or a temporary lock after failed attempts.
-	LockOther LockKind = "other"
-)
-
 // AccountSecurityRow is one line of the account security section.
 type AccountSecurityRow struct {
 	Label  string
 	Value  string
 	Detail string
 	Level  SecurityLevel
-	// Lock is set on the "Locked" row only.
-	Lock LockKind
 }
 
 // UnlockOffer is the form that unlocks the account. The section carries it
@@ -75,9 +61,14 @@ type AccountSecurityVM struct {
 	// MustChange is true only when the live read shows that a password change
 	// is required (the "Password change required" row reads Yes).
 	MustChange bool
-	// LockKind is the kind of the lock the "Locked" row reports; LockNone
-	// unless Locked.
-	LockKind LockKind
+	// LockKind is the kind of lock that the library reports for the "Locked"
+	// row. It is AccountLockKindNone unless Locked, and also for a lock the
+	// library does not evaluate, such as the account validity window.
+	LockKind ldap.AccountLockKind
+	// TemporaryLockUntil is the end of a temporary lockout after failed
+	// sign-ins in effect while Locked; zero when none applies or its end is
+	// not readable.
+	TemporaryLockUntil time.Time
 	// LockKnown is true when the "Locked" row states a lock or none, false when
 	// the live read could not establish it.
 	LockKnown bool

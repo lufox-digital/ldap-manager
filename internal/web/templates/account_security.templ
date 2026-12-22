@@ -1,5 +1,7 @@
 package templates
 
+import ldap "github.com/netresearch/simple-ldap-go"
+
 // accountSecuritySection renders the read-only account security section of
 // the user drawer and the full user page. A nil section renders nothing.
 //
@@ -46,7 +48,7 @@ templ accountSecuritySection(sec *AccountSecurityVM) {
 					</dd>
 				}
 			</dl>
-			if sec.Locked && sec.LockKind == LockAdministrative {
+			if sec.Locked && sec.LockKind == ldap.AccountLockAdministrative {
 				<p class="drawer__empty-inline" data-unlock-administrative>
 					An administrator set this lock on purpose. LDAP Manager does not remove it; a directory administrator does.
 				</p>

@@ -43,6 +43,9 @@ What is unlocked, per directory:
 | Active Directory | the lockout (`lockoutTime` is set to 0) | |
 | OpenLDAP with ppolicy | the lock stamp `pwdAccountLockedTime`; the overlay then also clears `pwdFailureTime` | a permanent administrative lock (stamp `000001010000Z`, shown as set by an administrator), a temporary lock after failed attempts (`pwdAccountTmpLockoutEnd`, ends by itself) and a validity window (`pwdStartTime`, `pwdEndTime`) |
 
+When a temporary lock after failed attempts is in effect beside a lock stamp, the section names both and offers the
+button: the unlock removes the stamp, and the account stays locked until the temporary lock ends.
+
 A directory that does not support the unlock (neither Active Directory nor OpenLDAP with ppolicy) refuses it, and the
 page says so.
 
@@ -114,6 +117,9 @@ The signed-in user needs these rights in the directory, in addition to reading t
 - OpenLDAP with ppolicy: read and write access to `pwdAccountLockedTime`, and the right to read the entry's
   `pwdAccountLockedTime` and the schema (the root DSE's subschema) for the check of an account that is not locked. The
   Relax Rules control is not needed. The overlay itself removes `pwdFailureTime` when the lock stamp is deleted.
+  The section reads the lock state again after the unlock with the rights of the "Locked" row in
+  [Rights the fields need](#rights-the-fields-need); without read and search access to `pwdAccountTmpLockoutEnd` that
+  read gives "Unknown", and the page says that the state could not be read afterwards.
 
 ### Security notes
 
@@ -130,9 +136,9 @@ The signed-in user needs these rights in the directory, in addition to reading t
   `refused_read_only` or `refused_session` (no session; `actor` is then empty), and `target` is the DN the form
   sent. A directory refusal adds its numeric result code as `ldap_result`. The line never holds a password, an
   attribute value or the text of an error.
-- The form is not offered for an account whose DN the unlock library rejects (for example one with an empty component such
-  as `cn=Smith\,,ou=people`), and a request for such an account is answered with `refused_invalid_dn` and a readable
-  text instead of a bare failure.
+- The form is not offered for an account whose DN the unlock library rejects, and a request for such an account is
+  answered with `refused_invalid_dn` and a readable text instead of a bare failure. A DN whose value ends in an escaped
+  comma, such as `cn=Smith\,,ou=people`, is valid and gets the form.
 - The request is a POST with the CSRF token, needs a signed-in session, and is refused with 403 in read-only mode.
 - An unlock that gets no answer within 10 seconds, or whose connection fails after it was sent, may still have been
   applied. The page then says "Outcome unknown." and shows the state read afterwards. Only an answer of the directory
@@ -158,10 +164,11 @@ The signed-in user needs these rights in the directory, in addition to reading t
 "Unknown" means the application could not establish the value. The directory did not answer in time, the account may
 not read the attribute, or the directory does not provide it. It does not mean the value is fine.
 
-A row such as "None recorded" or "No lock recorded" means the directory returned the attribute without a lock or
-failure. A directory that hides the attribute from the signed-in user, such as `pwdFailureTime` or
-`pwdAccountLockedTime`, gives the same answer, so those rows can show "None recorded" or "No lock recorded" for an
-attribute the user may not read. Each of these rows says so in its detail line.
+A row such as "None recorded" means the directory returned the attribute without a failure. A directory that hides
+the attribute from the signed-in user, such as `pwdFailureTime`, gives the same answer, so that row can show "None
+recorded" for an attribute the user may not read. The row says so in its detail line. The "Locked" row of OpenLDAP
+reads "No lock recorded" only when the lock attributes are provably absent (see below); a lock attribute the user may
+not read gives "Unknown".
 
 ## Supported directories
 
@@ -176,7 +183,7 @@ The signed-in user needs read access to these attributes of the displayed entry.
 
 | Row | Active Directory | OpenLDAP with ppolicy |
 | --- | --- | --- |
-| Locked | `msDS-User-Account-Control-Computed` (lock bit), `lockoutTime` for the time | `pwdAccountLockedTime`, `pwdStartTime`, `pwdEndTime`, `pwdAccountTmpLockoutEnd`, `pwdLastSuccess`, `pwdChangedTime`, `pwdPolicySubentry`, and `pwdLockout`, `pwdLockoutDuration`, `pwdMaxIdle`, `pwdAttribute` of the policy entry |
+| Locked | `msDS-User-Account-Control-Computed` (lock bit), `lockoutTime` for the time | read and search access to `pwdAccountLockedTime`, `pwdAccountTmpLockoutEnd` and `pwdPolicySubentry`, the subschema named by the root DSE, `pwdStartTime`, `pwdEndTime`, `pwdLastSuccess`, `pwdChangedTime`, and `pwdLockout`, `pwdLockoutDuration`, `pwdMaxIdle`, `pwdAttribute` of the policy entry (read and search access to `pwdLockout` and `pwdLockoutDuration`) |
 | Failed sign-in attempts | `badPwdCount`, `badPasswordTime` | `pwdFailureTime` |
 | Last password change | `pwdLastSet` | `pwdChangedTime` |
 | Password change required | `msDS-User-Account-Control-Computed` (password expired bit) | `pwdReset` of the entry and `pwdMustChange` of the policy entry |
@@ -197,28 +204,32 @@ missing attribute cannot be told from one the user may not read.
 [ms-adts-computed]: https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/b80798ae-1f8c-4d30-9d80-a1f3281e96e2
 
 OpenLDAP decides whether an account is locked in this order (`account_locked()` in slapd 2.6.15). The section
-follows it step by step:
+reads the lock with `AccountLockStateFor` of [simple-ldap-go](https://github.com/netresearch/simple-ldap-go), which
+follows that function for the lock attributes, and adds the checks the library does not make:
 
 - A `pwdStartTime` in the future or that cannot be parsed locks the account, and so does a `pwdEndTime` that has
-  passed or cannot be parsed. This holds whatever the policy says.
-- Everything below counts only while the policy has `pwdLockout` set to TRUE.
+  passed or cannot be parsed. This holds whatever the policy or the library says.
+- Everything below counts only while the policy has `pwdLockout` set to TRUE. A policy without `pwdLockout` does
+  not lock: a recorded stamp then reads "No", with the note that the policy does not enforce lockout.
 - A `pwdAccountTmpLockoutEnd` in the future is a temporary lock after failed sign-ins.
 - If the policy has `pwdMaxIdle`, slapd locks an account unused for longer than that (measured from `pwdLastSuccess`,
   else `pwdChangedTime`), but only where the database records last binds. A client cannot see that setting, so when
-  the limit has passed the row reads "Unknown", unless the lock stamp already locks the account. A limit that has not
-  passed changes nothing.
+  the limit has passed the row reads "Unknown", unless a lock already applies. A limit that has not passed changes
+  nothing.
 - A stamp of `000001010000Z` (time 0) is a permanent administrative lock.
 - A stamp in the future is not yet in effect, whatever the duration. The row reads "No" and says when the lock starts.
 - Otherwise the lock lasts for `pwdLockoutDuration` seconds after the stamp. A duration of 0, or no
   `pwdLockoutDuration` at all, means until an administrator removes it.
 
-A missing attribute cannot be told from one the signed-in user may not read, so an unreadable `pwdStartTime`,
-`pwdEndTime`, `pwdAccountTmpLockoutEnd`, `pwdLastSuccess` or `pwdMaxIdle` reads as absent. Because slapd treats
-a missing `pwdLockout` as FALSE, the lock row reads "Unknown" when the policy shows no `pwdLockout`. It also reads
-"Unknown" when `pwdLockout`, `pwdLockoutDuration` or `pwdMaxIdle` has a value this page cannot read (not TRUE or
-FALSE, not a whole number of seconds, or negative), and when no policy is readable at all; the row then names the
-recorded stamp. A `pwdLockoutDuration` hidden from the signed-in user reads as absent, which means a lock until an
-administrator acts. Temporary delays set with `pwdMinDelay` are not shown.
+When a stamp and a temporary lock are both in effect, the row names both.
+
+The library reads an account as not locked only when every lock attribute without a value is provably absent: a base
+search with the filter `(!(attribute=*))` matches the entry, which needs search access to the attribute, and for
+`pwdAccountLockedTime` the subschema must define it. The same holds for a `pwdLockout` or `pwdLockoutDuration` that
+the policy entry does not show. Where it cannot prove that, or cannot read the policy, the row reads "Unknown" and
+names the recorded stamp and the reason. An unreadable `pwdStartTime`, `pwdEndTime` or `pwdLastSuccess` reads as
+absent. The row also reads "Unknown" when the policy has a `pwdMaxIdle` this page cannot read, or has an idle limit
+and shows this page no `pwdLockout`.
 
 OpenLDAP returns `pwdPolicySubentry` only when it is stored in the user entry. A user who gets the policy only from
 the overlay's `olcPPolicyDefault` has no policy this page can name, so the lock and expiry rows read "Unknown" for

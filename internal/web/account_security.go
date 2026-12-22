@@ -24,10 +24,6 @@ import (
 // page view: the user entry, the password policy and the expiry lookup.
 const accountSecurityTimeout = 6 * time.Second
 
-// adLockedOutFlag is the bit of msDS-User-Account-Control-Computed that
-// Active Directory sets while the account is locked out (UF_LOCKOUT, 0x0010).
-const adLockedOutFlag = 0x10
-
 // adNeverExpires is the value Active Directory stores in a FILETIME attribute
 // for "never".
 const adNeverExpires = math.MaxInt64
@@ -40,14 +36,16 @@ const fileTimeEpochSeconds = 11644473600
 // back only when they are named.
 var (
 	adSecurityAttrs = []string{
-		adComputedAttr, "lockoutTime", "badPwdCount", "badPasswordTime",
+		adComputedAttr, "badPwdCount", "badPasswordTime",
 		"pwdLastSet", "msDS-UserPasswordExpiryTimeComputed",
 	}
+	// The lock attributes are read only to tell whether the entry shows any
+	// password-policy attribute at all; AccountLockStateFor decides the lock.
 	ppolicyUserAttrs = []string{
 		"pwdAccountLockedTime", "pwdFailureTime", "pwdChangedTime", "pwdReset", "pwdPolicySubentry",
 		"pwdStartTime", "pwdEndTime", "pwdAccountTmpLockoutEnd", "pwdLastSuccess",
 	}
-	ppolicyPolicyAttrs = []string{"pwdAttribute", "pwdLockout", "pwdLockoutDuration", "pwdMaxAge", "pwdMaxIdle", "pwdMustChange"}
+	ppolicyPolicyAttrs = []string{"pwdAttribute", "pwdLockout", "pwdMaxAge", "pwdMaxIdle", "pwdMustChange"}
 )
 
 // Row labels of the section.
@@ -59,17 +57,25 @@ const (
 	labelExpires       = "Password expires"
 	securityTimeLayout = "2006-01-02 15:04 UTC"
 
-	adComputedAttr    = "msDS-User-Account-Control-Computed"
-	msgNoAnswer       = "The directory did not answer in time."
-	msgSignInUnusable = "Your sign-in could not be used to read the directory just now."
-	lockedSincePrefix = "Locked since "
+	adComputedAttr      = "msDS-User-Account-Control-Computed"
+	msgNoAnswer         = "The directory did not answer in time."
+	msgSignInUnusable   = "Your sign-in could not be used to read the directory just now."
+	lockedSincePrefix   = "Locked since "
+	msgEntryNotReadable = "Your account cannot read this entry's security attributes."
+	msgDependsOnPolicy  = "Whether the account is locked depends on the password policy. "
+	msgNoLockRecorded   = "No lock recorded"
+	msgNotEnforced      = "The password policy does not enforce lockout."
+	msgNoPolicy         = "The entry names no password policy. " +
+		"A default policy that only the server configuration names is not visible to this page."
 )
 
 // securityClient is the part of an LDAP client the section needs: reading one
-// entry and the password expiry of the library. *ldap.LDAP satisfies it.
+// entry, and the password expiry and the lock state of the library. *ldap.LDAP
+// satisfies it.
 type securityClient interface {
 	entrySearcher
 	PasswordExpiryFor(ctx context.Context, user *ldap.User) (ldap.PasswordExpiry, error)
+	AccountLockStateFor(ctx context.Context, dn string) (ldap.AccountLockState, error)
 }
 
 // accountSecurityFor reads the account security of userDN with the signed-in
@@ -411,6 +417,13 @@ func (w *rejectionWatch) PasswordExpiryFor(ctx context.Context, user *ldap.User)
 	return expiry, err
 }
 
+func (w *rejectionWatch) AccountLockStateFor(ctx context.Context, dn string) (ldap.AccountLockState, error) {
+	state, err := w.securityClient.AccountLockStateFor(ctx, dn)
+	w.note(err)
+
+	return state, err
+}
+
 // noteRejectedSession records that a read of the section found the credentials
 // of session id rejected after its request had ended. The session ID changes
 // with every sign-in, so the note cannot hit a later session, and it holds no
@@ -485,9 +498,9 @@ func buildAccountSecurity(
 
 	var vm *templates.AccountSecurityVM
 	if isAD {
-		vm = activeDirectorySecurity(ctx, client, entry, now)
+		vm = activeDirectorySecurity(ctx, client, entry, userDN, now)
 	} else {
-		vm = ppolicySecurity(ctx, client, entry, now)
+		vm = ppolicySecurity(ctx, client, entry, userDN, now)
 	}
 
 	for _, row := range vm.Rows {
@@ -498,10 +511,6 @@ func buildAccountSecurity(
 			vm.Failed = row.Value
 		case row.Label == labelLocked:
 			vm.LockKnown = row.Level != templates.SecurityUnknown
-
-			if vm.Locked {
-				vm.LockKind = row.Lock
-			}
 		}
 	}
 
@@ -511,8 +520,10 @@ func buildAccountSecurity(
 // readFailureReason words a failed read for the user without internals.
 func readFailureReason(err error) string {
 	switch {
-	case errors.Is(err, errEntryNotVisible):
-		return "Your account cannot read this entry's security attributes."
+	case errors.Is(err, errEntryNotVisible), errors.Is(err, ldap.ErrUserNotFound):
+		return msgEntryNotReadable
+	case errors.Is(err, ldap.ErrInvalidDN):
+		return "The library cannot use the name of this account (its DN) to read its lock state."
 	case errors.Is(err, context.DeadlineExceeded):
 		return msgNoAnswer
 	default:
@@ -565,16 +576,25 @@ func fileTimeToTime(value string) (time.Time, bool) {
 
 // activeDirectorySecurity builds the rows from an Active Directory entry.
 func activeDirectorySecurity(
-	ctx context.Context, client securityClient, entry *goldap.Entry, now time.Time,
+	ctx context.Context, client securityClient, entry *goldap.Entry, userDN string, now time.Time,
 ) *templates.AccountSecurityVM {
+	state, stateErr := client.AccountLockStateFor(ctx, userDN)
+	if stateErr != nil {
+		log.Warn().Err(stateErr).Str("dn", userDN).Msg("account security: reading the lock state failed")
+	}
+
 	if now.IsZero() {
 		now = time.Now()
 	}
 
 	vm := &templates.AccountSecurityVM{}
 
-	locked := adLockedRow(entry)
+	locked := adLockedRow(state, stateErr)
 	vm.Locked = locked.Level == templates.SecurityAlert
+	if vm.Locked {
+		vm.LockKind = state.Kind
+	}
+
 	vm.Rows = append(vm.Rows, locked, adFailedRow(entry))
 
 	changed, required := adPasswordRows(entry)
@@ -583,30 +603,29 @@ func activeDirectorySecurity(
 	return vm
 }
 
-func adLockedRow(entry *goldap.Entry) templates.AccountSecurityRow {
-	const attr = adComputedAttr
+// adLockedRow words the Active Directory lock state that the library read
+// (the lockout bit of msDS-User-Account-Control-Computed).
+func adLockedRow(state ldap.AccountLockState, err error) templates.AccountSecurityRow {
+	if err != nil {
+		return unknownRow(labelLocked, readFailureReason(err))
+	}
 
-	if !hasValue(entry, attr) {
+	switch state.Status {
+	case ldap.AccountLocked:
+		return lockedRow(state)
+	case ldap.AccountNotLocked:
+		return templates.AccountSecurityRow{Label: labelLocked, Value: "No"}
+	case ldap.AccountLockUnknown:
+	}
+
+	switch state.Reason {
+	case ldap.AccountLockEntryNotReadable:
+		return unknownRow(labelLocked, msgEntryNotReadable)
+	case ldap.AccountLockValueNotReadable:
+		return unknownRow(labelLocked, "The directory returned a lock state this page cannot read.")
+	default:
 		return unknownRow(labelLocked, "The lock state is not readable with your account.")
 	}
-
-	flags, err := strconv.ParseInt(entry.GetEqualFoldAttributeValue(attr), 10, 64)
-	if err != nil {
-		return unknownRow(labelLocked, "The directory returned a lock state this page cannot read.")
-	}
-
-	if flags&adLockedOutFlag == 0 {
-		return templates.AccountSecurityRow{Label: labelLocked, Value: "No"}
-	}
-
-	row := templates.AccountSecurityRow{
-		Label: labelLocked, Value: "Yes", Level: templates.SecurityAlert, Lock: templates.LockLiftable,
-	}
-	if at, ok := fileTimeToTime(entry.GetEqualFoldAttributeValue("lockoutTime")); ok {
-		row.Detail = lockedSincePrefix + formatSecurityTime(at) + "."
-	}
-
-	return row
 }
 
 func adFailedRow(entry *goldap.Entry) templates.AccountSecurityRow {
@@ -749,8 +768,10 @@ func expiryRow(expiry ldap.PasswordExpiry, now time.Time, unknownWhy string) tem
 
 // ppolicyPolicy is what the section needs from an OpenLDAP password policy.
 type ppolicyPolicy struct {
-	lockout         bool
-	lockoutDuration time.Duration
+	// lockout is pwdLockout. AccountLockStateFor decides the lock; the flag
+	// only says whether the idle limit applies, which the library does not
+	// evaluate, and words the lock row.
+	lockout bool
 	// maxAge is pwdMaxAge; maxAgeVisible is false when it is absent or hidden,
 	// and maxAgeWhy says so when it has a value this page cannot read.
 	maxAge        time.Duration
@@ -758,10 +779,12 @@ type ppolicyPolicy struct {
 	maxAgeWhy     string
 	// mustChange is pwdMustChange: "TRUE", "FALSE", or "" when not readable.
 	mustChange string
-	// maxIdle is pwdMaxIdle, 0 when absent.
-	maxIdle time.Duration
-	// lockoutWhy is set when the lock settings cannot be established, in words
-	// for the user. The rest of the policy stays usable.
+	// maxIdle is pwdMaxIdle, 0 when absent; maxIdleWhy says so when it has a
+	// value this page cannot read.
+	maxIdle    time.Duration
+	maxIdleWhy string
+	// lockoutWhy is set when pwdLockout cannot be established, in words for
+	// the user. The rest of the policy stays usable.
 	lockoutWhy string
 }
 
@@ -772,7 +795,7 @@ type ppolicyPolicy struct {
 // enforced" for a policy the user simply cannot see.
 func readPpolicy(ctx context.Context, client securityClient, policyDN string) (policy *ppolicyPolicy, why string) {
 	if policyDN == "" {
-		return nil, "The entry names no password policy. A default policy that only the server configuration names is not visible to this page."
+		return nil, msgNoPolicy
 	}
 
 	entry, err := readOwnEntry(ctx, client, policyDN, ppolicyPolicyAttrs)
@@ -800,48 +823,33 @@ func readPpolicy(ctx context.Context, client securityClient, policyDN string) (p
 		}
 	}
 
-	policy.lockout, policy.lockoutDuration, policy.lockoutWhy = lockoutSettings(entry)
+	policy.lockout, policy.lockoutWhy = lockoutFlag(entry)
 
 	if raw := entry.GetEqualFoldAttributeValue("pwdMaxIdle"); raw != "" {
 		var ok bool
 		if policy.maxIdle, ok = policySeconds(raw); !ok {
-			policy.lockoutWhy = "pwdMaxIdle of the password policy has a value this page cannot read."
+			policy.maxIdleWhy = "pwdMaxIdle of the password policy has a value this page cannot read."
 		}
 	}
 
 	return policy, ""
 }
 
-// lockoutSettings reads pwdLockout and pwdLockoutDuration. An attribute the
-// bind may not read looks the same as an absent one, and for slapd an absent
-// pwdLockout means FALSE, so a missing pwdLockout cannot be told from a hidden
-// one and reads as unknown. An absent pwdLockoutDuration means 0, a lock until
-// an administrator removes it (slapo-ppolicy(5)); the same ambiguity remains
-// there and is documented. A value that is not a boolean or not a
-// non-negative number of seconds is unknown.
-func lockoutSettings(entry *goldap.Entry) (lockout bool, duration time.Duration, why string) {
+// lockoutFlag reads pwdLockout. An attribute the bind may not read looks the
+// same as an absent one, and for slapd an absent pwdLockout means FALSE, so a
+// missing pwdLockout cannot be told from a hidden one here and reads as
+// unknown. A value that is not a boolean is unknown.
+func lockoutFlag(entry *goldap.Entry) (lockout bool, why string) {
 	switch strings.ToUpper(entry.GetEqualFoldAttributeValue("pwdLockout")) {
 	case "TRUE":
-		lockout = true
+		return true, ""
 	case "FALSE":
-		lockout = false
+		return false, ""
 	case "":
-		return false, 0, "pwdLockout of the password policy is not readable with your account."
+		return false, "pwdLockout of the password policy is not readable with your account."
 	default:
-		return false, 0, "pwdLockout of the password policy has a value this page cannot read."
+		return false, "pwdLockout of the password policy has a value this page cannot read."
 	}
-
-	raw := entry.GetEqualFoldAttributeValue("pwdLockoutDuration")
-	if raw == "" {
-		return lockout, 0, ""
-	}
-
-	duration, ok := policySeconds(raw)
-	if !ok {
-		return false, 0, "pwdLockoutDuration of the password policy has a value this page cannot read."
-	}
-
-	return lockout, duration, ""
 }
 
 // policySeconds reads a non-negative number of seconds as a duration. A value
@@ -859,7 +867,7 @@ func policySeconds(raw string) (time.Duration, bool) {
 // ppolicySecurity builds the rows from an OpenLDAP entry with the password
 // policy overlay.
 func ppolicySecurity(
-	ctx context.Context, client securityClient, entry *goldap.Entry, now time.Time,
+	ctx context.Context, client securityClient, entry *goldap.Entry, userDN string, now time.Time,
 ) *templates.AccountSecurityVM {
 	known := false
 	for _, attr := range ppolicyUserAttrs {
@@ -875,16 +883,26 @@ func ppolicySecurity(
 	policyDN := entry.GetEqualFoldAttributeValue("pwdPolicySubentry")
 	policy, policyWhy := readPpolicy(ctx, client, policyDN)
 
+	state, stateErr := client.AccountLockStateFor(ctx, userDN)
+	if stateErr != nil {
+		log.Warn().Err(stateErr).Str("dn", userDN).Msg("account security: reading the lock state failed")
+	}
+
 	if now.IsZero() {
 		now = time.Now()
 	}
 
-	locked := ppolicyLockedRow(entry, policy, policyWhy, now)
+	locked, kind := ppolicyLockedRow(entry, state, stateErr, policy, policyWhy, now)
 	vm := &templates.AccountSecurityVM{Rows: []templates.AccountSecurityRow{
 		locked, ppolicyFailedRow(entry), ppolicyChangedRow(entry), ppolicyMustChangeRow(entry, policy, policyWhy),
 		ppolicyExpiryRow(entry, policy, policyWhy, now),
 	}}
 	vm.Locked = locked.Level == templates.SecurityAlert
+
+	if vm.Locked {
+		vm.LockKind = kind
+		vm.TemporaryLockUntil = state.TemporaryUntil
+	}
 
 	return vm
 }
@@ -904,19 +922,9 @@ func slapdTime(raw string) (at time.Time, ok bool) {
 	return at, true
 }
 
-// lockedYes is a lock the unlock does not remove: a validity window, a
-// temporary lock, or a stamp that cannot be read. lockStampRow marks the locks
-// an unlock does remove.
+// lockedYes is a "Locked" row that reads Yes.
 func lockedYes(detail string) templates.AccountSecurityRow {
-	return templates.AccountSecurityRow{
-		Label: labelLocked, Value: "Yes", Level: templates.SecurityAlert, Detail: detail, Lock: templates.LockOther,
-	}
-}
-
-func withLock(row templates.AccountSecurityRow, kind templates.LockKind) templates.AccountSecurityRow {
-	row.Lock = kind
-
-	return row
+	return templates.AccountSecurityRow{Label: labelLocked, Value: "Yes", Level: templates.SecurityAlert, Detail: detail}
 }
 
 func lockedNo(value, detail string) templates.AccountSecurityRow {
@@ -953,26 +961,6 @@ func accountValidityRow(entry *goldap.Entry, now time.Time) (templates.AccountSe
 	return templates.AccountSecurityRow{}, false
 }
 
-// tmpLockRow follows the check of account_locked() for the temporary lock
-// after failed sign-ins (pwdAccountTmpLockoutEnd).
-func tmpLockRow(entry *goldap.Entry, now time.Time) (templates.AccountSecurityRow, bool) {
-	raw := entry.GetEqualFoldAttributeValue("pwdAccountTmpLockoutEnd")
-	if raw == "" {
-		return templates.AccountSecurityRow{}, false
-	}
-
-	end, ok := slapdTime(raw)
-
-	switch {
-	case !ok:
-		return lockedYes("pwdAccountTmpLockoutEnd cannot be read as a time; slapd treats the account as locked."), true
-	case now.Before(end):
-		return lockedYes("Locked after failed sign-ins until " + formatSecurityTime(end) + "."), true
-	}
-
-	return templates.AccountSecurityRow{}, false
-}
-
 // idleLimitPassed reports whether the idle limit of the policy (pwdMaxIdle)
 // has passed since pwdLastSuccess, or else pwdChangedTime, as in
 // account_locked(). slapd applies the limit only where the database records
@@ -993,109 +981,186 @@ func idleLimitPassed(entry *goldap.Entry, policy *ppolicyPolicy, now time.Time) 
 	return last, ok && now.After(last.Add(policy.maxIdle))
 }
 
-// ppolicyLockedRow evaluates account_locked() of slapd 2.6.15 in its order:
-// validity window, pwdLockout, temporary lock, idle limit, lock stamp. A value
-// the bind may not read looks absent; where the policy that decides is
-// unreadable the row reads Unknown.
+// ppolicyLockedRow is the "Locked" row of an OpenLDAP entry and the kind of
+// the lock it reports. It follows account_locked() of slapd 2.6.15: the
+// validity window first, which locks whatever else holds; then the lock state
+// of the library (pwdAccountLockedTime and pwdAccountTmpLockoutEnd under the
+// policy's pwdLockout and pwdLockoutDuration); and the idle limit, which the
+// library does not evaluate. Where that cannot be established the row reads
+// Unknown.
 func ppolicyLockedRow(
-	entry *goldap.Entry, policy *ppolicyPolicy, policyWhy string, now time.Time,
-) templates.AccountSecurityRow {
+	entry *goldap.Entry, state ldap.AccountLockState, stateErr error, policy *ppolicyPolicy, policyWhy string, now time.Time,
+) (templates.AccountSecurityRow, ldap.AccountLockKind) {
 	if row, found := accountValidityRow(entry, now); found {
-		return row
+		return row, ldap.AccountLockKindNone
 	}
 
-	raw := entry.GetEqualFoldAttributeValue("pwdAccountLockedTime")
-
-	recorded, unreadable := recordedLock(raw)
-	if unreadable {
-		return unknownRow(labelLocked, "A lock is recorded, but its time cannot be read.")
+	if stateErr != nil {
+		return unknownRow(labelLocked, readFailureReason(stateErr)), ldap.AccountLockKindNone
 	}
 
-	if policy == nil || policy.lockoutWhy != "" {
-		return policyUnknownLockRow(recorded, policy, policyWhy)
+	switch state.Status {
+	case ldap.AccountLocked:
+		return lockedRow(state), state.Kind
+	case ldap.AccountNotLocked:
+	default:
+		return unknownRow(labelLocked, lockRecorded(state)+ppolicyUnknownWhy(state, policy, policyWhy)), ldap.AccountLockKindNone
 	}
 
-	if !policy.lockout {
-		if raw == "" {
-			return lockedNo("No lock recorded", "The password policy does not enforce lockout.")
+	if state.LockoutNotEnforced {
+		if recorded := lockRecorded(state); recorded != "" {
+			return lockedNo("No", strings.TrimSuffix(recorded, ". ")+", but the password policy does not enforce lockout."),
+				ldap.AccountLockKindNone
 		}
 
-		return lockedNo("No", "A lock is "+recorded+", but the password policy does not enforce lockout.")
+		return lockedNo(msgNoLockRecorded, msgNotEnforced), ldap.AccountLockKindNone
 	}
 
-	if row, found := tmpLockRow(entry, now); found {
-		return row
+	if why := idleUnknown(entry, state, policy, policyWhy, now); why != "" {
+		return unknownRow(labelLocked, why), ldap.AccountLockKindNone
 	}
 
-	row := lockedNo("No lock recorded", "pwdAccountLockedTime is absent or not readable with your account.")
-	if raw != "" {
-		row = lockStampRow(raw, policy, now)
+	return ppolicyNotLockedRow(state, policy, now), ldap.AccountLockKindNone
+}
+
+// ppolicyNotLockedRow words a lock state the library read as not locked: a
+// stamp whose lock has not begun or has ended, or none.
+func ppolicyNotLockedRow(state ldap.AccountLockState, policy *ppolicyPolicy, now time.Time) templates.AccountSecurityRow {
+	switch {
+	case !state.LockedAt.IsZero() && now.Before(state.LockedAt):
+		return lockedNo("No", "A lock starts at "+formatSecurityTime(state.LockedAt)+".")
+	case !state.LockedAt.IsZero() && !state.Until.IsZero() && !now.Before(state.Until):
+		return lockedNo("No", "The lock from "+formatSecurityTime(state.LockedAt)+" ended at "+formatSecurityTime(state.Until)+".")
+	case !state.LockedAt.IsZero():
+		return lockedNo("No", "")
+	case policy != nil && policy.lockoutWhy == "" && !policy.lockout:
+		return lockedNo(msgNoLockRecorded, msgNotEnforced)
+	default:
+		return lockedNo(msgNoLockRecorded, "")
+	}
+}
+
+// idleUnknown is why the row reads Unknown although the library found no lock:
+// the idle limit of the policy (pwdMaxIdle), which locks only under pwdLockout,
+// has passed or cannot be checked. It is empty when the limit does not lock.
+func idleUnknown(entry *goldap.Entry, state ldap.AccountLockState, policy *ppolicyPolicy, policyWhy string, now time.Time) string {
+	switch {
+	case policy == nil:
+		return lockRecorded(state) + msgDependsOnPolicy + policyWhy
+	case policy.maxIdleWhy != "":
+		return lockRecorded(state) + msgDependsOnPolicy + policy.maxIdleWhy
+	case policy.maxIdle <= 0:
+		return ""
+	case policy.lockoutWhy != "":
+		return lockRecorded(state) + msgDependsOnPolicy + policy.lockoutWhy
+	case !policy.lockout:
+		return ""
 	}
 
 	// A passed idle limit locks the account only where the database records
-	// last binds. A lock by the stamp stands either way.
-	if last, passed := idleLimitPassed(entry, policy, now); passed && row.Value != "Yes" {
-		return unknownRow(labelLocked, "The idle limit of the policy (pwdMaxIdle, "+policy.maxIdle.String()+
-			") has passed since "+formatSecurityTime(last)+". slapd applies it only where the database records "+
-			"last binds, which this page cannot see.")
+	// last binds.
+	if last, passed := idleLimitPassed(entry, policy, now); passed {
+		return "The idle limit of the policy (pwdMaxIdle, " + policy.maxIdle.String() + ") has passed since " +
+			formatSecurityTime(last) + ". slapd applies it only where the database records last binds, which this page cannot see."
 	}
 
-	return row
+	return ""
 }
 
-// recordedLock words the lock stamp for the details; unreadable is set when it
-// is there but cannot be parsed.
-func recordedLock(raw string) (recorded string, unreadable bool) {
-	if raw == "" {
-		return "", false
-	}
-
-	at, permanent, ok := parsePpolicyTime(raw)
-
+// policyUnreadableWhy names the setting of the password policy that this
+// page, too, could not read.
+func policyUnreadableWhy(policy *ppolicyPolicy, policyWhy string) string {
 	switch {
-	case !ok:
-		return "", true
-	case permanent:
-		return "recorded as permanent (time 0)", false
+	case policy == nil:
+		return policyWhy
+	case policy.lockoutWhy != "":
+		return policy.lockoutWhy
 	default:
-		return "recorded at " + formatSecurityTime(at), false
+		return "The lockout settings of the password policy are not readable with your account."
 	}
 }
 
-// policyUnknownLockRow is the lock row where the policy that decides is
-// unreadable; it names the stamp when there is one.
-func policyUnknownLockRow(recorded string, policy *ppolicyPolicy, policyWhy string) templates.AccountSecurityRow {
-	why := policyWhy
-	if policy != nil {
-		why = policy.lockoutWhy
+// lockedRow words a lock that the library read as in effect. A temporary
+// lockout beside a stronger lock is named too: an unlock leaves it in place.
+func lockedRow(state ldap.AccountLockState) templates.AccountSecurityRow {
+	detail := lockedDetail(state)
+
+	if state.Kind != ldap.AccountLockTemporary && !state.TemporaryUntil.IsZero() {
+		detail += " A temporary lock after failed sign-ins also applies until " +
+			formatSecurityTime(state.TemporaryUntil) + "; an unlock does not end it."
 	}
 
-	known := ""
-	if recorded != "" {
-		known = "A lock is " + recorded + ". "
-	}
-
-	return unknownRow(labelLocked, known+"Whether the account is locked depends on the password policy. "+why)
+	return lockedYes(strings.TrimSpace(detail))
 }
 
-// lockStampRow evaluates the pwdAccountLockedTime check of account_locked().
-func lockStampRow(raw string, policy *ppolicyPolicy, now time.Time) templates.AccountSecurityRow {
-	at, permanent, _ := parsePpolicyTime(raw)
+// lockedDetail words the kind of a lock in effect. For a lock with a duration
+// beside a temporary lockout, Until is the later end of the two.
+func lockedDetail(state ldap.AccountLockState) string {
+	var detail string
 
+	switch state.Kind {
+	case ldap.AccountLockAdministrative:
+		detail = "Locked until an administrator removes the lock."
+	case ldap.AccountLockUntilUnlocked:
+		detail = lockedSincePrefix + formatSecurityTime(state.LockedAt) + ", until an administrator removes the lock."
+	case ldap.AccountLockDuration:
+		detail = lockedSincePrefix + formatSecurityTime(state.LockedAt) + ". It ends by itself at " +
+			formatSecurityTime(state.Until) + "."
+	case ldap.AccountLockTemporary:
+		if state.Until.IsZero() {
+			detail = "pwdAccountTmpLockoutEnd cannot be read as a time; slapd treats the account as locked."
+		} else {
+			detail = "Locked after failed sign-ins until " + formatSecurityTime(state.Until) + "."
+		}
+	case ldap.AccountLockActiveDirectory:
+		if !state.LockedAt.IsZero() {
+			detail = lockedSincePrefix + formatSecurityTime(state.LockedAt) + "."
+		}
+	case ldap.AccountLockKindNone:
+	}
+
+	return detail
+}
+
+// lockRecorded names the lock stamp the library read, as the first sentence of
+// a detail, or is empty when none is recorded.
+func lockRecorded(state ldap.AccountLockState) string {
 	switch {
-	case permanent:
-		return withLock(lockedYes("Locked until an administrator removes the lock."), templates.LockAdministrative)
-	case now.Before(at):
-		return lockedNo("No", "A lock starts at "+formatSecurityTime(at)+".")
-	case policy.lockoutDuration == 0:
-		return withLock(lockedYes(lockedSincePrefix+formatSecurityTime(at)+", until an administrator removes the lock."),
-			templates.LockLiftable)
-	case now.Before(at.Add(policy.lockoutDuration)):
-		return withLock(lockedYes(lockedSincePrefix+formatSecurityTime(at)+". It ends by itself at "+
-			formatSecurityTime(at.Add(policy.lockoutDuration))+"."), templates.LockLiftable)
+	case state.AdministrativeLockRecorded:
+		return "A lock is recorded as permanent (time 0). "
+	case !state.LockedAt.IsZero():
+		return "A lock is recorded at " + formatSecurityTime(state.LockedAt) + ". "
 	default:
-		return lockedNo("No", "The lock from "+formatSecurityTime(at)+" ended at "+
-			formatSecurityTime(at.Add(policy.lockoutDuration))+".")
+		return ""
+	}
+}
+
+// ppolicyUnknownWhy words why the library could not decide the lock. The
+// policy as this page read it names the setting that is not readable.
+func ppolicyUnknownWhy(state ldap.AccountLockState, policy *ppolicyPolicy, policyWhy string) string {
+	switch state.Reason {
+	case ldap.AccountLockEntryNotReadable:
+		return msgEntryNotReadable
+	case ldap.AccountLockAttributeNotReadable:
+		return "A lock attribute (pwdAccountLockedTime, pwdAccountTmpLockoutEnd) or the policy reference " +
+			"(pwdPolicySubentry) is not readable with your account."
+	case ldap.AccountLockAttributeNotDefined:
+		return "The directory does not define pwdAccountLockedTime, so it has no password-policy lockout this page reads."
+	case ldap.AccountLockSchemaNotReadable:
+		return "The directory schema is not readable with your account, so a lock attribute without a value cannot be " +
+			"told from a hidden one."
+	case ldap.AccountLockNoPolicy:
+		return msgDependsOnPolicy + msgNoPolicy
+	case ldap.AccountLockPolicyNotReadable:
+		return msgDependsOnPolicy + policyUnreadableWhy(policy, policyWhy)
+	case ldap.AccountLockValueNotReadable:
+		if lockRecorded(state) == "" {
+			return "A lock is recorded, but its time cannot be read."
+		}
+
+		return msgDependsOnPolicy + "pwdLockoutDuration of the password policy has a value this page cannot read."
+	default:
+		return "The lock state could not be established."
 	}
 }
 

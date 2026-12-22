@@ -3,7 +3,9 @@ package web
 import (
 	"context"
 	"errors"
+	"fmt"
 	"iter"
+	"net/http"
 	"strconv"
 	"strings"
 	"sync"
@@ -35,13 +37,44 @@ type fakeSecurityClient struct {
 	delayDN    string        // an entry whose every read waits for delayDNFor
 	delayDNFor time.Duration
 	deadlines  []time.Time // the deadline of the context of each request, zero when none
+	// locks is the lock state AccountLockStateFor answers per DN (lower
+	// case); a DN without one reads AccountLockUnknown. lockErr fails it.
+	locks    map[string]ldap.AccountLockState
+	lockErr  error
+	lockRuns int
 }
 
 func newFakeSecurityClient() *fakeSecurityClient {
 	return &fakeSecurityClient{
 		entries:  map[string]map[string][]string{},
 		failures: map[string]error{},
+		locks:    map[string]ldap.AccountLockState{},
 	}
+}
+
+// lock sets the lock state that AccountLockStateFor answers for dn.
+func (f *fakeSecurityClient) lock(dn string, state ldap.AccountLockState) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.locks[strings.ToLower(dn)] = state
+}
+
+// AccountLockStateFor answers the lock state a test set: the library decides
+// the lock from the directory, which this fake does not model.
+func (f *fakeSecurityClient) AccountLockStateFor(_ context.Context, dn string) (ldap.AccountLockState, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.lockRuns++
+
+	// As the library: a DN its own check rejects gives ErrInvalidDN before
+	// any request.
+	if _, err := ldap.ValidateDN(dn); err != nil {
+		return ldap.AccountLockState{}, fmt.Errorf("%w: %w", ldap.ErrInvalidDN, err)
+	}
+
+	return f.locks[strings.ToLower(dn)], f.lockErr
 }
 
 func (f *fakeSecurityClient) put(dn string, attrs map[string][]string) {
@@ -159,14 +192,22 @@ func buildAD(t *testing.T, f *fakeSecurityClient) *templates.AccountSecurityVM {
 	return buildAccountSecurity(t.Context(), f, true, secUserDN, securityNow)
 }
 
+// adLocked is a client whose entry is attrs and whose lock state is state.
+func adLocked(attrs map[string][]string, state ldap.AccountLockState) *fakeSecurityClient {
+	f := adUser(attrs)
+	f.lock(secUserDN, state)
+
+	return f
+}
+
 func TestAccountSecurityAD_Locked(t *testing.T) {
 	lockedAt := securityNow.Add(-10 * time.Minute)
 
 	t.Run("computed lock bit set", func(t *testing.T) {
-		vm := buildAD(t, adUser(map[string][]string{
+		vm := buildAD(t, adLocked(map[string][]string{
 			"msDS-User-Account-Control-Computed": {"16"},
 			"lockoutTime":                        {fileTime(lockedAt)},
-		}))
+		}, ldap.AccountLockState{Status: ldap.AccountLocked, Kind: ldap.AccountLockActiveDirectory, LockedAt: lockedAt}))
 
 		row := rowOf(t, vm, labelLocked)
 		assert.Equal(t, "Yes", row.Value)
@@ -178,10 +219,10 @@ func TestAccountSecurityAD_Locked(t *testing.T) {
 	// The defect of the old badge: lockoutTime keeps a value after the lock
 	// period ended, the computed bit is clear.
 	t.Run("lockoutTime set but the computed bit is clear", func(t *testing.T) {
-		vm := buildAD(t, adUser(map[string][]string{
+		vm := buildAD(t, adLocked(map[string][]string{
 			"msDS-User-Account-Control-Computed": {"0"},
 			"lockoutTime":                        {fileTime(lockedAt)},
-		}))
+		}, ldap.AccountLockState{Status: ldap.AccountNotLocked}))
 
 		row := rowOf(t, vm, labelLocked)
 		assert.Equal(t, "No", row.Value)
@@ -189,15 +230,10 @@ func TestAccountSecurityAD_Locked(t *testing.T) {
 		assert.False(t, vm.Locked)
 	})
 
-	t.Run("other computed flags do not read as a lock", func(t *testing.T) {
-		vm := buildAD(t, adUser(map[string][]string{"msDS-User-Account-Control-Computed": {"8388608"}}))
-
-		assert.Equal(t, "No", rowOf(t, vm, labelLocked).Value)
-	})
-
 	// A hidden computed attribute must not fall back to lockoutTime.
 	t.Run("hidden computed attribute reads unknown", func(t *testing.T) {
-		vm := buildAD(t, adUser(map[string][]string{"lockoutTime": {fileTime(lockedAt)}}))
+		vm := buildAD(t, adLocked(map[string][]string{"lockoutTime": {fileTime(lockedAt)}},
+			ldap.AccountLockState{Status: ldap.AccountLockUnknown, Reason: ldap.AccountLockAttributeNotReadable}))
 
 		row := rowOf(t, vm, labelLocked)
 		assert.Equal(t, "Unknown", row.Value)
@@ -206,9 +242,22 @@ func TestAccountSecurityAD_Locked(t *testing.T) {
 	})
 
 	t.Run("an unreadable value reads unknown", func(t *testing.T) {
-		vm := buildAD(t, adUser(map[string][]string{"msDS-User-Account-Control-Computed": {"locked"}}))
+		vm := buildAD(t, adLocked(map[string][]string{"msDS-User-Account-Control-Computed": {"locked"}},
+			ldap.AccountLockState{Status: ldap.AccountLockUnknown, Reason: ldap.AccountLockValueNotReadable}))
 
 		assert.Equal(t, "Unknown", rowOf(t, vm, labelLocked).Value)
+	})
+
+	// A failed read of the lock state leaves the other rows readable.
+	t.Run("a failed lock read reads unknown and keeps the other rows", func(t *testing.T) {
+		f := adUser(map[string][]string{"msDS-User-Account-Control-Computed": {"0"}, "badPwdCount": {"2"}})
+		f.lockErr = context.DeadlineExceeded
+
+		vm := buildAD(t, f)
+		row := rowOf(t, vm, labelLocked)
+		assert.Equal(t, "Unknown", row.Value)
+		assert.Equal(t, msgNoAnswer, row.Detail)
+		assert.Equal(t, "2 recorded", rowOf(t, vm, labelFailed).Value)
 	})
 }
 
@@ -414,71 +463,107 @@ func lockingPolicy(duration string) map[string][]string {
 }
 
 func TestAccountSecurityPpolicy_Lock(t *testing.T) {
+	at := func(d time.Duration) time.Time { return securityNow.Add(d) }
+
+	// The library decides the lock from the stamp and the policy; each case
+	// states what it reports for them.
 	cases := []struct {
 		name       string
 		locked     string
 		policy     map[string][]string
+		lock       ldap.AccountLockState
 		wantValue  string
 		wantDetail string
 		wantLocked bool
+		wantKind   ldap.AccountLockKind
 	}{
 		{
-			name: "locked within the duration", locked: ldapTime(securityNow.Add(-30 * time.Minute)),
-			policy: lockingPolicy("3600"), wantValue: "Yes", wantLocked: true,
+			name: "locked within the duration", locked: ldapTime(at(-30 * time.Minute)),
+			policy: lockingPolicy("3600"), wantValue: "Yes", wantLocked: true, wantKind: ldap.AccountLockDuration,
+			lock:       ldap.AccountLockState{Status: ldap.AccountLocked, Kind: ldap.AccountLockDuration, LockedAt: at(-30 * time.Minute), Until: at(30 * time.Minute)},
 			wantDetail: "Locked since 2026-12-18 11:30 UTC. It ends by itself at 2026-12-18 12:30 UTC.",
 		},
 		{
-			name: "expired lock", locked: ldapTime(securityNow.Add(-2 * time.Hour)),
+			name: "expired lock", locked: ldapTime(at(-2 * time.Hour)),
 			policy: lockingPolicy("3600"), wantValue: "No",
+			lock:       ldap.AccountLockState{Status: ldap.AccountNotLocked, LockedAt: at(-2 * time.Hour), Until: at(-time.Hour)},
 			wantDetail: "The lock from 2026-12-18 10:00 UTC ended at 2026-12-18 11:00 UTC.",
 		},
 		{
 			name: "permanent administrative lock", locked: "000001010000Z",
-			policy: lockingPolicy("3600"), wantValue: "Yes", wantLocked: true,
+			policy: lockingPolicy("3600"), wantValue: "Yes", wantLocked: true, wantKind: ldap.AccountLockAdministrative,
+			lock:       ldap.AccountLockState{Status: ldap.AccountLocked, Kind: ldap.AccountLockAdministrative, AdministrativeLockRecorded: true},
 			wantDetail: "Locked until an administrator removes the lock.",
 		},
 		{
-			name: "duration zero locks until an administrator unlocks", locked: ldapTime(securityNow.Add(-24 * time.Hour)),
-			policy: lockingPolicy("0"), wantValue: "Yes", wantLocked: true,
+			name: "duration zero locks until an administrator unlocks", locked: ldapTime(at(-24 * time.Hour)),
+			policy: lockingPolicy("0"), wantValue: "Yes", wantLocked: true, wantKind: ldap.AccountLockUntilUnlocked,
+			lock:       ldap.AccountLockState{Status: ldap.AccountLocked, Kind: ldap.AccountLockUntilUnlocked, LockedAt: at(-24 * time.Hour)},
 			wantDetail: "Locked since 2026-12-17 12:00 UTC, until an administrator removes the lock.",
 		},
 		{
-			name: "lock in the future is not in effect", locked: ldapTime(securityNow.Add(time.Hour)),
+			name: "lock in the future is not in effect", locked: ldapTime(at(time.Hour)),
 			policy: lockingPolicy("3600"), wantValue: "No",
+			lock:       ldap.AccountLockState{Status: ldap.AccountNotLocked, LockedAt: at(time.Hour), Until: at(2 * time.Hour)},
 			wantDetail: "A lock starts at 2026-12-18 13:00 UTC.",
 		},
 		// slapd 2.6.15 account_locked(): a stamp in the future returns "not locked"
 		// before pwdLockoutDuration is looked at, so duration 0 changes nothing.
 		{
-			name: "future stamp with duration zero is not yet a lock", locked: ldapTime(securityNow.Add(time.Hour)),
+			name: "future stamp with duration zero is not yet a lock", locked: ldapTime(at(time.Hour)),
 			policy: lockingPolicy("0"), wantValue: "No",
+			lock:       ldap.AccountLockState{Status: ldap.AccountNotLocked, LockedAt: at(time.Hour)},
 			wantDetail: "A lock starts at 2026-12-18 13:00 UTC.",
 		},
 		{
-			name: "absent duration means until an administrator unlocks", locked: ldapTime(securityNow.Add(-24 * time.Hour)),
-			policy: map[string][]string{"pwdAttribute": {"2.5.4.35"}, "pwdLockout": {"TRUE"}}, wantValue: "Yes", wantLocked: true,
-			wantDetail: "Locked since 2026-12-17 12:00 UTC, until an administrator removes the lock.",
-		},
-		{
-			name: "a stamp without enforced lockout is no lock", locked: ldapTime(securityNow.Add(-time.Minute)),
-			policy:    map[string][]string{"pwdAttribute": {"2.5.4.35"}, "pwdLockout": {"FALSE"}, "pwdLockoutDuration": {"3600"}},
+			name: "a stamp without enforced lockout is no lock", locked: ldapTime(at(-time.Minute)),
+			policy: map[string][]string{"pwdAttribute": {"2.5.4.35"}, "pwdLockout": {"FALSE"}, "pwdLockoutDuration": {"3600"}},
+			lock: ldap.AccountLockState{
+				Status: ldap.AccountNotLocked, LockedAt: at(-time.Minute), Until: at(59 * time.Minute), LockoutNotEnforced: true,
+			},
 			wantValue: "No", wantDetail: "A lock is recorded at 2026-12-18 11:59 UTC, but the password policy does not enforce lockout.",
 		},
 		{
 			name: "a permanent stamp without enforced lockout is no lock", locked: "000001010000Z",
 			policy:    map[string][]string{"pwdAttribute": {"2.5.4.35"}, "pwdLockout": {"FALSE"}},
+			lock:      ldap.AccountLockState{Status: ldap.AccountNotLocked, AdministrativeLockRecorded: true, LockoutNotEnforced: true},
 			wantValue: "No", wantDetail: "A lock is recorded as permanent (time 0), but the password policy does not enforce lockout.",
+		},
+		// slapd reads an absent pwdLockout as FALSE. The library proves it absent
+		// where this page cannot tell absent from hidden.
+		{
+			name: "a stamp under a policy without pwdLockout is no lock", locked: ldapTime(at(-time.Minute)),
+			policy: map[string][]string{"pwdAttribute": {"2.5.4.35"}, "pwdLockoutDuration": {"3600"}},
+			lock: ldap.AccountLockState{
+				Status: ldap.AccountNotLocked, LockedAt: at(-time.Minute), Until: at(59 * time.Minute), LockoutNotEnforced: true,
+			},
+			wantValue: "No", wantDetail: "A lock is recorded at 2026-12-18 11:59 UTC, but the password policy does not enforce lockout.",
+		},
+		// A temporary lockout beside the stamp is shown with it: the unlock
+		// removes the stamp and leaves the temporary lockout.
+		{
+			name: "a temporary lockout beside the stamp", locked: ldapTime(at(-30 * time.Minute)),
+			policy: lockingPolicy("3600"), wantValue: "Yes", wantLocked: true, wantKind: ldap.AccountLockDuration,
+			lock: ldap.AccountLockState{
+				Status: ldap.AccountLocked, Kind: ldap.AccountLockDuration, LockedAt: at(-30 * time.Minute), Until: at(30 * time.Minute),
+				TemporaryUntil: at(10 * time.Minute),
+			},
+			wantDetail: "Locked since 2026-12-18 11:30 UTC. It ends by itself at 2026-12-18 12:30 UTC. " +
+				"A temporary lock after failed sign-ins also applies until 2026-12-18 12:10 UTC; an unlock does not end it.",
 		},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			vm := buildPpolicy(t, policyClient(map[string][]string{"pwdAccountLockedTime": {tc.locked}}, tc.policy))
+			f := policyClient(map[string][]string{"pwdAccountLockedTime": {tc.locked}}, tc.policy)
+			f.lock(secUserDN, tc.lock)
+			vm := buildPpolicy(t, f)
 
 			row := rowOf(t, vm, labelLocked)
 			assert.Equal(t, tc.wantValue, row.Value)
 			assert.Equal(t, tc.wantDetail, row.Detail)
 			assert.Equal(t, tc.wantLocked, vm.Locked)
+			assert.Equal(t, tc.wantKind, vm.LockKind)
 		})
 	}
 }
@@ -487,14 +572,23 @@ func TestAccountSecurityPpolicy_LockNeedsTheVisiblePolicy(t *testing.T) {
 	user := func() map[string][]string {
 		return map[string][]string{"pwdAccountLockedTime": {ldapTime(securityNow.Add(-time.Minute))}}
 	}
+	// stated is a client whose lock state is the library's answer for user.
+	stated := func(f *fakeSecurityClient, state ldap.AccountLockState) *fakeSecurityClient {
+		state.LockedAt = securityNow.Add(-time.Minute)
+		f.lock(secUserDN, state)
+
+		return f
+	}
+	policyUnreadable := ldap.AccountLockState{Status: ldap.AccountLockUnknown, Reason: ldap.AccountLockPolicyNotReadable}
 
 	t.Run("readable policy is the control", func(t *testing.T) {
-		vm := buildPpolicy(t, policyClient(user(), lockingPolicy("3600")))
+		vm := buildPpolicy(t, stated(policyClient(user(), lockingPolicy("3600")),
+			ldap.AccountLockState{Status: ldap.AccountLocked, Kind: ldap.AccountLockDuration, Until: securityNow.Add(59 * time.Minute)}))
 		assert.Equal(t, "Yes", rowOf(t, vm, labelLocked).Value)
 	})
 
 	t.Run("policy entry hidden", func(t *testing.T) {
-		vm := buildPpolicy(t, policyClient(user(), nil))
+		vm := buildPpolicy(t, stated(policyClient(user(), nil), policyUnreadable))
 
 		row := rowOf(t, vm, labelLocked)
 		assert.Equal(t, "Unknown", row.Value)
@@ -504,7 +598,7 @@ func TestAccountSecurityPpolicy_LockNeedsTheVisiblePolicy(t *testing.T) {
 	})
 
 	t.Run("policy entry visible but its attributes hidden", func(t *testing.T) {
-		vm := buildPpolicy(t, policyClient(user(), map[string][]string{"cn": {"default"}}))
+		vm := buildPpolicy(t, stated(policyClient(user(), map[string][]string{"cn": {"default"}}), policyUnreadable))
 
 		row := rowOf(t, vm, labelLocked)
 		assert.Equal(t, "Unknown", row.Value, "a policy read as lockout off would claim No")
@@ -516,6 +610,7 @@ func TestAccountSecurityPpolicy_LockNeedsTheVisiblePolicy(t *testing.T) {
 		u["pwdPolicySubentry"] = nil // pragma: allowlist secret
 		f := newFakeSecurityClient()
 		f.put(secUserDN, u)
+		stated(f, ldap.AccountLockState{Status: ldap.AccountLockUnknown, Reason: ldap.AccountLockNoPolicy})
 
 		row := rowOf(t, buildPpolicy(t, f), labelLocked)
 		assert.Equal(t, "Unknown", row.Value)
@@ -525,12 +620,15 @@ func TestAccountSecurityPpolicy_LockNeedsTheVisiblePolicy(t *testing.T) {
 	t.Run("policy read fails", func(t *testing.T) {
 		f := policyClient(user(), lockingPolicy("3600"))
 		f.failures[strings.ToLower(secPolicyDN)] = errors.New("timeout")
+		f.lockErr = errors.New("timeout")
 
 		assert.Equal(t, "Unknown", rowOf(t, buildPpolicy(t, f), labelLocked).Value)
 	})
 
 	t.Run("a time that is no time", func(t *testing.T) {
-		vm := buildPpolicy(t, policyClient(map[string][]string{"pwdAccountLockedTime": {"yesterday"}}, lockingPolicy("3600")))
+		f := policyClient(map[string][]string{"pwdAccountLockedTime": {"yesterday"}}, lockingPolicy("3600"))
+		f.lock(secUserDN, ldap.AccountLockState{Status: ldap.AccountLockUnknown, Reason: ldap.AccountLockValueNotReadable})
+		vm := buildPpolicy(t, f)
 
 		assert.Equal(t, "Unknown", rowOf(t, vm, labelLocked).Value)
 		assert.False(t, vm.Locked)
@@ -545,21 +643,34 @@ func TestAccountSecurityPpolicy_LockNeedsTheLockoutFlagAndAValidDuration(t *test
 		return map[string][]string{"pwdAccountLockedTime": {ldapTime(securityNow.Add(-24 * time.Hour))}}
 	}
 
-	cases := map[string]map[string][]string{
-		"pwdLockout hidden":            {"pwdAttribute": {"2.5.4.35"}, "pwdLockoutDuration": {"3600"}, "pwdMaxAge": {"7776000"}},
-		"pwdLockout not a boolean":     {"pwdAttribute": {"2.5.4.35"}, "pwdLockout": {"maybe"}, "pwdLockoutDuration": {"3600"}},
-		"pwdLockoutDuration malformed": {"pwdAttribute": {"2.5.4.35"}, "pwdLockout": {"TRUE"}, "pwdLockoutDuration": {"an hour"}},
-		"pwdLockoutDuration negative":  {"pwdAttribute": {"2.5.4.35"}, "pwdLockout": {"TRUE"}, "pwdLockoutDuration": {"-5"}},
+	cases := map[string]struct {
+		policy map[string][]string
+		reason ldap.AccountLockUnknownReason
+		detail string
+	}{
+		"pwdLockout hidden": {
+			policy: map[string][]string{"pwdAttribute": {"2.5.4.35"}, "pwdLockoutDuration": {"3600"}, "pwdMaxAge": {"7776000"}},
+			reason: ldap.AccountLockPolicyNotReadable, detail: "pwdLockout of the password policy is not readable with your account.",
+		},
+		"pwdLockoutDuration malformed": {
+			policy: map[string][]string{"pwdAttribute": {"2.5.4.35"}, "pwdLockout": {"TRUE"}, "pwdLockoutDuration": {"an hour"}},
+			reason: ldap.AccountLockValueNotReadable, detail: "pwdLockoutDuration of the password policy has a value this page cannot read.",
+		},
 	}
 
-	for name, policy := range cases {
+	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			vm := buildPpolicy(t, policyClient(stamp(), policy))
+			f := policyClient(stamp(), tc.policy)
+			f.lock(secUserDN, ldap.AccountLockState{
+				Status: ldap.AccountLockUnknown, Reason: tc.reason, LockedAt: securityNow.Add(-24 * time.Hour),
+			})
+			vm := buildPpolicy(t, f)
 
 			row := rowOf(t, vm, labelLocked)
 			assert.Equal(t, "Unknown", row.Value)
 			assert.Equal(t, templates.SecurityUnknown, row.Level)
 			assert.Contains(t, row.Detail, "A lock is recorded at 2026-12-17 12:00 UTC.")
+			assert.Contains(t, row.Detail, tc.detail)
 			assert.False(t, vm.Locked)
 		})
 	}
@@ -567,19 +678,28 @@ func TestAccountSecurityPpolicy_LockNeedsTheLockoutFlagAndAValidDuration(t *test
 	t.Run("the other rows keep what the policy does show", func(t *testing.T) {
 		user := stamp()
 		user["pwdChangedTime"] = []string{ldapTime(securityNow.Add(-time.Hour))}
-		f := policyClient(user, cases["pwdLockout hidden"])
+		f := policyClient(user, cases["pwdLockout hidden"].policy)
 
 		assert.Equal(t, "2027-03-18 11:00 UTC", rowOf(t, buildPpolicy(t, f), labelExpires).Value)
 	})
 }
 
+// The library reads the account as not locked only when every lock attribute
+// is provably absent; a lock attribute the bind may not read is Unknown.
 func TestAccountSecurityPpolicy_NoLockAttribute(t *testing.T) {
-	vm := buildPpolicy(t, policyClient(map[string][]string{"pwdChangedTime": {ldapTime(securityNow)}}, lockingPolicy("3600")))
+	f := policyClient(map[string][]string{"pwdChangedTime": {ldapTime(securityNow)}}, lockingPolicy("3600"))
+	f.lock(secUserDN, ldap.AccountLockState{Status: ldap.AccountNotLocked})
+	vm := buildPpolicy(t, f)
 
 	row := rowOf(t, vm, labelLocked)
 	assert.Equal(t, "No lock recorded", row.Value)
-	assert.Contains(t, row.Detail, "absent or not readable")
+	assert.Empty(t, row.Detail)
 	assert.False(t, vm.Locked)
+
+	f.lock(secUserDN, ldap.AccountLockState{Status: ldap.AccountLockUnknown, Reason: ldap.AccountLockAttributeNotReadable})
+	row = rowOf(t, buildPpolicy(t, f), labelLocked)
+	assert.Equal(t, "Unknown", row.Value)
+	assert.Contains(t, row.Detail, "is not readable with your account")
 }
 
 func TestAccountSecurityPpolicy_FailedAttempts(t *testing.T) {
@@ -676,23 +796,67 @@ func TestAccountSecurityPpolicy_Expiry(t *testing.T) {
 	})
 }
 
-// LDAP attribute names are case-insensitive: a directory that returns another
-// spelling than the one requested still gives its values.
+// Attribute descriptions are case-insensitive (RFC 4512, section 2.5), and a
+// server may return a name in another case than the one requested. Each half
+// runs the real simple-ldap-go client and its lock evaluation against an
+// in-process server that returns every attribute name in upper case.
 func TestAccountSecurity_AttributeNamesAreCaseInsensitive(t *testing.T) {
-	f := adUser(map[string][]string{"MSDS-USER-ACCOUNT-CONTROL-COMPUTED": {"16"}, "LOCKOUTTIME": {fileTime(securityNow.Add(-time.Minute))}})
+	t.Run("Active Directory: the lock bit reads as a lock and the unlock is offered", func(t *testing.T) {
+		dir := newWireDirectory(t, upperCaseDirectory([][2]string{
+			{"msDS-User-Account-Control-Computed", "16"},
+			{"lockoutTime", fileTime(time.Now().Add(-time.Minute))},
+		}, "", nil))
 
-	vm := buildAD(t, f)
-	assert.Equal(t, "Yes", rowOf(t, vm, labelLocked).Value)
-	assert.True(t, vm.Locked)
+		app, cookies := securityApp(t, false, nil)
+		app.securityClient = nil
+		app.ldapConfig.Server = dir.url()
 
-	policy := lockingPolicy("3600")
-	policy["PWDLOCKOUT"] = policy["pwdLockout"]
-	delete(policy, "pwdLockout")
+		status, body := getBody(t, app, sectionPath, cookies, map[string]string{"HX-Request": "true"})
+		require.Equal(t, http.StatusOK, status)
+		has(t, body, "drawer__badge--danger")
+		has(t, body, "Locked since")
+		has(t, body, "data-unlock-form")
+	})
 
-	vm = buildPpolicy(t, policyClient(map[string][]string{
-		"PWDACCOUNTLOCKEDTIME": {ldapTime(securityNow.Add(-time.Minute))}, "PWDPOLICYSUBENTRY": {secPolicyDN},
-	}, policy))
-	assert.Equal(t, "Yes", rowOf(t, vm, labelLocked).Value)
+	t.Run("OpenLDAP: the lock stamp under the policy reads as a lock", func(t *testing.T) {
+		lockedAt := time.Now().UTC().Add(-10 * time.Minute)
+		dir := newWireDirectory(t, upperCaseDirectory([][2]string{
+			{"pwdAccountLockedTime", lockedAt.Format("20060102150405Z")},
+			{"pwdPolicySubentry", secPolicyDN},
+		}, secPolicyDN, [][2]string{
+			{"pwdAttribute", "2.5.4.35"}, {"pwdLockout", "TRUE"}, {"pwdLockoutDuration", "3600"},
+		}))
+
+		client, err := ldap.New(ldap.Config{Server: dir.url(), BaseDN: "dc=test,dc=local"},
+			"cn=viewer,dc=test,dc=local", "pw-viewer")
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = client.Close() })
+
+		vm := buildAccountSecurity(t.Context(), client, false, secUserDN, time.Time{})
+
+		row := rowOf(t, vm, labelLocked)
+		assert.Equal(t, "Yes", row.Value, row.Detail)
+		assert.Equal(t, lockedSincePrefix+formatSecurityTime(lockedAt)+". It ends by itself at "+
+			formatSecurityTime(lockedAt.Add(time.Hour))+".", row.Detail)
+		assert.Equal(t, ldap.AccountLockDuration, vm.LockKind)
+	})
+
+	// pwdLockout is also read by the page itself, for the idle limit.
+	t.Run("OpenLDAP: the page's own read of pwdLockout for the idle limit", func(t *testing.T) {
+		policy := lockingPolicy("3600")
+		policy["PWDLOCKOUT"] = policy["pwdLockout"]
+		delete(policy, "pwdLockout")
+		policy["pwdMaxIdle"] = []string{"86400"}
+
+		p := policyClient(map[string][]string{
+			"PWDLASTSUCCESS": {ldapTime(securityNow.Add(-48 * time.Hour))}, "PWDPOLICYSUBENTRY": {secPolicyDN},
+		}, policy)
+		p.lock(secUserDN, ldap.AccountLockState{Status: ldap.AccountNotLocked})
+
+		row := rowOf(t, buildPpolicy(t, p), labelLocked)
+		assert.Equal(t, "Unknown", row.Value)
+		assert.Contains(t, row.Detail, "records last binds", "pwdLockout TRUE and pwdLastSuccess were read")
+	})
 }
 
 // The time-dependent rows use the clock after the reads: a lock that ended
@@ -700,6 +864,7 @@ func TestAccountSecurity_AttributeNamesAreCaseInsensitive(t *testing.T) {
 func TestAccountSecurityPpolicy_ClockIsReadAfterTheReads(t *testing.T) {
 	stamp := time.Now().Add(-3599 * time.Second) // ends within the next second
 	f := policyClient(map[string][]string{"pwdAccountLockedTime": {ldapTime(stamp)}}, lockingPolicy("3600"))
+	f.lock(secUserDN, ldap.AccountLockState{Status: ldap.AccountNotLocked, LockedAt: stamp.UTC(), Until: stamp.Add(time.Hour).UTC()})
 	f.delay = 1500 * time.Millisecond
 
 	vm := buildAccountSecurity(t.Context(), f, false, secUserDN, time.Time{})
@@ -759,7 +924,8 @@ func TestReadOwnEntry_AcceptsAnEscapedCommaBeforeTheSeparator(t *testing.T) {
 // one and read a held lock as ended: the three policy values read Unknown there.
 func TestAccountSecurityPpolicy_SecondsAtTheBoundary(t *testing.T) {
 	const largest = "9223372036" // math.MaxInt64 / 1e9
-	for _, attr := range []string{"pwdLockoutDuration", "pwdMaxIdle", "pwdMaxAge"} {
+	// pwdLockoutDuration is read by the library, which decides the lock.
+	for _, attr := range []string{"pwdMaxIdle", "pwdMaxAge"} {
 		label := labelLocked
 		if attr == "pwdMaxAge" {
 			label = labelExpires
@@ -784,7 +950,12 @@ func TestAccountSecurityPpolicy_SecondsAtTheBoundary(t *testing.T) {
 					"pwdChangedTime":       {ldapTime(securityNow.Add(-time.Hour))},
 				}
 
-				row := rowOf(t, buildPpolicy(t, policyClient(user, policy)), label)
+				f := policyClient(user, policy)
+				f.lock(secUserDN, ldap.AccountLockState{
+					Status: ldap.AccountNotLocked, LockedAt: securityNow.Add(-time.Hour), Until: securityNow,
+				})
+
+				row := rowOf(t, buildPpolicy(t, f), label)
 				if tc.unknown {
 					assert.Equal(t, "Unknown", row.Value)
 					assert.Contains(t, row.Detail, attr, "the reason names the value")
@@ -794,4 +965,42 @@ func TestAccountSecurityPpolicy_SecondsAtTheBoundary(t *testing.T) {
 			})
 		}
 	}
+}
+
+// The library binds again for the lock state: a rejection there is noted like
+// one of any other read, so the session ends.
+// A temporary lockout that outlasts the stamp lock: Until is the later end,
+// when the account is free again, and the unlock leaves the temporary lock.
+func TestAccountSecurityPpolicy_TemporaryLockOutlastsTheStamp(t *testing.T) {
+	f := policyClient(map[string][]string{
+		"pwdAccountLockedTime":    {ldapTime(securityNow.Add(-50 * time.Minute))},
+		"pwdAccountTmpLockoutEnd": {ldapTime(securityNow.Add(30 * time.Minute))},
+	}, lockingPolicy("3600"))
+	f.lock(secUserDN, ldap.AccountLockState{
+		Status: ldap.AccountLocked, Kind: ldap.AccountLockDuration,
+		LockedAt: securityNow.Add(-50 * time.Minute), Until: securityNow.Add(30 * time.Minute),
+		TemporaryUntil: securityNow.Add(30 * time.Minute),
+	})
+
+	vm := buildPpolicy(t, f)
+	row := rowOf(t, vm, labelLocked)
+	assert.Equal(t, "Yes", row.Value)
+	assert.Equal(t, "Locked since 2026-12-18 11:10 UTC. It ends by itself at 2026-12-18 12:30 UTC. "+
+		"A temporary lock after failed sign-ins also applies until 2026-12-18 12:30 UTC; an unlock does not end it.", row.Detail)
+	assert.Equal(t, ldap.AccountLockDuration, vm.LockKind)
+}
+
+func TestRejectionWatch_NotesARejectedLockStateRead(t *testing.T) {
+	f := newFakeSecurityClient()
+	watch := &rejectionWatch{securityClient: f}
+
+	_, err := watch.AccountLockStateFor(t.Context(), secUserDN)
+	require.NoError(t, err)
+	assert.False(t, watch.rejected.Load(), "a read that succeeds is no rejection")
+
+	f.lockErr = goldap.NewError(goldap.LDAPResultInvalidCredentials, errors.New("invalid credentials"))
+
+	_, err = watch.AccountLockStateFor(t.Context(), secUserDN)
+	require.Error(t, err)
+	assert.True(t, watch.rejected.Load())
 }
