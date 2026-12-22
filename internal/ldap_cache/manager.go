@@ -721,8 +721,8 @@ func ParentGroupDNs(group *ldap.Group, allGroups []ldap.Group) []string {
 // memberOf values, then every group in allGroups whose member list names
 // dn, each DN once. Both sources are read because each can miss
 // memberships the other records: OpenLDAP fills memberOf only with the
-// memberof overlay, and Active Directory returns the member list of a group
-// above its MaxValRange limit only in ranged parts that are not read.
+// memberof overlay, and a group's member list is empty when the reading bind
+// may not read it.
 func MemberGroupDNs(dn string, memberOf []string, allGroups []ldap.Group) []string {
 	var fromLists []string
 
