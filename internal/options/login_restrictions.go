@@ -23,6 +23,10 @@ func parseAllowedUsers(raw string) ([]string, error) {
 		return nil, nil
 	}
 
+	if err := refuseQuotes(allowedUsersFlag, raw); err != nil {
+		return nil, err
+	}
+
 	var users []string
 
 	for entry := range strings.SplitSeq(raw, ",") {
@@ -38,12 +42,11 @@ func parseAllowedUsers(raw string) ([]string, error) {
 			}
 		}
 
-		// Neither character can be part of a name that signs in; both point to
-		// a wrong separator or to quotes that the environment kept.
-		if strings.ContainsAny(user, ";\"") {
+		// A semicolon points to a wrong separator.
+		if strings.Contains(user, ";") {
 			return nil, ValidationError{
 				Field:   allowedUsersFlag,
-				Message: fmt.Sprintf("%q is not a username; separate usernames with commas, without quotes", user),
+				Message: fmt.Sprintf("%q contains a semicolon; separate usernames with commas", user),
 			}
 		}
 
@@ -68,6 +71,10 @@ func parseAllowedUsers(raw string) ([]string, error) {
 func parseAllowedGroups(raw string) ([]string, error) {
 	if raw == "" {
 		return nil, nil
+	}
+
+	if err := refuseQuotes(allowedGroupsFlag, raw); err != nil {
+		return nil, err
 	}
 
 	var groups []string
@@ -96,6 +103,20 @@ func parseAllowedGroups(raw string) ([]string, error) {
 	}
 
 	return groups, nil
+}
+
+// refuseQuotes refuses a value in quotes. A shell and a .env file remove them,
+// docker run --env-file does not, and the list would then name nobody.
+func refuseQuotes(field, raw string) error {
+	value := strings.TrimSpace(raw)
+	if strings.ContainsAny(value[:min(1, len(value))], "'\"") {
+		return ValidationError{
+			Field:   field,
+			Message: fmt.Sprintf("the value %s starts with a quote; docker run --env-file keeps quotes, so leave them out there", value),
+		}
+	}
+
+	return nil
 }
 
 // splitUnescaped splits s at every sep that no backslash escapes. The parts

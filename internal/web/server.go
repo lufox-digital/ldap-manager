@@ -42,6 +42,9 @@ type App struct {
 	ldapOpts     []ldap.Option       // LDAP client options (TLS, logging)
 	ldapReadonly *ldap.LDAP          // Service account client (nil when not configured)
 	ldapCache    *ldap_cache.Manager // Background cache (nil when no service account)
+	// serviceDN and servicePassword bind the service account outside the pool
+	// of ldapReadonly; see openLoginDirectory.
+	serviceDN, servicePassword string
 
 	// viewerDirs holds the per-user directory snapshots every interactive
 	// page reads from; see viewer_directory.go. directoryLoader overrides how
@@ -365,6 +368,8 @@ func NewApp(opts *options.Opts) (*App, error) {
 		ldapConfig:      opts.LDAP,
 		ldapOpts:        ldapOpts,
 		ldapReadonly:    ldapReadonly,
+		serviceDN:       opts.ReadonlyUser,
+		servicePassword: opts.ReadonlyPassword,
 		ldapCache:       ldapCache,
 		viewerDirs:      newViewerDirectories(viewerDirectoryTTL),
 		adminGroupDN:    opts.AdminGroupDN,

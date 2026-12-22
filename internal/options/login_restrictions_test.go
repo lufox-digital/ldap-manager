@@ -23,8 +23,10 @@ func TestParseAllowedUsers(t *testing.T) {
 		{name: "only separators", raw: " , ,", wantErr: "names no user"},
 		{name: "only spaces", raw: "  ", wantErr: "names no user"},
 		{name: "a DN in the wrong option", raw: "cn=ab,ou=users,dc=example,dc=com", wantErr: "is part of a DN"},
-		{name: "semicolon as separator", raw: "ab;ks", wantErr: "is not a username"},
-		{name: "quotes kept by the environment", raw: `"ab,ks"`, wantErr: "is not a username"},
+		{name: "semicolon as separator", raw: "ab;ks", wantErr: "contains a semicolon"},
+		{name: "quotes kept by the environment", raw: `"ab,ks"`, wantErr: "starts with a quote"},
+		{name: "single quotes kept by the environment", raw: "'ab,ks'", wantErr: "starts with a quote"},
+		{name: "apostrophe inside a name", raw: "o'neil,ks", want: []string{"o'neil", "ks"}},
 	}
 
 	for _, tt := range tests {
@@ -70,6 +72,7 @@ func TestParseAllowedGroups(t *testing.T) {
 			raw:  `cn=a\;b,dc=x;cn=c\\,dc=x;cn=d\3Be,dc=x`,
 			want: []string{`cn=a\;b,dc=x`, `cn=c\\,dc=x`, `cn=d\3Be,dc=x`},
 		},
+		{name: "quotes kept by the environment", raw: "'cn=a,dc=x;cn=b,dc=x'", wantErr: "starts with a quote"},
 		{name: "only separators", raw: " ; ;", wantErr: "names no group"},
 		{name: "only spaces", raw: "  ", wantErr: "names no group"},
 		{name: "not a DN", raw: "LDAP-Manager-Access", wantErr: "is not a DN"},

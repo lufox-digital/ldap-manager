@@ -98,7 +98,7 @@ func (a *App) loginHandler(c fiber.Ctx) error {
 		// attempt; a check that could not be completed does not, because the
 		// block would hit everyone behind this address for a fault of the
 		// directory or the configuration. Neither resets the counter.
-		if accessErr := a.checkLoginAccess(dn, username, password); accessErr != nil {
+		if accessErr := a.checkLoginAccess(dn, username, password, nil); accessErr != nil {
 			ip := c.IP()
 			if errors.Is(accessErr, errLoginNotPermitted) {
 				a.rateLimiter.RecordAttempt(ip)

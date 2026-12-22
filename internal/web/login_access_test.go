@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -172,7 +173,7 @@ func TestNewLoginAccess_NilOnlyWithoutAnyRestriction(t *testing.T) {
 	assert.NotNil(t, newLoginAccess([]string{"alice"}, nil))
 	assert.NotNil(t, newLoginAccess(nil, []string{accessGroupDN}))
 
-	require.NoError(t, (&App{}).checkLoginAccess(fxAliceDN, "alice", "pw"), "no restriction admits everyone")
+	require.NoError(t, (&App{}).checkLoginAccess(fxAliceDN, "alice", "pw", nil), "no restriction admits everyone")
 }
 
 // restrictedApp is the full test app with a restriction that reads from f.
@@ -331,12 +332,12 @@ func TestLoginAccess_RecallIsPerSession(t *testing.T) {
 
 	l := newLoginAccess([]string{"alice"}, nil)
 
-	require.NoError(t, l.recall("one", func() error { return nil }))
-	require.ErrorIs(t, l.recall("two", func() error { return errLoginNotPermitted }), errLoginNotPermitted)
-	require.NoError(t, l.recall("one", func() error { return errLoginNotPermitted }), "reused")
+	require.NoError(t, l.recall("one", func(*atomic.Bool) error { return nil }))
+	require.ErrorIs(t, l.recall("two", func(*atomic.Bool) error { return errLoginNotPermitted }), errLoginNotPermitted)
+	require.NoError(t, l.recall("one", func(*atomic.Bool) error { return errLoginNotPermitted }), "reused")
 
 	l.sessions["one"].expires = time.Now().Add(-time.Second)
-	require.NoError(t, l.recall("three", func() error { return nil }))
+	require.NoError(t, l.recall("three", func(*atomic.Bool) error { return nil }))
 	assert.NotContains(t, l.sessions, "one", "expired answers are dropped")
 }
 
@@ -350,7 +351,7 @@ func TestCheckLoginAccess_UnreachableDirectoryRefuses(t *testing.T) {
 		loginAccess: newLoginAccess([]string{"alice"}, nil),
 	}
 
-	err := app.checkLoginAccess(fxAliceDN, "alice", "pw")
+	err := app.checkLoginAccess(fxAliceDN, "alice", "pw", nil)
 	require.Error(t, err)
 	require.NotErrorIs(t, err, errLoginNotPermitted)
 }
@@ -372,6 +373,55 @@ func TestCheckLoginAccess_SilentDirectoryEndsAtTheDeadline(t *testing.T) {
 
 	assert.Equal(t, http.StatusServiceUnavailable, status)
 	assert.Less(t, time.Since(start), 900*time.Millisecond)
+}
+
+// While the directory has not answered, further requests of the session are
+// refused without another connection.
+func TestLoginAccess_SilentDirectoryHoldsOneConnectionPerSession(t *testing.T) {
+	var opened atomic.Int32
+
+	answer := make(chan struct{})
+	app := restrictedApp(t, nil)
+	app.loginAccess.timeout = 20 * time.Millisecond
+	app.loginAccess.open = func(_, _ string) (loginDirectory, func(), error) {
+		opened.Add(1)
+		<-answer
+
+		return &fakeLoginDirectory{members: map[string][]string{accessGroupDN: {fakeUserDN}}}, func() {}, nil
+	}
+
+	cookies := simulatedSession(t, app)
+
+	for range 5 {
+		status, _ := getWith(t, app, "/debug/cache", cookies)
+		require.Equal(t, http.StatusServiceUnavailable, status)
+		expireVerdicts(app)
+	}
+
+	assert.Equal(t, int32(1), opened.Load())
+
+	close(answer)
+	app.loginAccess.timeout = time.Second
+
+	require.Eventually(t, func() bool {
+		expireVerdicts(app)
+		status, _ := getWith(t, app, "/debug/cache", cookies)
+
+		return status == http.StatusOK
+	}, 2*time.Second, 20*time.Millisecond, "the session goes on when the directory answers again")
+}
+
+// With a service account the check binds it directly: the shared client's pool
+// can be empty or exhausted, and then waits longer than the check may take.
+func TestCheckLoginAccess_DoesNotWaitForThePool(t *testing.T) {
+	env := skipIfNoLDAP(t)
+	seedLDAPData(t, env)
+
+	app, _ := setupLDAPTestApp(t, env)
+	app.loginAccess = newLoginAccess(nil, []string{"cn=developers,ou=groups," + env.baseDN})
+	require.NoError(t, app.ldapReadonly.Close())
+
+	require.NoError(t, app.checkLoginAccess("cn=testuser2,ou=users,"+env.baseDN, "testuser2", "unused", nil))
 }
 
 // Only a definite "no" counts for the rate limiter, which blocks the whole

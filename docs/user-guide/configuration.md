@@ -76,9 +76,11 @@ anyone by itself.
 - **Groups** are read from the group entry (`member` or `uniqueMember`), not from the user's `memberOf`. Only direct
   members count: nested groups are not followed, and neither are `memberUid` lists or the primary group of an Active
   Directory user.
-- **Quoting:** put the group list in single quotes in a shell and in a `.env` file. A shell ends the value at an unquoted
-  `;`, and double quotes in a `.env` file remove the backslash of an escape. A semicolon that belongs to a DN is written
-  `\;` or `\3B`.
+- **Quoting:** put the group list in single quotes in a shell and in a `.env` file that LDAP Manager or Docker Compose
+  reads. A shell ends the value at an unquoted `;`, and double quotes in a `.env` file remove the backslash of an
+  escape. `docker run --env-file` keeps quotes as part of the value, so leave them out there; a value that starts with a
+  quote stops the start. A semicolon that belongs to a DN is written `\;` or `\3B`. A username that contains a comma, a
+  semicolon or an equals sign cannot be listed; admit that user through a group.
 - **Fail closed:** a value that is set but names nobody, or a group that is no DN, stops the start. When the directory
   cannot answer whether a user is admitted (it is unreachable, a group does not exist), the user is refused, unless
   another configured name or group admits them. The log names the group that failed.

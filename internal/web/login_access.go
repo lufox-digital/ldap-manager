@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	goldap "github.com/go-ldap/ldap/v3"
@@ -33,6 +34,10 @@ const (
 // user or group admits the account. Every other error of a check means that
 // it could not be completed; both refuse the account.
 var errLoginNotPermitted = errors.New("account is not among the allowed users or groups")
+
+// errLoginCheckRunning refuses while the directory has not answered an earlier
+// check of the session.
+var errLoginCheckRunning = errors.New("login restriction: an earlier check is still waiting for the directory")
 
 // loginDirectory is the part of an LDAP client that the check needs.
 // *ldap.LDAP satisfies it.
@@ -62,6 +67,9 @@ type loginVerdict struct {
 	mu      sync.Mutex
 	err     error
 	expires time.Time
+	// running is set while the lookups of a check run, also after the check
+	// gave up waiting for them.
+	running atomic.Bool
 }
 
 // newLoginAccess returns nil, no restriction, only when both lists are empty.
@@ -79,8 +87,8 @@ func newLoginAccess(users, groupDNs []string) *loginAccess {
 // The lookups run in a goroutine that the caller stops waiting for at the
 // deadline: a bind takes no context, so a directory that accepts the connection
 // and never answers would hold the caller. The goroutine closes its client when
-// it ends.
-func (a *App) checkLoginAccess(dn, username, password string) error {
+// it ends, and then clears running, which may be nil.
+func (a *App) checkLoginAccess(dn, username, password string, running *atomic.Bool) error {
 	if a.loginAccess == nil {
 		return nil
 	}
@@ -102,7 +110,15 @@ func (a *App) checkLoginAccess(dn, username, password string) error {
 	dn, username, password = strings.Clone(dn), strings.Clone(username), strings.Clone(password)
 	done := make(chan error, 1)
 
+	if running != nil {
+		running.Store(true)
+	}
+
 	go func() {
+		if running != nil {
+			defer running.Store(false)
+		}
+
 		client, closeClient, err := open(dn, password)
 		if err != nil {
 			done <- fmt.Errorf("login restriction: connect: %w", err)
@@ -126,10 +142,10 @@ func (a *App) checkLoginAccess(dn, username, password string) error {
 // account, or the user's own bind when none is configured. The answer decides
 // only about the user's own access and is never shown as directory data.
 func (a *App) openLoginDirectory(dn, password string) (loginDirectory, func(), error) {
+	// Not the shared client: with an empty pool, as after a restart of the
+	// directory, that one waits for LDAP_POOL_ACQUIRE_TIMEOUT before it dials.
 	if a.ldapReadonly != nil {
-		return a.ldapReadonly, func() {
-			// The service account's client is shared and stays open.
-		}, nil
+		dn, password = a.serviceDN, a.servicePassword // pragma: allowlist secret
 	}
 
 	opts := append([]ldap.Option{}, a.ldapOpts...)
@@ -235,8 +251,8 @@ func (a *App) checkSessionAccess(sessionID, dn, username, password string) error
 		return nil
 	}
 
-	err := a.loginAccess.recall(sessionID, func() error {
-		return a.checkLoginAccess(dn, username, password)
+	err := a.loginAccess.recall(sessionID, func(running *atomic.Bool) error {
+		return a.checkLoginAccess(dn, username, password, running)
 	})
 
 	ownBindRejected := a.ldapReadonly == nil && isRejectedCredentials(err)
@@ -254,8 +270,9 @@ func (a *App) checkSessionAccess(sessionID, dn, username, password string) error
 }
 
 // recall returns the stored answer of the session, or runs check and stores
-// its answer.
-func (l *loginAccess) recall(sessionID string, check func() error) error {
+// its answer. While the lookups of an earlier check still run, it refuses
+// without starting more, so a silent directory holds one connection per session.
+func (l *loginAccess) recall(sessionID string, check func(running *atomic.Bool) error) error {
 	l.mu.Lock()
 	l.sweepLocked()
 
@@ -273,7 +290,11 @@ func (l *loginAccess) recall(sessionID string, check func() error) error {
 		return verdict.err
 	}
 
-	verdict.err = check()
+	if verdict.running.Load() {
+		return errLoginCheckRunning
+	}
+
+	verdict.err = check(&verdict.running)
 
 	ttl := loginAccessTTL
 	if verdict.err != nil {
@@ -286,7 +307,7 @@ func (l *loginAccess) recall(sessionID string, check func() error) error {
 }
 
 // sweepLocked drops expired answers. The caller holds l.mu. A verdict that a
-// check holds is kept.
+// check holds, or whose lookups still run, is kept.
 func (l *loginAccess) sweepLocked() {
 	now := time.Now()
 
@@ -295,7 +316,7 @@ func (l *loginAccess) sweepLocked() {
 			continue
 		}
 
-		expired := !verdict.expires.IsZero() && !now.Before(verdict.expires)
+		expired := !verdict.expires.IsZero() && !now.Before(verdict.expires) && !verdict.running.Load()
 		verdict.mu.Unlock()
 
 		if expired {
