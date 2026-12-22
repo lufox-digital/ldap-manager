@@ -35,6 +35,10 @@ func parseAllowedUsers(raw string) ([]string, error) {
 			continue
 		}
 
+		if err := refuseQuotes(allowedUsersFlag, user); err != nil {
+			return nil, err
+		}
+
 		if strings.Contains(user, "=") {
 			return nil, ValidationError{
 				Field:   allowedUsersFlag,
@@ -85,6 +89,10 @@ func parseAllowedGroups(raw string) ([]string, error) {
 			continue
 		}
 
+		if err := refuseQuotes(allowedGroupsFlag, group); err != nil {
+			return nil, err
+		}
+
 		if _, err := goldap.ParseDN(group); err != nil {
 			return nil, ValidationError{
 				Field:   allowedGroupsFlag,
@@ -105,14 +113,18 @@ func parseAllowedGroups(raw string) ([]string, error) {
 	return groups, nil
 }
 
-// refuseQuotes refuses a value in quotes. A shell and a .env file remove them,
-// docker run --env-file does not, and the list would then name nobody.
-func refuseQuotes(field, raw string) error {
-	value := strings.TrimSpace(raw)
-	if strings.ContainsAny(value[:min(1, len(value))], "'\"") {
-		return ValidationError{
-			Field:   field,
-			Message: fmt.Sprintf("the value %s starts with a quote; docker run --env-file keeps quotes, so leave them out there", value),
+// refuseQuotes refuses a value or an entry in quotes. A shell and a .env file
+// remove them, docker run --env-file does not, and the quoted name would then
+// match nobody. An apostrophe on one side only can belong to a name.
+func refuseQuotes(field, value string) error {
+	value = strings.TrimSpace(value)
+
+	for _, quote := range []string{"'", "\""} {
+		if len(value) > 1 && strings.HasPrefix(value, quote) && strings.HasSuffix(value, quote) {
+			return ValidationError{
+				Field:   field,
+				Message: fmt.Sprintf("%s is in quotes; docker run --env-file keeps quotes, so leave them out there", value),
+			}
 		}
 	}
 

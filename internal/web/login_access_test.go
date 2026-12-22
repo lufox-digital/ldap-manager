@@ -332,12 +332,12 @@ func TestLoginAccess_RecallIsPerSession(t *testing.T) {
 
 	l := newLoginAccess([]string{"alice"}, nil)
 
-	require.NoError(t, l.recall("one", func(*atomic.Bool) error { return nil }))
-	require.ErrorIs(t, l.recall("two", func(*atomic.Bool) error { return errLoginNotPermitted }), errLoginNotPermitted)
-	require.NoError(t, l.recall("one", func(*atomic.Bool) error { return errLoginNotPermitted }), "reused")
+	require.NoError(t, l.recall("one", func(*atomic.Int32) error { return nil }))
+	require.ErrorIs(t, l.recall("two", func(*atomic.Int32) error { return errLoginNotPermitted }), errLoginNotPermitted)
+	require.NoError(t, l.recall("one", func(*atomic.Int32) error { return errLoginNotPermitted }), "reused")
 
 	l.sessions["one"].expires = time.Now().Add(-time.Second)
-	require.NoError(t, l.recall("three", func(*atomic.Bool) error { return nil }))
+	require.NoError(t, l.recall("three", func(*atomic.Int32) error { return nil }))
 	assert.NotContains(t, l.sessions, "one", "expired answers are dropped")
 }
 
@@ -409,6 +409,37 @@ func TestLoginAccess_SilentDirectoryHoldsOneConnectionPerSession(t *testing.T) {
 
 		return status == http.StatusOK
 	}, 2*time.Second, 20*time.Millisecond, "the session goes on when the directory answers again")
+}
+
+// A connection that never gets its answer must not keep the session out once
+// the directory answers new ones.
+func TestLoginAccess_DeadConnectionDoesNotBlockTheSession(t *testing.T) {
+	var opened atomic.Int32
+
+	never := make(chan struct{})
+	t.Cleanup(func() { close(never) })
+
+	app := restrictedApp(t, nil)
+	app.loginAccess.timeout = 100 * time.Millisecond
+	app.loginAccess.retry = 200 * time.Millisecond
+	app.loginAccess.open = func(_, _ string) (loginDirectory, func(), error) {
+		if opened.Add(1) == 1 {
+			<-never
+		}
+
+		return &fakeLoginDirectory{members: map[string][]string{accessGroupDN: {fakeUserDN}}}, func() {}, nil
+	}
+
+	cookies := simulatedSession(t, app)
+	status, _ := getWith(t, app, "/debug/cache", cookies)
+	require.Equal(t, http.StatusServiceUnavailable, status)
+
+	require.Eventually(t, func() bool {
+		expireVerdicts(app)
+		status, _ := getWith(t, app, "/debug/cache", cookies)
+
+		return status == http.StatusOK
+	}, 2*time.Second, 20*time.Millisecond)
 }
 
 // With a service account the check binds it directly: the shared client's pool

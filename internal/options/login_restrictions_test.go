@@ -24,8 +24,10 @@ func TestParseAllowedUsers(t *testing.T) {
 		{name: "only spaces", raw: "  ", wantErr: "names no user"},
 		{name: "a DN in the wrong option", raw: "cn=ab,ou=users,dc=example,dc=com", wantErr: "is part of a DN"},
 		{name: "semicolon as separator", raw: "ab;ks", wantErr: "contains a semicolon"},
-		{name: "quotes kept by the environment", raw: `"ab,ks"`, wantErr: "starts with a quote"},
-		{name: "single quotes kept by the environment", raw: "'ab,ks'", wantErr: "starts with a quote"},
+		{name: "quotes kept by the environment", raw: `"ab,ks"`, wantErr: "is in quotes"},
+		{name: "single quotes kept by the environment", raw: "'ab,ks'", wantErr: "is in quotes"},
+		{name: "quotes around one name", raw: `ab,"ks"`, wantErr: "is in quotes"},
+		{name: "a name that starts with an apostrophe", raw: "'t-hooft,ks", want: []string{"'t-hooft", "ks"}},
 		{name: "apostrophe inside a name", raw: "o'neil,ks", want: []string{"o'neil", "ks"}},
 	}
 
@@ -72,7 +74,8 @@ func TestParseAllowedGroups(t *testing.T) {
 			raw:  `cn=a\;b,dc=x;cn=c\\,dc=x;cn=d\3Be,dc=x`,
 			want: []string{`cn=a\;b,dc=x`, `cn=c\\,dc=x`, `cn=d\3Be,dc=x`},
 		},
-		{name: "quotes kept by the environment", raw: "'cn=a,dc=x;cn=b,dc=x'", wantErr: "starts with a quote"},
+		{name: "quotes kept by the environment", raw: "'cn=a,dc=x;cn=b,dc=x'", wantErr: "is in quotes"},
+		{name: "quotes around one DN", raw: "cn=a,dc=x;'cn=b,dc=x'", wantErr: "is in quotes"},
 		{name: "only separators", raw: " ; ;", wantErr: "names no group"},
 		{name: "only spaces", raw: "  ", wantErr: "names no group"},
 		{name: "not a DN", raw: "LDAP-Manager-Access", wantErr: "is not a DN"},

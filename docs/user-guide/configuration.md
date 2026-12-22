@@ -78,15 +78,17 @@ anyone by itself.
   Directory user.
 - **Quoting:** put the group list in single quotes in a shell and in a `.env` file that LDAP Manager or Docker Compose
   reads. A shell ends the value at an unquoted `;`, and double quotes in a `.env` file remove the backslash of an
-  escape. `docker run --env-file` keeps quotes as part of the value, so leave them out there; a value that starts with a
-  quote stops the start. A semicolon that belongs to a DN is written `\;` or `\3B`. A username that contains a comma, a
-  semicolon or an equals sign cannot be listed; admit that user through a group.
+  escape. `docker run --env-file` keeps quotes as part of the value, so leave them out there; a value or an entry
+  in quotes stops the start. A semicolon that belongs to a DN is written `\;` or `\3B`. A username that contains a
+  comma, a semicolon or an equals sign cannot be listed; admit that user through a group.
 - **Fail closed:** a value that is set but names nobody, or a group that is no DN, stops the start. When the directory
-  cannot answer whether a user is admitted (it is unreachable, a group does not exist), the user is refused, unless
+  cannot answer whether a user is admitted (it is unreachable, a group does not exist, it rejects the service account),
+  the user is refused, unless
   another configured name or group admits them. The log names the group that failed.
 - **Who reads** the groups and looks up the usernames: the service account (`LDAP_READONLY_USER`), or the user's own bind
   when none is configured. That account must be allowed to read the member list; if it cannot, nobody is admitted
-  through the group.
+  through the group. The check signs in on connections of its own, which the `LDAP_POOL_*` options do not limit. After
+  a change of the service account's password, restart LDAP Manager with the new one: until then every check fails.
 
 The restriction applies to every way of signing in, including the direct bind of accounts such as `cn=admin`, and to
 every page and JSON route behind the sign-in. It is checked at the sign-in and again during the session, at most every

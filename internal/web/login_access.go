@@ -56,6 +56,9 @@ type loginAccess struct {
 	// loginAccessTimeout, in tests.
 	open    func(dn, password string) (loginDirectory, func(), error)
 	timeout time.Duration
+	// retry replaces loginAccessTTL as the time an unanswered check blocks the
+	// next one, in tests.
+	retry time.Duration
 
 	mu       sync.Mutex
 	sessions map[string]*loginVerdict
@@ -67,9 +70,26 @@ type loginVerdict struct {
 	mu      sync.Mutex
 	err     error
 	expires time.Time
-	// running is set while the lookups of a check run, also after the check
-	// gave up waiting for them.
-	running atomic.Bool
+	// running counts the checks whose lookups still run, also those that gave
+	// up waiting for them; started is the start of the last one.
+	running atomic.Int32
+	started time.Time
+}
+
+// waiting reports whether the lookups of a recent check still run. An older one
+// counts no more: its connection can be dead while the directory answers new
+// ones. The caller holds v.mu.
+func (v *loginVerdict) waiting(retry time.Duration) bool {
+	return v.running.Load() > 0 && time.Since(v.started) < retry
+}
+
+// retryAfter is how long an unanswered check blocks the next one.
+func (l *loginAccess) retryAfter() time.Duration {
+	if l.retry > 0 {
+		return l.retry
+	}
+
+	return loginAccessTTL
 }
 
 // newLoginAccess returns nil, no restriction, only when both lists are empty.
@@ -87,8 +107,8 @@ func newLoginAccess(users, groupDNs []string) *loginAccess {
 // The lookups run in a goroutine that the caller stops waiting for at the
 // deadline: a bind takes no context, so a directory that accepts the connection
 // and never answers would hold the caller. The goroutine closes its client when
-// it ends, and then clears running, which may be nil.
-func (a *App) checkLoginAccess(dn, username, password string, running *atomic.Bool) error {
+// it ends, and then takes itself off running, which may be nil.
+func (a *App) checkLoginAccess(dn, username, password string, running *atomic.Int32) error {
 	if a.loginAccess == nil {
 		return nil
 	}
@@ -111,12 +131,12 @@ func (a *App) checkLoginAccess(dn, username, password string, running *atomic.Bo
 	done := make(chan error, 1)
 
 	if running != nil {
-		running.Store(true)
+		running.Add(1)
 	}
 
 	go func() {
 		if running != nil {
-			defer running.Store(false)
+			defer running.Add(-1)
 		}
 
 		client, closeClient, err := open(dn, password)
@@ -251,7 +271,7 @@ func (a *App) checkSessionAccess(sessionID, dn, username, password string) error
 		return nil
 	}
 
-	err := a.loginAccess.recall(sessionID, func(running *atomic.Bool) error {
+	err := a.loginAccess.recall(sessionID, func(running *atomic.Int32) error {
 		return a.checkLoginAccess(dn, username, password, running)
 	})
 
@@ -271,8 +291,9 @@ func (a *App) checkSessionAccess(sessionID, dn, username, password string) error
 
 // recall returns the stored answer of the session, or runs check and stores
 // its answer. While the lookups of an earlier check still run, it refuses
-// without starting more, so a silent directory holds one connection per session.
-func (l *loginAccess) recall(sessionID string, check func(running *atomic.Bool) error) error {
+// without starting more for loginAccessTTL, so a silent directory gets at most
+// one connection per session in that time.
+func (l *loginAccess) recall(sessionID string, check func(running *atomic.Int32) error) error {
 	l.mu.Lock()
 	l.sweepLocked()
 
@@ -290,10 +311,11 @@ func (l *loginAccess) recall(sessionID string, check func(running *atomic.Bool) 
 		return verdict.err
 	}
 
-	if verdict.running.Load() {
+	if verdict.waiting(l.retryAfter()) {
 		return errLoginCheckRunning
 	}
 
+	verdict.started = time.Now()
 	verdict.err = check(&verdict.running)
 
 	ttl := loginAccessTTL
@@ -316,7 +338,7 @@ func (l *loginAccess) sweepLocked() {
 			continue
 		}
 
-		expired := !verdict.expires.IsZero() && !now.Before(verdict.expires) && !verdict.running.Load()
+		expired := !verdict.expires.IsZero() && !now.Before(verdict.expires) && !verdict.waiting(l.retryAfter())
 		verdict.mu.Unlock()
 
 		if expired {
