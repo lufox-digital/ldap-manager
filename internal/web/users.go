@@ -177,7 +177,7 @@ func (a *App) performUserModification(
 	c fiber.Ctx, ldapClient *ldap.LDAP, form *userModifyForm, userDN string,
 ) error {
 	if form.AddGroup != nil {
-		if err := a.addGroupMember(c.Context(), ldapClient, userDN, *form.AddGroup); err != nil {
+		if err := a.newMembershipWriter(ldapClient).add(c.Context(), userDN, *form.AddGroup); err != nil {
 			return err
 		}
 

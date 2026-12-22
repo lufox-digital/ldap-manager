@@ -57,17 +57,18 @@ its only action. This setting works with either service-account configuration.
 ### Membership cycles
 
 LDAP Manager refuses to add a group to a group when that would make a group a member of itself, directly or through
-other groups. This holds for every form and route that writes a membership, and the group page says why nothing was
-added. The hierarchy is read from the directory at the time of the change, so a change made elsewhere a moment ago
-counts. When it cannot be read, nothing is added.
+other groups. This holds for every form and route that writes a membership. The group page, the user page and the list
+page after a bulk action say why an entry was not added. The hierarchy is read from the directory when the request
+arrives, so a change made elsewhere before that counts. When it cannot be read, nothing is added.
 
 The check reads with the signed-in user's own directory sign-in, never with the service account, because a refusal based
 on hidden memberships would disclose them. It therefore has limits:
 
 - A cycle through a group, or a membership, that the user cannot read is not detected.
-- Groups outside `LDAP_BASE_DN` are not followed.
-- Two changes sent at the same moment can still close a cycle together, because LDAP cannot join the check and the
-  change into one step.
+- A group outside `LDAP_BASE_DN`, or on another server, counts only when a `memberOf` value names it. Memberships that
+  only its own member list records are not found.
+- Two requests at the same time can still close a cycle together, because LDAP cannot join the check and the change into
+  one step.
 
 ### Unlocking accounts
 

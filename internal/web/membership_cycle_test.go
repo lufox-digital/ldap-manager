@@ -24,6 +24,8 @@ type fakeGroup struct {
 	member, uniqueMember, memberOf []string
 }
 
+var errReferral = goldap.NewError(goldap.LDAPResultReferral, errors.New("held elsewhere"))
+
 // fakeMembershipClient answers base reads and membership filters from groups
 // and records the writes.
 type fakeMembershipClient struct {
@@ -37,6 +39,12 @@ func (f *fakeMembershipClient) AddUserToGroup(dn, groupDN string) error {
 	f.written = append(f.written, dn+" -> "+groupDN)
 
 	return nil
+}
+
+func (f *fakeMembershipClient) SearchPagedIter(
+	ctx context.Context, req *goldap.SearchRequest, _ uint32,
+) iter.Seq2[*goldap.Entry, error] {
+	return f.SearchIter(ctx, req)
 }
 
 func (f *fakeMembershipClient) SearchIter(_ context.Context, req *goldap.SearchRequest) iter.Seq2[*goldap.Entry, error] {
@@ -66,9 +74,11 @@ func (f *fakeMembershipClient) SearchIter(_ context.Context, req *goldap.SearchR
 	}
 }
 
-func cycleApp() *App { return &App{ldapConfig: ldap.Config{BaseDN: cycleBaseDN}} }
+func cycleWriter(client membershipClient) *membershipWriter {
+	return (&App{ldapConfig: ldap.Config{BaseDN: cycleBaseDN}}).newMembershipWriter(client)
+}
 
-func TestAddGroupMember(t *testing.T) {
+func TestMembershipWriter_Add(t *testing.T) {
 	t.Parallel()
 
 	a, b, c, d := cycleDN("a"), cycleDN("b"), cycleDN("c"), cycleDN("d")
@@ -97,6 +107,8 @@ func TestAddGroupMember(t *testing.T) {
 		{"the other direction", map[string]fakeGroup{a: {member: []string{b}}, b: {member: []string{c}}, c: {}}, c, a, false},
 		{"unrelated", map[string]fakeGroup{a: {member: []string{b}}, b: {}, c: {}}, c, b, false},
 		{"unrelated, above an existing cycle", map[string]fakeGroup{a: {member: []string{b}}, b: {member: []string{a}}, c: {}}, c, b, false},
+		{"named by memberOf, not readable", map[string]fakeGroup{b: {memberOf: []string{a}}}, a, b, true},
+		{"named by memberOf, not readable, type as OID", map[string]fakeGroup{b: {memberOf: []string{a}}}, "2.5.4.3=a,ou=groups," + cycleBaseDN, b, true},
 		// a -> b -> c with b hidden from this bind: the path is not detected,
 		// because telling the user would disclose b's memberships.
 		{"path through a hidden group", map[string]fakeGroup{a: {}, c: {}}, a, c, false},
@@ -107,7 +119,7 @@ func TestAddGroupMember(t *testing.T) {
 			t.Parallel()
 
 			client := &fakeMembershipClient{groups: tt.groups}
-			err := cycleApp().addGroupMember(t.Context(), client, tt.member, tt.group)
+			err := cycleWriter(client).add(t.Context(), tt.member, tt.group)
 
 			if tt.cycle {
 				require.ErrorIs(t, err, errMembershipCycle)
@@ -123,7 +135,7 @@ func TestAddGroupMember(t *testing.T) {
 }
 
 // A check that cannot be completed refuses the write.
-func TestAddGroupMember_FailedReadRefuses(t *testing.T) {
+func TestMembershipWriter_FailedReadRefuses(t *testing.T) {
 	t.Parallel()
 
 	reset := errors.New("connection reset")
@@ -156,7 +168,7 @@ func TestAddGroupMember_FailedReadRefuses(t *testing.T) {
 			t.Parallel()
 
 			client := &fakeMembershipClient{groups: map[string]fakeGroup{cycleDN("b"): {}, cycleDN("c"): {}}, fail: fail}
-			err := cycleApp().addGroupMember(t.Context(), client, cycleDN("c"), cycleDN("b"))
+			err := cycleWriter(client).add(t.Context(), cycleDN("c"), cycleDN("b"))
 
 			require.ErrorIs(t, err, errMembershipUnchecked)
 			assert.Empty(t, client.written)
@@ -166,20 +178,71 @@ func TestAddGroupMember_FailedReadRefuses(t *testing.T) {
 	}
 }
 
-// A bulk add reads the hierarchy of its one group once, then one entry per
-// added member.
-func TestGroupLineage_IsReadOncePerBulkAdd(t *testing.T) {
+// An entry that another server holds is no reason to refuse: the directory
+// decides about the write, and groups there are not followed further.
+func TestMembershipWriter_ReferralIsNotVisible(t *testing.T) {
 	t.Parallel()
 
-	client := &fakeMembershipClient{groups: map[string]fakeGroup{cycleDN("a"): {member: []string{cycleDN("b")}}, cycleDN("b"): {}}}
-	lineage, err := cycleApp().readGroupLineage(t.Context(), client, cycleDN("b"))
-	require.NoError(t, err)
+	foreignUser, foreignGroup := "cn=u,dc=other,dc=local", "cn=g,dc=other,dc=local"
+	client := &fakeMembershipClient{
+		groups: map[string]fakeGroup{cycleDN("a"): {memberOf: []string{foreignGroup}}},
+		fail: func(r *goldap.SearchRequest) error {
+			if r.BaseDN == foreignUser || r.BaseDN == foreignGroup {
+				return errReferral
+			}
 
-	before := client.searches
-	require.NoError(t, lineage.add(t.Context(), client, "cn=one,ou=users,"+cycleBaseDN))
-	require.NoError(t, lineage.add(t.Context(), client, "cn=two,ou=users,"+cycleBaseDN))
-	require.ErrorIs(t, lineage.add(t.Context(), client, cycleDN("a")), errMembershipCycle)
+			return nil
+		},
+	}
 
-	assert.Equal(t, before+3, client.searches)
-	assert.Len(t, client.written, 2)
+	require.NoError(t, cycleWriter(client).add(t.Context(), foreignUser, cycleDN("a")))
+	require.ErrorIs(t, cycleWriter(client).add(t.Context(), foreignGroup, cycleDN("a")), errMembershipCycle)
+}
+
+// One request reads each group once: a bulk add costs one entry read per
+// further member or target, not the hierarchy again.
+func TestMembershipWriter_ReadsEachGroupOncePerRequest(t *testing.T) {
+	t.Parallel()
+
+	a, b, c := cycleDN("a"), cycleDN("b"), cycleDN("c")
+	client := &fakeMembershipClient{groups: map[string]fakeGroup{a: {member: []string{b, c}}, b: {}, c: {}}}
+	w := cycleWriter(client)
+
+	require.NoError(t, w.add(t.Context(), "cn=one,ou=users,"+cycleBaseDN, b))
+
+	// The member, the group, the parents of b and of a.
+	assert.Equal(t, 4, client.searches)
+
+	require.NoError(t, w.add(t.Context(), "cn=two,ou=users,"+cycleBaseDN, b))
+	assert.Equal(t, 6, client.searches, "same group: the two entries")
+
+	require.NoError(t, w.add(t.Context(), "cn=two,ou=users,"+cycleBaseDN, c))
+	assert.Equal(t, 9, client.searches, "sibling: the two entries and its own parents")
+
+	require.ErrorIs(t, w.add(t.Context(), a, b), errMembershipCycle)
+	assert.Len(t, client.written, 3)
+}
+
+// Active Directory has no index for uniqueMember, so a filter that names it
+// scans the base.
+func TestMembershipWriter_ActiveDirectoryFilter(t *testing.T) {
+	t.Parallel()
+
+	for _, isAD := range []bool{false, true} {
+		var filters []string
+
+		client := &fakeMembershipClient{groups: map[string]fakeGroup{cycleDN("a"): {}}, fail: func(r *goldap.SearchRequest) error {
+			if r.Scope == goldap.ScopeWholeSubtree {
+				filters = append(filters, r.Filter)
+			}
+
+			return nil
+		}}
+		w := cycleWriter(client)
+		w.isAD = isAD
+
+		require.NoError(t, w.add(t.Context(), cycleDN("b"), cycleDN("a")))
+		require.Len(t, filters, 1)
+		assert.Equal(t, !isAD, strings.Contains(filters[0], "uniqueMember"))
+	}
 }

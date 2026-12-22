@@ -119,6 +119,27 @@ func TestIntegration_MembershipCyclesAreRejected(t *testing.T) {
 		})
 	}
 
+	t.Run("a bulk add adds the rest and says why one entry was refused", func(t *testing.T) {
+		reset(t)
+
+		app, store := setupLDAPTestApp(t, env)
+		cookies := createLDAPAuthSession(t, env, store)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/users/bulk?action=add-to-group",
+			strings.NewReader(url.Values{"group_dn": {leaf}, "target_dn": {user, top}}.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		for _, c := range cookies {
+			req.AddCookie(c)
+		}
+
+		resp, err := app.fiber.Test(req)
+		require.NoError(t, err)
+		_ = resp.Body.Close()
+
+		assert.True(t, lists(t, leaf, user))
+		assert.False(t, lists(t, leaf, top))
+		assert.Contains(t, readBody(t, makeLDAPAuthRequest(t, app, "/users", cookies)), "member of itself")
+	})
+
 	t.Run("the check reads the directory, not the snapshot", func(t *testing.T) {
 		reset(t)
 

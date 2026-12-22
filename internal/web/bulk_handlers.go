@@ -225,16 +225,17 @@ func (a *App) bulkAddToGroup(c fiber.Ctx) error {
 	}
 	defer func() { _ = client.Close() }()
 
-	lineage, err := a.readGroupLineage(c.Context(), client, groupDN)
-	if err != nil {
-		log.Warn().Err(err).Str("group", groupDN).Msg("bulk add-to-group refused: hierarchy not readable")
+	writer := a.newMembershipWriter(client)
 
-		return redirectToList(c, usersListPath)
-	}
+	var refusal error
 
 	added := 0
 	for _, userDN := range targets {
-		if err := lineage.add(c.Context(), client, userDN); err != nil {
+		if err := writer.add(c.Context(), userDN, groupDN); err != nil {
+			if isMembershipRefusal(err) {
+				refusal = err
+			}
+
 			log.Warn().Err(err).Str("user", userDN).Str("group", groupDN).Msg("bulk add-to-group failed for user")
 
 			continue
@@ -254,6 +255,8 @@ func (a *App) bulkAddToGroup(c fiber.Ctx) error {
 		Int("added", added).
 		Str("group", groupDN).
 		Msg("bulk add-to-group complete")
+
+	a.flashMembershipRefusal(c, refusal)
 
 	return redirectToList(c, usersListPath)
 }
@@ -601,9 +604,17 @@ func (a *App) bulkAddMembersToGroups(c fiber.Ctx) error {
 	}
 	defer func() { _ = client.Close() }()
 
+	writer := a.newMembershipWriter(client)
+
+	var refusal error
+
 	added := 0
 	for _, groupDN := range targets {
-		if err := a.addGroupMember(c.Context(), client, userDN, groupDN); err != nil {
+		if err := writer.add(c.Context(), userDN, groupDN); err != nil {
+			if isMembershipRefusal(err) {
+				refusal = err
+			}
+
 			log.Warn().Err(err).Str("user", userDN).Str("group", groupDN).Msg("bulk add-members failed for group")
 
 			continue
@@ -624,7 +635,17 @@ func (a *App) bulkAddMembersToGroups(c fiber.Ctx) error {
 		Str("user", userDN).
 		Msg("bulk add-members complete")
 
+	a.flashMembershipRefusal(c, refusal)
+
 	return redirectToList(c, groupsListPath)
+}
+
+// flashMembershipRefusal says on the next page why the cycle check refused
+// entries of a bulk add. A nil refusal says nothing.
+func (a *App) flashMembershipRefusal(c fiber.Ctx, refusal error) {
+	if refusal != nil {
+		a.setFlash(c, templates.ErrorFlash("Not every entry was added. "+humaniseLDAPError(refusal)))
+	}
 }
 
 // collectTargetDNs extracts the target_dn[] list from both URL-encoded
