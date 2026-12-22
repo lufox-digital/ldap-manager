@@ -244,7 +244,7 @@ func TestGuestDirectory_SilentServerEndsAtTheDeadline(t *testing.T) {
 // an attribute, a range of the directory and the list of entries.
 func TestGuest_TruncationIsStated(t *testing.T) {
 	app := guestApp(t, options.AnonymousBrowsing{
-		Enabled: true, BaseDN: accessBaseDN, Attributes: []string{"cn", "member", "uniqueMember"},
+		Enabled: true, BaseDN: accessBaseDN, Attributes: []string{"cn", "member", "uniqueMember", "jpegPhoto"},
 	})
 
 	values := make([]string, directoryValueCap+100)
@@ -255,7 +255,7 @@ func TestGuest_TruncationIsStated(t *testing.T) {
 	app.guests.read = func(context.Context) (*guestSnapshot, error) {
 		snapshot := &guestSnapshot{truncated: true}
 		app.guests.collect(snapshot, []*goldap.Entry{goldap.NewEntry("cn=g,"+accessBaseDN, map[string][]string{
-			"cn": {"g"}, "member": values, "uniqueMember;range=0-299": values,
+			"cn": {"g"}, "member": values, "uniqueMember;range=0-299": values, "jpegPhoto": {"\xff\xd8"},
 		})})
 
 		return snapshot, nil
@@ -280,7 +280,7 @@ func TestGuest_TruncationIsStated(t *testing.T) {
 
 	answer := get("/api/guest.json")
 	assert.Contains(t, answer, `"incomplete":true`)
-	assert.Contains(t, answer, `"truncated":["member","uniqueMember"]`)
+	assert.Contains(t, answer, `"truncated":["member","uniqueMember","jpegPhoto"]`)
 }
 
 func TestGuest_ListIsCappedAndEscaped(t *testing.T) {

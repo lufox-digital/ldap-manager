@@ -105,8 +105,11 @@ they redirect to `/login`. When the directory does not serve anonymous visitors,
 
 - `GET /guest?q=<text>`: the list of the open entries, or of those that contain the text
 - `GET /guest/entry/:id`: one entry; the id comes from the list and is valid until the server restarts
-- `GET /api/guest.json?q=<text>`: the list as JSON with `total`, `incomplete` and `entries`; each entry has `id`,
-  `attributes` and, when values were left out, `truncated` with the names of the attributes
+- `GET /api/guest.json?q=<text>`: the list as JSON
+  - `total` counts all matches, and `entries` holds at most the first 200 of them
+  - `incomplete` is true when the directory did not deliver every entry
+  - each entry has `id`, `attributes` and, when values were left out, `truncated` with the names of the attributes; binary
+    values are always left out
 
 ## Protected Endpoints
 

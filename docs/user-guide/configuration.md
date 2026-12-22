@@ -118,7 +118,7 @@ LDAP_ANONYMOUS_BROWSING=true
 # Only entries at or below this DN; it must lie at or below LDAP_BASE_DN
 LDAP_ANONYMOUS_BASE_DN='ou=Staff,dc=example,dc=com'
 # Only these attributes, in the order of the columns; no wildcards
-LDAP_ANONYMOUS_ATTRIBUTES='cn,department,telephoneNumber'
+LDAP_ANONYMOUS_ATTRIBUTES='cn,departmentNumber,telephoneNumber'
 ```
 
 The flags are `--anonymous-browsing`, `--anonymous-base-dn` and `--anonymous-attributes`. The sign-in page then offers
@@ -141,9 +141,9 @@ need a sign-in.
   with its main name `street`, and the column of the alias then stays empty.
 - **Secrets.** A known password or key attribute, for example `userPassword`, stops the start. The list of these names
   is fixed and does not know the attributes of your own schema.
-- **Limits.** One reading keeps at most 10,000 entries and 200 values per attribute, a list shows the first 200 matches
-  with 5 values per cell, and a size limit of the
-  directory for anonymous binds can cut the list. The page says so in each case.
+- **Limits.** One reading keeps at most 10,000 entries and 200 values per attribute. A list shows the first 200 matches
+  with 5 values per cell, and a size limit of the directory for anonymous binds can cut the list. The page says so in
+  each case. The first column shows one value; the page of the entry shows the others.
 - **Beside a sign-in restriction.** With `LDAP_ALLOWED_USERS` or `LDAP_ALLOWED_GROUPS`, anonymous browsing would show
   directory data to people whom the restriction keeps out. The start stops unless
   `LDAP_ANONYMOUS_WITH_LOGIN_RESTRICTION=true` (`--anonymous-with-login-restriction`) permits both.

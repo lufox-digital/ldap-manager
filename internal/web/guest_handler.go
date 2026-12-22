@@ -95,7 +95,7 @@ func (a *App) handleGuestEntry(c fiber.Ctx) error {
 }
 
 // guestJSONEntry is one entry of the JSON answer. Truncated names the
-// attributes that have more values than the answer holds.
+// attributes with values that the answer leaves out.
 type guestJSONEntry struct {
 	ID         string              `json:"id"`
 	Attributes map[string][]string `json:"attributes"`
@@ -121,14 +121,19 @@ func (a *App) handleGuestJSON(c fiber.Ctx) error {
 		var truncated []string
 
 		for _, attr := range entry.attributes {
-			if attr.More > 0 || attr.MoreUnknown {
-				truncated = append(truncated, attr.Name)
-			}
+			// JSON has no form for a binary value; it counts as left out.
+			cut := attr.More > 0 || attr.MoreUnknown
 
 			for _, value := range attr.Values {
-				if !value.Binary {
+				if value.Binary {
+					cut = true
+				} else {
 					values[attr.Name] = append(values[attr.Name], value.Text)
 				}
+			}
+
+			if cut {
+				truncated = append(truncated, attr.Name)
 			}
 		}
 
