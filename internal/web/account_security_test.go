@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"iter"
+	"net/http"
 	"strconv"
 	"strings"
 	"sync"
@@ -795,32 +796,67 @@ func TestAccountSecurityPpolicy_Expiry(t *testing.T) {
 	})
 }
 
-// LDAP attribute names are case-insensitive: a directory that returns another
-// spelling than the one requested still gives its values.
+// Attribute descriptions are case-insensitive (RFC 4512, section 2.5), and a
+// server may return a name in another case than the one requested. Each half
+// runs the real simple-ldap-go client and its lock evaluation against an
+// in-process server that returns every attribute name in upper case.
 func TestAccountSecurity_AttributeNamesAreCaseInsensitive(t *testing.T) {
-	f := adUser(map[string][]string{"MSDS-USER-ACCOUNT-CONTROL-COMPUTED": {"16"}, "LOCKOUTTIME": {fileTime(securityNow.Add(-time.Minute))}})
+	t.Run("Active Directory: the lock bit reads as a lock and the unlock is offered", func(t *testing.T) {
+		dir := newWireDirectory(t, upperCaseDirectory([][2]string{
+			{"msDS-User-Account-Control-Computed", "16"},
+			{"lockoutTime", fileTime(time.Now().Add(-time.Minute))},
+		}, "", nil))
 
-	f.lock(secUserDN, ldap.AccountLockState{Status: ldap.AccountLocked, Kind: ldap.AccountLockActiveDirectory})
+		app, cookies := securityApp(t, false, nil)
+		app.securityClient = nil
+		app.ldapConfig.Server = dir.url()
 
-	vm := buildAD(t, f)
-	assert.Equal(t, "Yes", rowOf(t, vm, labelLocked).Value)
-	assert.True(t, vm.Locked)
+		status, body := getBody(t, app, sectionPath, cookies, map[string]string{"HX-Request": "true"})
+		require.Equal(t, http.StatusOK, status)
+		has(t, body, "drawer__badge--danger")
+		has(t, body, "Locked since")
+		has(t, body, "data-unlock-form")
+	})
 
-	// The lock is the library's; pwdLockout is still read here, for the idle
-	// limit, and must be found in any case.
-	policy := lockingPolicy("3600")
-	policy["PWDLOCKOUT"] = policy["pwdLockout"]
-	delete(policy, "pwdLockout")
-	policy["pwdMaxIdle"] = []string{"86400"}
+	t.Run("OpenLDAP: the lock stamp under the policy reads as a lock", func(t *testing.T) {
+		lockedAt := time.Now().UTC().Add(-10 * time.Minute)
+		dir := newWireDirectory(t, upperCaseDirectory([][2]string{
+			{"pwdAccountLockedTime", lockedAt.Format("20060102150405Z")},
+			{"pwdPolicySubentry", secPolicyDN},
+		}, secPolicyDN, [][2]string{
+			{"pwdAttribute", "2.5.4.35"}, {"pwdLockout", "TRUE"}, {"pwdLockoutDuration", "3600"},
+		}))
 
-	p := policyClient(map[string][]string{
-		"PWDLASTSUCCESS": {ldapTime(securityNow.Add(-48 * time.Hour))}, "PWDPOLICYSUBENTRY": {secPolicyDN},
-	}, policy)
-	p.lock(secUserDN, ldap.AccountLockState{Status: ldap.AccountNotLocked})
+		client, err := ldap.New(ldap.Config{Server: dir.url(), BaseDN: "dc=test,dc=local"},
+			"cn=viewer,dc=test,dc=local", "pw-viewer")
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = client.Close() })
 
-	row := rowOf(t, buildPpolicy(t, p), labelLocked)
-	assert.Equal(t, "Unknown", row.Value)
-	assert.Contains(t, row.Detail, "records last binds", "pwdLockout TRUE and pwdLastSuccess were read")
+		vm := buildAccountSecurity(t.Context(), client, false, secUserDN, time.Time{})
+
+		row := rowOf(t, vm, labelLocked)
+		assert.Equal(t, "Yes", row.Value, row.Detail)
+		assert.Equal(t, lockedSincePrefix+formatSecurityTime(lockedAt)+". It ends by itself at "+
+			formatSecurityTime(lockedAt.Add(time.Hour))+".", row.Detail)
+		assert.Equal(t, ldap.AccountLockDuration, vm.LockKind)
+	})
+
+	// pwdLockout is also read by the page itself, for the idle limit.
+	t.Run("OpenLDAP: the page's own read of pwdLockout for the idle limit", func(t *testing.T) {
+		policy := lockingPolicy("3600")
+		policy["PWDLOCKOUT"] = policy["pwdLockout"]
+		delete(policy, "pwdLockout")
+		policy["pwdMaxIdle"] = []string{"86400"}
+
+		p := policyClient(map[string][]string{
+			"PWDLASTSUCCESS": {ldapTime(securityNow.Add(-48 * time.Hour))}, "PWDPOLICYSUBENTRY": {secPolicyDN},
+		}, policy)
+		p.lock(secUserDN, ldap.AccountLockState{Status: ldap.AccountNotLocked})
+
+		row := rowOf(t, buildPpolicy(t, p), labelLocked)
+		assert.Equal(t, "Unknown", row.Value)
+		assert.Contains(t, row.Detail, "records last binds", "pwdLockout TRUE and pwdLastSuccess were read")
+	})
 }
 
 // The time-dependent rows use the clock after the reads: a lock that ended
