@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -23,8 +24,9 @@ const (
 	// loginAccessFailureTTL is how long a failed check is reused, so requests
 	// that arrive together do not each repeat it.
 	loginAccessFailureTTL = 5 * time.Second
-	// loginAccessTimeout bounds all lookups of one check.
-	loginAccessTimeout = 10 * time.Second
+	// loginAccessTimeout bounds one check as a whole. It is shorter than the
+	// deadlines of the fragment routes, which start after the check.
+	loginAccessTimeout = 5 * time.Second
 )
 
 // errLoginNotPermitted means that the directory answered and no configured
@@ -45,8 +47,10 @@ type loginAccess struct {
 	users    []string
 	groupDNs []string
 
-	// open replaces the client of App.openLoginDirectory in tests.
-	open func(dn, password string) (loginDirectory, func(), error)
+	// open replaces the client of App.openLoginDirectory, and timeout
+	// loginAccessTimeout, in tests.
+	open    func(dn, password string) (loginDirectory, func(), error)
+	timeout time.Duration
 
 	mu       sync.Mutex
 	sessions map[string]*loginVerdict
@@ -71,6 +75,11 @@ func newLoginAccess(users, groupDNs []string) *loginAccess {
 
 // checkLoginAccess reports whether the account dn, which signed in as
 // username, may use the application. nil means yes; any error means no.
+//
+// The lookups run in a goroutine that the caller stops waiting for at the
+// deadline: a bind takes no context, so a directory that accepts the connection
+// and never answers would hold the caller. The goroutine closes its client when
+// it ends.
 func (a *App) checkLoginAccess(dn, username, password string) error {
 	if a.loginAccess == nil {
 		return nil
@@ -81,16 +90,36 @@ func (a *App) checkLoginAccess(dn, username, password string) error {
 		open = a.openLoginDirectory
 	}
 
-	client, closeClient, err := open(dn, password)
-	if err != nil {
-		return fmt.Errorf("login restriction: connect: %w", err)
+	timeout := a.loginAccess.timeout
+	if timeout <= 0 {
+		timeout = loginAccessTimeout
 	}
-	defer closeClient()
 
-	ctx, cancel := context.WithTimeout(context.Background(), loginAccessTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 
-	return a.loginAccess.admits(ctx, client, a.ldapConfig.BaseDN, dn, username)
+	// Fiber reuses request buffers, and the goroutine can outlive the request.
+	dn, username, password = strings.Clone(dn), strings.Clone(username), strings.Clone(password)
+	done := make(chan error, 1)
+
+	go func() {
+		client, closeClient, err := open(dn, password)
+		if err != nil {
+			done <- fmt.Errorf("login restriction: connect: %w", err)
+
+			return
+		}
+		defer closeClient()
+
+		done <- a.loginAccess.admits(ctx, client, a.ldapConfig.BaseDN, dn, username)
+	}()
+
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		return fmt.Errorf("login restriction: the directory did not answer: %w", ctx.Err())
+	}
 }
 
 // openLoginDirectory returns the client that the check reads with: the service
@@ -165,7 +194,8 @@ func (l *loginAccess) listsUser(username string) bool {
 // ownsUsername reports whether username belongs to the entry dn. A direct bind
 // signs in cn=<username> or uid=<username> right below the base DN, which can
 // be another entry than the user with that name; the name then belongs to the
-// user, and to the bound entry only when the directory has no such user.
+// user, and to the bound entry only when client finds no such user. A client
+// that may not read the user's entry cannot find it either.
 func ownsUsername(ctx context.Context, client loginDirectory, baseDN, dn, username string) (bool, error) {
 	user, err := client.FindUserBySAMAccountNameContext(ctx, username)
 	if err == nil {

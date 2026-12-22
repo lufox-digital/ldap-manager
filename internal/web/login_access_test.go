@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"iter"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -352,6 +353,53 @@ func TestCheckLoginAccess_UnreachableDirectoryRefuses(t *testing.T) {
 	err := app.checkLoginAccess(fxAliceDN, "alice", "pw")
 	require.Error(t, err)
 	require.NotErrorIs(t, err, errLoginNotPermitted)
+}
+
+// A bind has no deadline of its own: a directory that accepts the connection
+// and stays silent must not hold the requests of the session.
+func TestCheckLoginAccess_SilentDirectoryEndsAtTheDeadline(t *testing.T) {
+	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = listener.Close() })
+
+	app := restrictedApp(t, nil)
+	app.ldapConfig = ldap.Config{Server: "ldap://" + listener.Addr().String(), BaseDN: accessBaseDN}
+	app.loginAccess.open = nil
+	app.loginAccess.timeout = 100 * time.Millisecond
+
+	start := time.Now()
+	status, _ := getWith(t, app, "/debug/cache", simulatedSession(t, app))
+
+	assert.Equal(t, http.StatusServiceUnavailable, status)
+	assert.Less(t, time.Since(start), 900*time.Millisecond)
+}
+
+// Only a definite "no" counts for the rate limiter, which blocks the whole
+// address.
+func TestLoginHandler_RestrictionAndRateLimiter(t *testing.T) {
+	env := skipIfNoLDAP(t)
+	seedLDAPData(t, env)
+
+	for name, tc := range map[string]struct{ group, message string }{
+		"not permitted counts":   {"cn=admins,ou=groups," + env.baseDN, "not permitted"},
+		"failed check, no count": {"cn=gone,ou=groups," + env.baseDN, "could not be checked"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			app, _ := setupLDAPTestApp(t, env)
+			app.loginAccess = newLoginAccess(nil, []string{tc.group})
+			before := app.rateLimiter.GetRemainingAttempts("0.0.0.0")
+
+			body, _, _ := postLogin(t, app, "testuser2", "password2")
+			require.Contains(t, body, tc.message)
+
+			want := before
+			if tc.message == "not permitted" {
+				want--
+			}
+
+			assert.Equal(t, want, app.rateLimiter.GetRemainingAttempts("0.0.0.0"))
+		})
+	}
 }
 
 func postLogin(t *testing.T, app *App, username, password string) (body string, cookies []*http.Cookie, status int) {

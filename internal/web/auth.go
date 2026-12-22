@@ -95,10 +95,14 @@ func (a *App) loginHandler(c fiber.Ctx) error {
 
 		// The directory accepted the credentials; the login restriction
 		// decides before any session exists. A refusal counts as a failed
-		// attempt and leaves the counter of this address standing.
+		// attempt; a check that could not be completed does not, because the
+		// block would hit everyone behind this address for a fault of the
+		// directory or the configuration. Neither resets the counter.
 		if accessErr := a.checkLoginAccess(dn, username, password); accessErr != nil {
 			ip := c.IP()
-			a.rateLimiter.RecordAttempt(ip)
+			if errors.Is(accessErr, errLoginNotPermitted) {
+				a.rateLimiter.RecordAttempt(ip)
+			}
 
 			log.Warn().
 				Err(accessErr).

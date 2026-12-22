@@ -38,6 +38,15 @@ func parseAllowedUsers(raw string) ([]string, error) {
 			}
 		}
 
+		// Neither character can be part of a name that signs in; both point to
+		// a wrong separator or to quotes that the environment kept.
+		if strings.ContainsAny(user, ";\"") {
+			return nil, ValidationError{
+				Field:   allowedUsersFlag,
+				Message: fmt.Sprintf("%q is not a username; separate usernames with commas, without quotes", user),
+			}
+		}
+
 		users = append(users, user)
 	}
 

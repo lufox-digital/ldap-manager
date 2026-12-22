@@ -23,6 +23,8 @@ func TestParseAllowedUsers(t *testing.T) {
 		{name: "only separators", raw: " , ,", wantErr: "names no user"},
 		{name: "only spaces", raw: "  ", wantErr: "names no user"},
 		{name: "a DN in the wrong option", raw: "cn=ab,ou=users,dc=example,dc=com", wantErr: "is part of a DN"},
+		{name: "semicolon as separator", raw: "ab;ks", wantErr: "is not a username"},
+		{name: "quotes kept by the environment", raw: `"ab,ks"`, wantErr: "is not a username"},
 	}
 
 	for _, tt := range tests {
