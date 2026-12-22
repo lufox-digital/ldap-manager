@@ -87,6 +87,33 @@ func guestGet(t *testing.T, app *App, path string, cookies ...*http.Cookie) (sta
 	return resp.StatusCode, string(raw), resp.Header.Get("Location")
 }
 
+// signInWithForm loads the sign-in form and posts it with its token, as a
+// browser does, and returns the cookies of the session.
+func signInWithForm(t *testing.T, app *App, username, password string) []*http.Cookie {
+	t.Helper()
+
+	form, err := app.fiber.Test(httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/login", http.NoBody))
+	require.NoError(t, err)
+
+	token := regexp.MustCompile(`name="csrf_token" value="([^"]+)"`).FindStringSubmatch(readBody(t, form))
+	require.Len(t, token, 2)
+
+	values := url.Values{"username": {username}, "password": {password}, "csrf_token": {token[1]}}
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/login", strings.NewReader(values.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+
+	for _, c := range form.Cookies() {
+		req.AddCookie(c)
+	}
+
+	resp, err := app.fiber.Test(req)
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+	require.Equal(t, http.StatusSeeOther, resp.StatusCode)
+
+	return resp.Cookies()
+}
+
 // Issue #774: load the directory as users with broader rights, then read it
 // without a sign-in on every guest route.
 func TestIntegration_AnonymousBrowsing(t *testing.T) {
@@ -191,6 +218,37 @@ func TestIntegration_AnonymousBrowsing(t *testing.T) {
 		_, body, _ := guestGet(t, app, "/login")
 		assert.Contains(t, body, `href="/guest"`)
 		assert.Contains(t, list, `href="/login"`)
+
+		cookies := signInWithForm(t, app, "svc-reader", scopeReaderPass)
+
+		status, body, _ := guestGet(t, app, "/users", cookies...)
+		assert.Equal(t, http.StatusOK, status)
+		assert.Contains(t, body, "secret-person")
+	})
+
+	t.Run("every page of the search is read", func(t *testing.T) {
+		app.guests.pageSize = 1
+
+		snapshot, err := app.guests.readAnonymously(t.Context())
+		require.NoError(t, err)
+		assert.Len(t, snapshot.entries, 2)
+		assert.False(t, snapshot.truncated)
+
+		app.guests.pageSize = guestDirectoryPageSize
+	})
+
+	t.Run("a size limit of the directory cuts the list", func(t *testing.T) {
+		cfg := dialScope(t, env)
+		require.NoError(t, cfg.Bind("cn=admin,cn=config", scopeAdminPass))
+
+		limit := goldap.NewModifyRequest("olcDatabase={1}mdb,cn=config", nil)
+		limit.Replace("olcSizeLimit", []string{"2"})
+		require.NoError(t, cfg.Modify(limit))
+
+		snapshot, err := app.guests.readAnonymously(t.Context())
+		require.NoError(t, err)
+		assert.Len(t, snapshot.entries, 1, "the base entry counts and has nothing to show")
+		assert.True(t, snapshot.truncated)
 	})
 }
 

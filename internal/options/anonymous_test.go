@@ -98,6 +98,12 @@ func TestParse_AnonymousBrowsing(t *testing.T) {
 		_, err = parse(t)
 		require.ErrorContains(t, err, "the sign-in is restricted")
 
+		t.Setenv("LDAP_ALLOWED_USERS", "")
+		t.Setenv("LDAP_ALLOWED_GROUPS", "cn=staff,dc=example,dc=com")
+
+		_, err = parse(t)
+		require.ErrorContains(t, err, "the sign-in is restricted")
+
 		t.Setenv("LDAP_ANONYMOUS_WITH_LOGIN_RESTRICTION", "true")
 
 		opts, err = parse(t)

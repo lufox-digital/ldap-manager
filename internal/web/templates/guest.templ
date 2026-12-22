@@ -115,7 +115,9 @@ templ guestValues(attr DirectoryAttribute) {
 			}
 		</div>
 	}
-	if attr.More > 0 {
+	if attr.MoreUnknown {
+		<div class="dir-value"><em class="dir-value__note">and more</em></div>
+	} else if attr.More > 0 {
 		<div class="dir-value"><em class="dir-value__note">{ "+" + strconv.Itoa(attr.More) + " more" }</em></div>
 	}
 }

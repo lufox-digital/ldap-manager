@@ -7,13 +7,16 @@ import (
 	"strings"
 
 	"github.com/gofiber/fiber/v3"
-	"github.com/rs/zerolog/log"
 
 	"github.com/netresearch/ldap-manager/internal/web/templates"
 )
 
 // guestListCap is the most entries one list shows; the search narrows it.
 const guestListCap = 200
+
+// guestCellCap is the most values one cell of the list shows; the page of the
+// entry shows the others.
+const guestCellCap = 5
 
 const (
 	guestUnavailableTitle = "Anonymous browsing is unavailable"
@@ -33,28 +36,11 @@ func (a *App) registerGuestRoutes(r fiber.Router) {
 	r.Get("/api/guest.json", a.handleGuestJSON)
 }
 
-// loadGuests returns the snapshot for visitors. A failure is logged with its
-// cause and answered without it.
-func (a *App) loadGuests() (*guestSnapshot, error) {
-	snapshot, err := a.guests.load()
-	if err == nil && len(snapshot.entries) == 0 {
-		err = errGuestEmpty
-	}
-
-	if err != nil {
-		log.Warn().Err(err).Msg("anonymous browsing is unavailable")
-
-		return nil, err
-	}
-
-	return snapshot, nil
-}
-
 // handleGuestList answers GET /guest?q=<text>: the opened entries as a table.
 func (a *App) handleGuestList(c fiber.Ctx) error {
 	c.Set(fiber.HeaderCacheControl, directoryNoStore)
 
-	snapshot, err := a.loadGuests()
+	snapshot, err := a.guests.load()
 	if err != nil {
 		return a.guestUnavailable(c)
 	}
@@ -84,7 +70,7 @@ func (a *App) handleGuestList(c fiber.Ctx) error {
 func (a *App) handleGuestEntry(c fiber.Ctx) error {
 	c.Set(fiber.HeaderCacheControl, directoryNoStore)
 
-	snapshot, err := a.loadGuests()
+	snapshot, err := a.guests.load()
 	if err != nil {
 		return a.guestUnavailable(c)
 	}
@@ -108,10 +94,12 @@ func (a *App) handleGuestEntry(c fiber.Ctx) error {
 	return templates.GuestEntry(vm).Render(c.Context(), c.Response().BodyWriter())
 }
 
-// guestJSONEntry is one entry of the JSON answer.
+// guestJSONEntry is one entry of the JSON answer. Truncated names the
+// attributes that have more values than the answer holds.
 type guestJSONEntry struct {
 	ID         string              `json:"id"`
 	Attributes map[string][]string `json:"attributes"`
+	Truncated  []string            `json:"truncated,omitempty"`
 }
 
 // handleGuestJSON answers GET /api/guest.json?q=<text>: the list as JSON, with
@@ -119,7 +107,7 @@ type guestJSONEntry struct {
 func (a *App) handleGuestJSON(c fiber.Ctx) error {
 	c.Set(fiber.HeaderCacheControl, directoryNoStore)
 
-	snapshot, err := a.loadGuests()
+	snapshot, err := a.guests.load()
 	if err != nil {
 		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"error": guestUnavailableTitle})
 	}
@@ -130,7 +118,13 @@ func (a *App) handleGuestJSON(c fiber.Ctx) error {
 	for _, entry := range found[:min(len(found), guestListCap)] {
 		values := make(map[string][]string, len(entry.attributes))
 
+		var truncated []string
+
 		for _, attr := range entry.attributes {
+			if attr.More > 0 || attr.MoreUnknown {
+				truncated = append(truncated, attr.Name)
+			}
+
 			for _, value := range attr.Values {
 				if !value.Binary {
 					values[attr.Name] = append(values[attr.Name], value.Text)
@@ -138,7 +132,7 @@ func (a *App) handleGuestJSON(c fiber.Ctx) error {
 			}
 		}
 
-		entries = append(entries, guestJSONEntry{ID: entry.id, Attributes: values})
+		entries = append(entries, guestJSONEntry{ID: entry.id, Attributes: values, Truncated: truncated})
 	}
 
 	return c.JSON(fiber.Map{"total": len(found), "incomplete": snapshot.truncated, "entries": entries})
@@ -154,6 +148,13 @@ func (a *App) guestCells(entry guestEntry) []templates.DirectoryAttribute {
 		for _, attr := range entry.attributes {
 			if attr.Name == name {
 				cell = attr
+			}
+		}
+
+		if over := len(cell.Values) - guestCellCap; over > 0 {
+			cell.Values = cell.Values[:guestCellCap]
+			if !cell.MoreUnknown {
+				cell.More += over
 			}
 		}
 

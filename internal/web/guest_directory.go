@@ -19,6 +19,7 @@ import (
 	"time"
 
 	goldap "github.com/go-ldap/ldap/v3"
+	"github.com/rs/zerolog/log"
 
 	"github.com/netresearch/ldap-manager/internal/options"
 	"github.com/netresearch/ldap-manager/internal/web/templates"
@@ -65,6 +66,7 @@ type guestDirectory struct {
 	baseDN     string
 	attributes []string
 	key        []byte // for the ids of entries, random per process
+	pageSize   uint32
 
 	// read replaces readAnonymously in tests.
 	read func(ctx context.Context) (*guestSnapshot, error)
@@ -93,12 +95,14 @@ func newGuestDirectory(server string, tlsConfig *tls.Config, scope options.Anony
 
 	return &guestDirectory{
 		server: server, tlsConfig: tlsConfig, baseDN: scope.BaseDN, attributes: scope.Attributes, key: key,
+		pageSize: guestDirectoryPageSize,
 	}, nil
 }
 
 // load returns the current snapshot, reading the directory when it is missing
 // or expired. Requests that arrive together share one reading, also a failed
-// one.
+// one, and a failure is logged once per reading. A reading without entries is a
+// failure: a directory hides what a bind may not read without an error.
 func (g *guestDirectory) load() (*guestSnapshot, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -116,9 +120,14 @@ func (g *guestDirectory) load() (*guestSnapshot, error) {
 	defer cancel()
 
 	g.snapshot, g.err = read(ctx)
+	if g.err == nil && len(g.snapshot.entries) == 0 {
+		g.err = errGuestEmpty
+	}
 
 	ttl := guestDirectoryTTL
 	if g.err != nil {
+		log.Warn().Err(g.err).Msg("anonymous browsing is unavailable")
+
 		g.snapshot, ttl = nil, guestDirectoryFailureTTL
 	}
 
@@ -155,7 +164,7 @@ func (g *guestDirectory) readAnonymously(ctx context.Context) (*guestSnapshot, e
 		0, int(guestDirectoryTimeout/time.Second), false,
 		"(objectClass=*)", g.attributes, nil,
 	)
-	paging := goldap.NewControlPaging(guestDirectoryPageSize)
+	paging := goldap.NewControlPaging(g.pageSize)
 	req.Controls = []goldap.Control{paging}
 
 	snapshot := &guestSnapshot{}
@@ -221,16 +230,27 @@ func (g *guestDirectory) visible(entry *goldap.Entry) []templates.DirectoryAttri
 
 	for _, name := range g.attributes {
 		merged := &goldap.EntryAttribute{Name: name}
+		ranged := false
 
 		for _, attr := range entry.Attributes {
 			if base, _, _ := strings.Cut(attr.Name, ";"); strings.EqualFold(base, name) {
 				merged.ByteValues = append(merged.ByteValues, attr.ByteValues...)
+
+				_, partial := rangedName(attr.Name)
+				ranged = ranged || partial
 			}
 		}
 
-		if len(merged.ByteValues) > 0 {
-			out = append(out, directoryAttribute(merged))
+		if len(merged.ByteValues) == 0 {
+			continue
 		}
+
+		shown := directoryAttribute(merged)
+		if ranged { // the number of values left is not known
+			shown.More, shown.MoreUnknown = 0, true
+		}
+
+		out = append(out, shown)
 	}
 
 	return out
@@ -301,6 +321,5 @@ func (s *guestSnapshot) search(text string) []guestEntry {
 	return out
 }
 
-// errGuestEmpty means that the anonymous bind was accepted and shows nothing:
-// a directory hides entries that a bind may not read without an error.
+// errGuestEmpty means that the anonymous bind was accepted and shows nothing.
 var errGuestEmpty = errors.New("anonymous browsing: the directory shows no entry to an anonymous bind")

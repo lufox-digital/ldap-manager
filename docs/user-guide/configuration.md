@@ -123,7 +123,8 @@ LDAP_ANONYMOUS_ATTRIBUTES='cn,department,telephoneNumber'
 
 The flags are `--anonymous-browsing`, `--anonymous-base-dn` and `--anonymous-attributes`. The sign-in page then offers
 **Browse anonymously**. Visitors get the list with a search (`/guest`), a page per entry (`/guest/entry/<id>`) and the
-list as JSON (`/api/guest.json`). Every other page, all changes, pins and the administration still need a sign-in.
+list as JSON (`/api/guest.json`). Every other page with directory data, all changes, pins and the administration still
+need a sign-in.
 
 - **Own connection.** LDAP Manager reads this part with an anonymous LDAP bind, without a name and a password. The access
   rules of the directory apply on top of the two lists. It never uses the service account or a signed-in user's data
@@ -136,8 +137,12 @@ list as JSON (`/api/guest.json`). Every other page, all changes, pins and the ad
   name of the entry: its value of the first listed attribute, or of the next one that it has. The value of an attribute
   such as `member` or `manager` is a DN, and visitors see it when you list that attribute.
 - **Search** looks only at the values that visitors may see.
-- **Secrets.** An attribute that holds a password or a key stops the start.
-- **Limits.** One reading keeps at most 10,000 entries, a list shows the first 200 matches, and a size limit of the
+- **Names.** Write each attribute as the directory returns it. A directory may answer an alias such as `streetAddress`
+  with its main name `street`, and the column of the alias then stays empty.
+- **Secrets.** A known password or key attribute, for example `userPassword`, stops the start. The list of these names
+  is fixed and does not know the attributes of your own schema.
+- **Limits.** One reading keeps at most 10,000 entries and 200 values per attribute, a list shows the first 200 matches
+  with 5 values per cell, and a size limit of the
   directory for anonymous binds can cut the list. The page says so in each case.
 - **Beside a sign-in restriction.** With `LDAP_ALLOWED_USERS` or `LDAP_ALLOWED_GROUPS`, anonymous browsing would show
   directory data to people whom the restriction keeps out. The start stops unless

@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -85,7 +88,7 @@ func TestGuest_OffByDefault(t *testing.T) {
 func TestNewGuestDirectory_RefusesSecrets(t *testing.T) {
 	t.Parallel()
 
-	_, err := newGuestDirectory("ldap://x", nil, options.AnonymousBrowsing{Enabled: true, BaseDN: accessBaseDN, Attributes: []string{"cn", "userPassword"}})
+	_, err := newGuestDirectory("ldap://x", nil, options.AnonymousBrowsing{Enabled: true, BaseDN: accessBaseDN, Attributes: []string{"cn", "ipaTokenOTPkey"}})
 	require.ErrorContains(t, err, "holds a secret")
 }
 
@@ -157,6 +160,7 @@ func TestGuestDirectory_LoadIsShared(t *testing.T) {
 	}
 
 	assert.Equal(t, 1, reads)
+	assert.WithinDuration(t, time.Now().Add(30*time.Second), g.expires, 3*time.Second)
 
 	fail, g.expires = errors.New("bind refused"), time.Time{}
 
@@ -167,6 +171,116 @@ func TestGuestDirectory_LoadIsShared(t *testing.T) {
 	}
 
 	assert.Equal(t, 2, reads)
+	assert.WithinDuration(t, time.Now().Add(5*time.Second), g.expires, 3*time.Second)
+}
+
+func TestGuestDirectory_ConcurrentVisitorsShareOneReading(t *testing.T) {
+	t.Parallel()
+
+	var reads atomic.Int32
+
+	g := testGuests(t, "cn")
+	g.read = func(context.Context) (*guestSnapshot, error) {
+		reads.Add(1)
+		time.Sleep(50 * time.Millisecond)
+
+		return &guestSnapshot{entries: []guestEntry{{id: "1"}}}, nil
+	}
+
+	var wg sync.WaitGroup
+	for range 10 {
+		wg.Go(func() {
+			_, err := g.load()
+			assert.NoError(t, err)
+		})
+	}
+
+	wg.Wait()
+	assert.EqualValues(t, 1, reads.Load())
+}
+
+func TestGuestDirectory_NothingVisibleIsAFailure(t *testing.T) {
+	t.Parallel()
+
+	g := testGuests(t, "cn")
+	g.read = func(context.Context) (*guestSnapshot, error) { return &guestSnapshot{}, nil }
+
+	snapshot, err := g.load()
+	require.ErrorIs(t, err, errGuestEmpty)
+	assert.Nil(t, snapshot)
+}
+
+// A server that accepts the connection and never answers ends at the deadline.
+func TestGuestDirectory_SilentServerEndsAtTheDeadline(t *testing.T) {
+	t.Parallel()
+
+	var lc net.ListenConfig
+
+	l, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = l.Close() })
+
+	g := testGuests(t, "cn")
+	g.server = "ldap://" + l.Addr().String()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := g.readAnonymously(ctx)
+		done <- err
+	}()
+
+	select {
+	case err := <-done:
+		require.Error(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the reading outlives its deadline")
+	}
+}
+
+// Every place that cuts something says so: the values of a cell, the values of
+// an attribute, a range of the directory and the list of entries.
+func TestGuest_TruncationIsStated(t *testing.T) {
+	app := guestApp(t, options.AnonymousBrowsing{
+		Enabled: true, BaseDN: accessBaseDN, Attributes: []string{"cn", "member", "uniqueMember"},
+	})
+
+	values := make([]string, directoryValueCap+100)
+	for i := range values {
+		values[i] = fmt.Sprintf("value-%03d", i)
+	}
+
+	app.guests.read = func(context.Context) (*guestSnapshot, error) {
+		snapshot := &guestSnapshot{truncated: true}
+		app.guests.collect(snapshot, []*goldap.Entry{goldap.NewEntry("cn=g,"+accessBaseDN, map[string][]string{
+			"cn": {"g"}, "member": values, "uniqueMember;range=0-299": values,
+		})})
+
+		return snapshot, nil
+	}
+
+	get := func(path string) string {
+		resp, err := app.fiber.Test(httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, http.NoBody))
+		require.NoError(t, err)
+
+		return readBody(t, resp)
+	}
+
+	list := get("/guest")
+	assert.Equal(t, 2*guestCellCap, strings.Count(list, "value-"))
+	assert.Contains(t, list, "+295 more")
+	assert.Contains(t, list, "and more")
+	assert.Contains(t, list, "the list may be incomplete")
+
+	entry := get("/guest/entry/" + app.guests.idOf("cn=g,"+accessBaseDN))
+	assert.Equal(t, 2*directoryValueCap, strings.Count(entry, "value-"))
+	assert.Contains(t, entry, "+100 more")
+
+	answer := get("/api/guest.json")
+	assert.Contains(t, answer, `"incomplete":true`)
+	assert.Contains(t, answer, `"truncated":["member","uniqueMember"]`)
 }
 
 func TestGuest_ListIsCappedAndEscaped(t *testing.T) {

@@ -98,6 +98,16 @@ Location: /login
 Set-Cookie: session=; HttpOnly; SameSite=Strict; Path=/; Expires=Thu, 01 Jan 1970 00:00:01 GMT
 ```
 
+## Guest Endpoints
+
+These endpoints exist only with [anonymous browsing](configuration.md#anonymous-browsing) and need no session. Without it
+they redirect to `/login`. When the directory does not serve anonymous visitors, they answer with 503.
+
+- `GET /guest?q=<text>`: the list of the open entries, or of those that contain the text
+- `GET /guest/entry/:id`: one entry; the id comes from the list and is valid until the server restarts
+- `GET /api/guest.json?q=<text>`: the list as JSON with `total`, `incomplete` and `entries`; each entry has `id`,
+  `attributes` and, when values were left out, `truncated` with the names of the attributes
+
 ## Protected Endpoints
 
 All endpoints in this section require valid session authentication. Requests without valid sessions are redirected to `/login`.
