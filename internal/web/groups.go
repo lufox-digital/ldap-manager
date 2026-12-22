@@ -129,7 +129,7 @@ func (a *App) performGroupModification(
 ) error {
 	switch {
 	case form.AddUser != nil:
-		if err := ldapClient.AddUserToGroup(*form.AddUser, groupDN); err != nil {
+		if err := a.addGroupMember(c.Context(), ldapClient, *form.AddUser, groupDN); err != nil {
 			return err
 		}
 
@@ -142,7 +142,7 @@ func (a *App) performGroupModification(
 		a.applyDirectoryChange(c, func(m *ldap_cache.Manager) { m.OnRemoveUserFromGroup(*form.RemoveUser, groupDN) })
 	case form.AddChild != nil:
 		// Add the child group as a member of THIS group.
-		if err := ldapClient.AddUserToGroup(*form.AddChild, groupDN); err != nil {
+		if err := a.addGroupMember(c.Context(), ldapClient, *form.AddChild, groupDN); err != nil {
 			return err
 		}
 
@@ -155,7 +155,7 @@ func (a *App) performGroupModification(
 		a.applyDirectoryChange(c, func(m *ldap_cache.Manager) { m.OnRemoveUserFromGroup(*form.RemoveChild, groupDN) })
 	case form.AddParent != nil:
 		// Add THIS group as a member of the target parent group.
-		if err := ldapClient.AddUserToGroup(groupDN, *form.AddParent); err != nil {
+		if err := a.addGroupMember(c.Context(), ldapClient, groupDN, *form.AddParent); err != nil {
 			return err
 		}
 

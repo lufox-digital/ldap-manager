@@ -54,6 +54,21 @@ The app hides LDAP write controls and rejects requests to its LDAP write routes 
 searching, personal pins and the export stay available; the list pages keep their row selection, with export as
 its only action. This setting works with either service-account configuration.
 
+### Membership cycles
+
+LDAP Manager refuses to add a group to a group when that would make a group a member of itself, directly or through
+other groups. This holds for every form and route that writes a membership, and the group page says why nothing was
+added. The hierarchy is read from the directory at the time of the change, so a change made elsewhere a moment ago
+counts. When it cannot be read, nothing is added.
+
+The check reads with the signed-in user's own directory sign-in, never with the service account, because a refusal based
+on hidden memberships would disclose them. It therefore has limits:
+
+- A cycle through a group, or a membership, that the user cannot read is not detected.
+- Groups outside `LDAP_BASE_DN` are not followed.
+- Two changes sent at the same moment can still close a cycle together, because LDAP cannot join the check and the
+  change into one step.
+
 ### Unlocking accounts
 
 A locked account can be unlocked from the "Account security" section of the user page, outside read-only mode. The

@@ -225,9 +225,16 @@ func (a *App) bulkAddToGroup(c fiber.Ctx) error {
 	}
 	defer func() { _ = client.Close() }()
 
+	lineage, err := a.readGroupLineage(c.Context(), client, groupDN)
+	if err != nil {
+		log.Warn().Err(err).Str("group", groupDN).Msg("bulk add-to-group refused: hierarchy not readable")
+
+		return redirectToList(c, usersListPath)
+	}
+
 	added := 0
 	for _, userDN := range targets {
-		if err := client.AddUserToGroup(userDN, groupDN); err != nil {
+		if err := lineage.add(c.Context(), client, userDN); err != nil {
 			log.Warn().Err(err).Str("user", userDN).Str("group", groupDN).Msg("bulk add-to-group failed for user")
 
 			continue
@@ -596,7 +603,7 @@ func (a *App) bulkAddMembersToGroups(c fiber.Ctx) error {
 
 	added := 0
 	for _, groupDN := range targets {
-		if err := client.AddUserToGroup(userDN, groupDN); err != nil {
+		if err := a.addGroupMember(c.Context(), client, userDN, groupDN); err != nil {
 			log.Warn().Err(err).Str("user", userDN).Str("group", groupDN).Msg("bulk add-members failed for group")
 
 			continue

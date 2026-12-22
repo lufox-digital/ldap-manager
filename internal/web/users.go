@@ -7,6 +7,7 @@ package web
 // the V2 detail page.
 
 import (
+	"errors"
 	"net/url"
 	"strings"
 
@@ -124,6 +125,10 @@ func humaniseLDAPError(err error) string {
 	msg := err.Error()
 
 	switch {
+	case errors.Is(err, errMembershipCycle):
+		return "Not added: the group would become a member of itself, directly or through other groups."
+	case errors.Is(err, errMembershipUnchecked):
+		return "Not added: the group hierarchy could not be read, so a membership cycle cannot be ruled out."
 	case strings.Contains(msg, "Insufficient Access Rights"),
 		strings.Contains(msg, "Code 50"):
 		return "The signed-in account does not have permission to make this change on the directory."
@@ -172,7 +177,7 @@ func (a *App) performUserModification(
 	c fiber.Ctx, ldapClient *ldap.LDAP, form *userModifyForm, userDN string,
 ) error {
 	if form.AddGroup != nil {
-		if err := ldapClient.AddUserToGroup(userDN, *form.AddGroup); err != nil {
+		if err := a.addGroupMember(c.Context(), ldapClient, userDN, *form.AddGroup); err != nil {
 			return err
 		}
 
