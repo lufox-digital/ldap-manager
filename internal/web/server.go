@@ -57,6 +57,8 @@ type App struct {
 	// unlockGroupDN is the group whose members may unlock accounts; empty
 	// means the directory alone decides.
 	unlockGroupDN string
+	// loginAccess restricts who may use the application; nil restricts nothing.
+	loginAccess *loginAccess
 	// unlockClient overrides the signed-in user's own client for an unlock.
 	// Nil in production; tests inject a fake.
 	unlockClient unlockClient
@@ -367,6 +369,7 @@ func NewApp(opts *options.Opts) (*App, error) {
 		viewerDirs:      newViewerDirectories(viewerDirectoryTTL),
 		adminGroupDN:    opts.AdminGroupDN,
 		unlockGroupDN:   opts.UnlockGroupDN,
+		loginAccess:     newLoginAccess(opts.AllowedUsers, opts.AllowedGroupDNs),
 		readOnlyMode:    opts.ReadOnlyMode,
 		exportDisabled:  opts.DisableExport,
 		exportMax:       opts.ExportMaxEntries,

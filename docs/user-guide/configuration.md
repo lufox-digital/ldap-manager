@@ -54,6 +54,45 @@ The app hides LDAP write controls and rejects requests to its LDAP write routes 
 searching, personal pins and the export stay available; the list pages keep their row selection, with export as
 its only action. This setting works with either service-account configuration.
 
+### Restricting who may sign in
+
+By default, every user the directory authenticates can use LDAP Manager. Two options narrow this without changing any
+LDAP permission:
+
+```bash
+# Usernames, separated by commas
+LDAP_ALLOWED_USERS=ab,ks
+# Group DNs, separated by semicolons, because a DN contains commas
+LDAP_ALLOWED_GROUPS=cn=LDAP-Manager-Access,ou=Groups,dc=example,dc=com;cn=IT-Admins,ou=Groups,dc=example,dc=com
+```
+
+The flags are `--allowed-users` and `--allowed-groups`. A user is admitted when **either** option names them. To admit
+the administrators, put the DN of `LDAP_ADMIN_GROUP` into `LDAP_ALLOWED_GROUPS`; being an administrator does not admit
+anyone by itself.
+
+- **Usernames** are compared without regard to ASCII case. The name counts for the directory user that owns it: another
+  entry that signs in with the same name, such as `cn=ab` directly below the base DN, is not admitted by it.
+- **Groups** are read from the group entry (`member` or `uniqueMember`), not from the user's `memberOf`. Only direct
+  members count: nested groups are not followed, and neither are `memberUid` lists or the primary group of an Active
+  Directory user.
+- **Escaping:** a semicolon that belongs to a DN is written `\;` or `\3B`.
+- **Fail closed:** a value that is set but names nobody, or a group that is no DN, stops the start. When the directory
+  cannot answer whether a user is admitted (it is unreachable, a group does not exist), the user is refused, unless
+  another configured name or group admits them. The log names the group that failed.
+- **Who reads the groups:** the service account (`LDAP_READONLY_USER`), or the user's own bind when none is configured.
+  That account must be allowed to read the member list; if it cannot, nobody is admitted through the group.
+
+The restriction applies to every way of signing in, including the direct bind of accounts such as `cn=admin`, and to
+every page and JSON route behind the sign-in. It is checked at the sign-in and again during the session, at most every
+30 seconds. A user who is removed from the group, or a session kept by `PERSIST_SESSIONS` across a restart with a new
+restriction, therefore loses access at the next request after that time and goes back to the sign-in page. If the check
+cannot be completed during a session, the request is answered with HTTP 503 and the session stays.
+
+A refused sign-in shows "Your account is not permitted to use LDAP Manager", counts as a failed attempt for the login
+rate limiter, and is logged as `login refused by the login restriction`.
+
+Whoever can change the members of a listed group, or the username of an entry, decides who may sign in.
+
 ### Unlocking accounts
 
 A locked account can be unlocked from the "Account security" section of the user page, outside read-only mode. The

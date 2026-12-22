@@ -527,7 +527,8 @@ func uniqueMemberDN(value string) string {
 }
 
 // listedByFilter asks the directory whether the group entry lists member, as a
-// filter on the entry. The caller has read that member values are visible.
+// filter on the entry. false also covers a member list that the bind may not
+// read; a caller that must tell the two apart reads the entry first.
 func listedByFilter(ctx context.Context, client entrySearcher, groupDN, member string) (bool, error) {
 	escaped := goldap.EscapeFilter(member)
 	req := goldap.NewSearchRequest(

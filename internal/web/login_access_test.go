@@ -1,0 +1,371 @@
+package web
+
+import (
+	"context"
+	"errors"
+	"io"
+	"iter"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	goldap "github.com/go-ldap/ldap/v3"
+	ldap "github.com/netresearch/simple-ldap-go"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/netresearch/ldap-manager/internal/ldap_cache/cachetest"
+	"github.com/netresearch/ldap-manager/internal/options"
+)
+
+const (
+	accessBaseDN  = "dc=test,dc=local"
+	accessGroupDN = "cn=access,ou=groups," + accessBaseDN
+	accessOtherDN = "cn=other,ou=groups," + accessBaseDN
+)
+
+// fakeLoginDirectory answers the username lookup from users and the
+// membership filter from members (group DN to member DNs).
+type fakeLoginDirectory struct {
+	users    map[string]string
+	userErr  error
+	members  map[string][]string
+	groupErr map[string]error
+	calls    int
+}
+
+func (f *fakeLoginDirectory) FindUserBySAMAccountNameContext(_ context.Context, username string) (*ldap.User, error) {
+	f.calls++
+
+	if f.userErr != nil {
+		return nil, f.userErr
+	}
+
+	dn, ok := f.users[strings.ToLower(username)]
+	if !ok {
+		return nil, ldap.ErrUserNotFound
+	}
+
+	user := cachetest.NewUserWithDN(dn, username, username, true, nil)
+
+	return &user, nil
+}
+
+func (f *fakeLoginDirectory) SearchIter(_ context.Context, req *goldap.SearchRequest) iter.Seq2[*goldap.Entry, error] {
+	f.calls++
+
+	return func(yield func(*goldap.Entry, error) bool) {
+		if err := f.groupErr[req.BaseDN]; err != nil {
+			yield(nil, err)
+
+			return
+		}
+
+		for _, member := range f.members[req.BaseDN] {
+			if strings.Contains(req.Filter, "(member="+goldap.EscapeFilter(member)+")") {
+				yield(goldap.NewEntry(req.BaseDN, nil), nil)
+
+				return
+			}
+		}
+	}
+}
+
+func TestLoginAccess_Admits(t *testing.T) {
+	t.Parallel()
+
+	noSuchObject := goldap.NewError(goldap.LDAPResultNoSuchObject, errors.New("no such object"))
+	directory := func() *fakeLoginDirectory {
+		return &fakeLoginDirectory{
+			users:   map[string]string{"alice": fxAliceDN, "bob": fxBobDN},
+			members: map[string][]string{accessGroupDN: {fxBobDN}},
+		}
+	}
+
+	tests := []struct {
+		name     string
+		users    []string
+		groups   []string
+		change   func(*fakeLoginDirectory)
+		dn       string
+		username string
+		admitted bool
+		// unchecked: refused because a lookup failed, not because of a "no".
+		unchecked bool
+	}{
+		{name: "listed user", users: []string{"alice"}, dn: fxAliceDN, username: "alice", admitted: true},
+		{name: "listed user, other case", users: []string{"Alice"}, dn: fxAliceDN, username: "aLICE", admitted: true},
+		{name: "user not listed", users: []string{"alice"}, dn: fxBobDN, username: "bob"},
+		{name: "a name that only contains a listed one", users: []string{"ali"}, dn: fxAliceDN, username: "alice"},
+		{name: "member of the group", groups: []string{accessGroupDN}, dn: fxBobDN, username: "bob", admitted: true},
+		{name: "not a member of the group", groups: []string{accessGroupDN}, dn: fxAliceDN, username: "alice"},
+		{name: "OR: only the user list matches", users: []string{"alice"}, groups: []string{accessGroupDN}, dn: fxAliceDN, username: "alice", admitted: true},
+		{name: "OR: only the group matches", users: []string{"alice"}, groups: []string{accessGroupDN}, dn: fxBobDN, username: "bob", admitted: true},
+		{name: "second group matches", groups: []string{accessOtherDN, accessGroupDN}, dn: fxBobDN, username: "bob", admitted: true},
+		{
+			name: "a failed group lookup refuses", groups: []string{accessGroupDN}, dn: fxBobDN, username: "bob",
+			change:    func(f *fakeLoginDirectory) { f.groupErr = map[string]error{accessGroupDN: noSuchObject} },
+			unchecked: true,
+		},
+		{
+			name: "a failed lookup does not hide the group that admits", groups: []string{accessOtherDN, accessGroupDN},
+			dn: fxBobDN, username: "bob",
+			change:   func(f *fakeLoginDirectory) { f.groupErr = map[string]error{accessOtherDN: noSuchObject} },
+			admitted: true,
+		},
+		{
+			name: "a failed user lookup refuses", users: []string{"alice"}, dn: fxAliceDN, username: "alice",
+			change:    func(f *fakeLoginDirectory) { f.userErr = errors.New("connection reset") },
+			unchecked: true,
+		},
+		{
+			name: "a duplicated username refuses", users: []string{"alice"}, dn: fxAliceDN, username: "alice",
+			change:    func(f *fakeLoginDirectory) { f.userErr = ldap.ErrSAMAccountNameDuplicated },
+			unchecked: true,
+		},
+		{
+			name: "direct bind of a listed account without a user entry", users: []string{"admin"},
+			dn: "cn=admin," + accessBaseDN, username: "admin", admitted: true,
+		},
+		{
+			name: "direct bind of another entry that carries a listed user's name", users: []string{"alice"},
+			dn: "cn=alice," + accessBaseDN, username: "alice",
+		},
+		{
+			name: "direct bind of an account that is not listed", users: []string{"alice"},
+			dn: "cn=admin," + accessBaseDN, username: "admin",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			f := directory()
+			if tt.change != nil {
+				tt.change(f)
+			}
+
+			err := newLoginAccess(tt.users, tt.groups).admits(t.Context(), f, accessBaseDN, tt.dn, tt.username)
+
+			switch {
+			case tt.admitted:
+				require.NoError(t, err)
+			case tt.unchecked:
+				require.Error(t, err)
+				require.NotErrorIs(t, err, errLoginNotPermitted)
+			default:
+				require.ErrorIs(t, err, errLoginNotPermitted)
+			}
+		})
+	}
+}
+
+func TestNewLoginAccess_NilOnlyWithoutAnyRestriction(t *testing.T) {
+	t.Parallel()
+
+	assert.Nil(t, newLoginAccess(nil, nil))
+	assert.NotNil(t, newLoginAccess([]string{"alice"}, nil))
+	assert.NotNil(t, newLoginAccess(nil, []string{accessGroupDN}))
+
+	require.NoError(t, (&App{}).checkLoginAccess(fxAliceDN, "alice", "pw"), "no restriction admits everyone")
+}
+
+// restrictedApp is the full test app with a restriction that reads from f.
+// simulatedSession signs in as "fakeuser".
+func restrictedApp(t *testing.T, f *fakeLoginDirectory, users ...string) *App {
+	t.Helper()
+
+	app, _ := setupFullTestApp(t)
+	app.loginAccess = newLoginAccess(users, []string{accessGroupDN})
+	app.loginAccess.open = func(_, _ string) (loginDirectory, func(), error) { return f, func() {}, nil }
+
+	return app
+}
+
+const fakeUserDN = "cn=fakeuser,dc=example,dc=com"
+
+func getWith(t *testing.T, app *App, path string, cookies []*http.Cookie) (status int, location string) {
+	t.Helper()
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, http.NoBody)
+	for _, c := range cookies {
+		req.AddCookie(c)
+	}
+
+	resp, err := app.fiber.Test(req)
+	require.NoError(t, err)
+	_, _ = io.Copy(io.Discard, resp.Body)
+	_ = resp.Body.Close()
+
+	return resp.StatusCode, resp.Header.Get("Location")
+}
+
+// A session that exists already, as a persisted one does after a restart with
+// a new restriction, is held to the restriction on its next request. The test
+// walks every route NewApp registers, so a new route is covered by default.
+func TestLoginRestriction_CoversEveryRoute(t *testing.T) {
+	public := map[string]bool{
+		"/login": true, "/logout": true, "/health": true, "/health/ready": true, "/health/live": true,
+	}
+
+	app, err := NewApp(&options.Opts{
+		LDAP:            ldap.Config{Server: unreachableLDAPServer, BaseDN: accessBaseDN},
+		PinnedPath:      "none",
+		SessionDuration: time.Hour,
+		AllowedUsers:    []string{"alice"},
+		AllowedGroupDNs: []string{accessGroupDN},
+	})
+	require.NoError(t, err)
+	require.Equal(t, []string{"alice"}, app.loginAccess.users)
+	require.Equal(t, []string{accessGroupDN}, app.loginAccess.groupDNs)
+	t.Cleanup(func() { _ = app.Shutdown(context.Background()) })
+
+	f := &fakeLoginDirectory{}
+	app.loginAccess.open = func(_, _ string) (loginDirectory, func(), error) { return f, func() {}, nil }
+
+	checked := 0
+
+	for _, route := range app.fiber.GetRoutes(true) {
+		if public[route.Path] || strings.HasPrefix(route.Path, "/static") || route.Method == http.MethodHead {
+			continue
+		}
+
+		checked++
+
+		t.Run(route.Method+" "+route.Path, func(t *testing.T) {
+			f.calls = 0
+			path := strings.ReplaceAll(route.Path, "*", "x")
+			req := httptest.NewRequestWithContext(t.Context(), route.Method, path, http.NoBody)
+			for _, c := range simulatedSession(t, app) {
+				req.AddCookie(c)
+			}
+
+			resp, err := app.fiber.Test(req)
+			require.NoError(t, err)
+			_ = resp.Body.Close()
+
+			assert.Equal(t, http.StatusSeeOther, resp.StatusCode)
+			assert.Equal(t, "/login", resp.Header.Get("Location"))
+			assert.Equal(t, 1, f.calls, "refused by the restriction, not by something else")
+		})
+	}
+
+	assert.Greater(t, checked, 20, "the walk must see the application's routes")
+}
+
+func TestRequireAuth_NotPermittedSessionIsGone(t *testing.T) {
+	app := restrictedApp(t, &fakeLoginDirectory{})
+	cookies := simulatedSession(t, app)
+
+	_, location := getWith(t, app, "/users", cookies)
+	require.Equal(t, "/login", location)
+
+	app.loginAccess = nil // lifting the restriction does not revive it
+
+	_, location = getWith(t, app, "/users", cookies)
+	assert.Equal(t, "/login", location)
+}
+
+func TestRequireAuth_PermittedByGroup(t *testing.T) {
+	app := restrictedApp(t, &fakeLoginDirectory{members: map[string][]string{accessGroupDN: {fakeUserDN}}})
+
+	status, _ := getWith(t, app, "/users", simulatedSession(t, app))
+	assert.Equal(t, http.StatusOK, status)
+}
+
+func TestRequireAuth_FailedCheckRefusesAndKeepsTheSession(t *testing.T) {
+	f := &fakeLoginDirectory{
+		members:  map[string][]string{accessGroupDN: {fakeUserDN}},
+		groupErr: map[string]error{accessGroupDN: errors.New("connection reset")},
+	}
+	app := restrictedApp(t, f)
+	cookies := simulatedSession(t, app)
+
+	status, _ := getWith(t, app, "/users", cookies)
+	assert.Equal(t, http.StatusServiceUnavailable, status)
+
+	f.groupErr = nil
+	expireVerdicts(app)
+
+	status, _ = getWith(t, app, "/users", cookies)
+	assert.Equal(t, http.StatusOK, status)
+}
+
+// expireVerdicts makes the next request of every session run a new check.
+func expireVerdicts(app *App) {
+	for _, v := range app.loginAccess.sessions {
+		v.expires = time.Now().Add(-time.Second)
+	}
+}
+
+func TestRequireAuth_RemovedMemberLosesTheSession(t *testing.T) {
+	f := &fakeLoginDirectory{members: map[string][]string{accessGroupDN: {fakeUserDN}}}
+	app := restrictedApp(t, f)
+	cookies := simulatedSession(t, app)
+
+	status, _ := getWith(t, app, "/users", cookies)
+	require.Equal(t, http.StatusOK, status)
+	require.Equal(t, 1, f.calls)
+
+	f.members = nil
+
+	status, _ = getWith(t, app, "/users", cookies)
+	require.Equal(t, http.StatusOK, status, "the answer is reused until it expires")
+	require.Equal(t, 1, f.calls)
+
+	expireVerdicts(app)
+
+	_, location := getWith(t, app, "/users", cookies)
+	assert.Equal(t, "/login", location)
+	assert.Equal(t, 2, f.calls)
+}
+
+// Answers are kept per session, so one session's answer never serves another.
+func TestLoginAccess_RecallIsPerSession(t *testing.T) {
+	t.Parallel()
+
+	l := newLoginAccess([]string{"alice"}, nil)
+
+	require.NoError(t, l.recall("one", func() error { return nil }))
+	require.ErrorIs(t, l.recall("two", func() error { return errLoginNotPermitted }), errLoginNotPermitted)
+	require.NoError(t, l.recall("one", func() error { return errLoginNotPermitted }), "reused")
+
+	l.sessions["one"].expires = time.Now().Add(-time.Second)
+	require.NoError(t, l.recall("three", func() error { return nil }))
+	assert.NotContains(t, l.sessions, "one", "expired answers are dropped")
+}
+
+// Without a service account the check uses the user's own bind; a directory
+// that cannot be reached refuses.
+func TestCheckLoginAccess_UnreachableDirectoryRefuses(t *testing.T) {
+	t.Parallel()
+
+	app := &App{
+		ldapConfig:  ldap.Config{Server: unreachableLDAPServer, BaseDN: accessBaseDN},
+		loginAccess: newLoginAccess([]string{"alice"}, nil),
+	}
+
+	err := app.checkLoginAccess(fxAliceDN, "alice", "pw")
+	require.Error(t, err)
+	require.NotErrorIs(t, err, errLoginNotPermitted)
+}
+
+func postLogin(t *testing.T, app *App, username, password string) (body string, cookies []*http.Cookie, status int) {
+	t.Helper()
+
+	form := url.Values{"username": {username}, "password": {password}}
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/login", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+
+	resp, err := app.fiber.Test(req)
+	require.NoError(t, err)
+	raw, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+
+	return string(raw), resp.Cookies(), resp.StatusCode
+}

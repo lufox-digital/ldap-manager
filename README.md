@@ -148,6 +148,8 @@ the full list.
 | `LDAP_READONLY_PASSWORD` | `--readonly-password`  |                                     | Service account password                                   |
 | `LDAP_ADMIN_GROUP`       | `--admin-group`        |                                     | Group DN whose members may view the password-expiry roster |
 | `LDAP_UNLOCK_GROUP`      | `--unlock-group`       |                                     | Group DN whose members may unlock locked accounts          |
+| `LDAP_ALLOWED_USERS`     | `--allowed-users`      |                                     | Usernames that may sign in, comma-separated                |
+| `LDAP_ALLOWED_GROUPS`    | `--allowed-groups`     |                                     | Group DNs whose members may sign in, separated by `;`      |
 | `LDAP_TLS_SKIP_VERIFY`   | `--tls-skip-verify`    | `false`                             | Skip TLS certificate verification                          |
 | `LDAP_TLS_MIN_VERSION`   | `--tls-min-version`    | `1.2`                               | Minimum TLS version for LDAPS (`1.0` to `1.3`)             |
 | `LDAP_TLS_MAX_VERSION`   | `--tls-max-version`    | highest supported                   | Maximum TLS version for LDAPS (`1.0` to `1.3`)             |

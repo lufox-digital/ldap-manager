@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/gofiber/fiber/v3/middleware/session"
@@ -19,11 +20,17 @@ func (a *App) RequireAuth() fiber.Handler { return a.requireAuth(true) }
 // does not read it and must not wait for its (re)load.
 func (a *App) requireSession() fiber.Handler { return a.requireAuth(false) }
 
-// checkViewer refuses a session whose credentials the directory rejected and,
-// unless the route needs only the session, loads the viewer snapshot.
+// checkViewer refuses a session whose credentials the directory rejected or
+// whose account the login restriction does not admit and, unless the route
+// needs only the session, loads the viewer snapshot.
 func (a *App) checkViewer(c fiber.Ctx, sess *session.Session, userDN, password string, loadDirectory bool) error {
 	if a.sessionRejected(sess.ID()) {
 		return fiber.NewError(fiber.StatusUnauthorized, "LDAP credentials rejected, please re-login")
+	}
+
+	username, _ := sess.Get("username").(string)
+	if err := a.checkSessionAccess(strings.Clone(sess.ID()), userDN, username, password); err != nil {
+		return err
 	}
 
 	if !loadDirectory {

@@ -3,6 +3,7 @@ package web
 // HTTP handlers and middleware for authentication and session management.
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -92,6 +93,27 @@ func (a *App) loginHandler(c fiber.Ctx) error {
 			return renderLogin("Invalid username or password.")
 		}
 
+		// The directory accepted the credentials; the login restriction
+		// decides before any session exists. A refusal counts as a failed
+		// attempt and leaves the counter of this address standing.
+		if accessErr := a.checkLoginAccess(dn, username, password); accessErr != nil {
+			ip := c.IP()
+			a.rateLimiter.RecordAttempt(ip)
+
+			log.Warn().
+				Err(accessErr).
+				Str("username", username).
+				Str("dn", dn).
+				Str("ip", ip).
+				Msg("login refused by the login restriction")
+
+			if errors.Is(accessErr, errLoginNotPermitted) {
+				return renderLogin("Your account is not permitted to use LDAP Manager.")
+			}
+
+			return renderLogin("Your permission to use LDAP Manager could not be checked. Please try again later.")
+		}
+
 		// Successful login - reset rate limit counter
 		a.rateLimiter.ResetAttempts(c.IP())
 
@@ -162,13 +184,7 @@ func (a *App) authenticateViaDirectBind(username, password string) (string, erro
 		return "", fmt.Errorf("invalid characters in username")
 	}
 
-	// Try common DN patterns
-	candidates := []string{
-		fmt.Sprintf("cn=%s,%s", username, a.ldapConfig.BaseDN),
-		fmt.Sprintf("uid=%s,%s", username, a.ldapConfig.BaseDN),
-	}
-
-	for _, dn := range candidates {
+	for _, dn := range directBindDNs(username, a.ldapConfig.BaseDN) {
 		client, err := ldap.New(a.ldapConfig, dn, password, a.ldapOpts...)
 		if err != nil {
 			continue
