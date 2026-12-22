@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"iter"
+	"slices"
 	"strings"
 	"testing"
 
@@ -62,20 +63,30 @@ func (f *fakeMembershipClient) SearchIter(_ context.Context, req *goldap.SearchR
 		}
 
 		for dn, g := range f.groups {
-			// A server ignores case and repeated spaces when it looks up a DN.
-			asked := strings.ReplaceAll(req.BaseDN, "  ", " ")
-			found := req.Scope == goldap.ScopeBaseObject && (dn == asked || !f.exactCase && strings.EqualFold(dn, asked))
-			for attr, values := range map[string][]string{"member": g.member, "uniqueMember": g.uniqueMember} {
-				for _, value := range values {
-					found = found || strings.Contains(req.Filter, "("+attr+"="+goldap.EscapeFilter(value)+")")
-				}
-			}
-
-			if found && !yield(goldap.NewEntry(dn, map[string][]string{"memberOf": g.memberOf}), nil) {
+			if f.matches(dn, g, req) && !yield(goldap.NewEntry(dn, map[string][]string{"memberOf": g.memberOf}), nil) {
 				return
 			}
 		}
 	}
+}
+
+// matches reports whether req finds the group g named dn: by its name in a base
+// read, else by a value of its member lists in the filter.
+func (f *fakeMembershipClient) matches(dn string, g fakeGroup, req *goldap.SearchRequest) bool {
+	if req.Scope == goldap.ScopeBaseObject {
+		// A server ignores case and repeated spaces when it looks up a DN.
+		asked := strings.ReplaceAll(req.BaseDN, "  ", " ")
+
+		return dn == asked || !f.exactCase && strings.EqualFold(dn, asked)
+	}
+
+	listed := func(attr string, values []string) bool {
+		return slices.ContainsFunc(values, func(value string) bool {
+			return strings.Contains(req.Filter, "("+attr+"="+goldap.EscapeFilter(value)+")")
+		})
+	}
+
+	return listed("member", g.member) || listed("uniqueMember", g.uniqueMember)
 }
 
 func cycleWriter(client membershipClient) *membershipWriter {

@@ -47,8 +47,8 @@ type membershipClient interface {
 //
 // client must be bound as the signed-in user, never as the service account:
 // a refusal based on memberships that the user cannot read would disclose
-// them (GHSA-7g54-p9f7-pr2c). A cycle through a group or membership that the
-// user's bind cannot read is therefore not detected. The directory has no
+// them (GHSA-7g54-p9f7-pr2c). A cycle is therefore not detected when nothing
+// that the user's bind can read shows the link. The directory has no
 // transaction around the check and the write, so two requests at the same time
 // can still close a cycle together.
 type membershipWriter struct {
@@ -266,7 +266,7 @@ func membershipRefusalText(added int, refused error) string {
 	return text
 }
 
-// isDNSpace reports whether r is a space that a directory folds in a name.
+// isDNSpace reports whether r is one of the two spaces that dnKey folds.
 func isDNSpace(r rune) bool { return r == ' ' || r == '\u00a0' }
 
 // dnTypeNames maps the other names of the attribute types that DNs use

@@ -54,22 +54,6 @@ The app hides LDAP write controls and rejects requests to its LDAP write routes 
 searching, personal pins and the export stay available; the list pages keep their row selection, with export as
 its only action. This setting works with either service-account configuration.
 
-### Membership cycles
-
-LDAP Manager refuses to add a group to a group when that would make a group a member of itself, directly or through
-other groups. This holds for every form and route that writes a membership. The group page, the user page and the list
-page after a bulk action name this reason when an entry was refused. The hierarchy is read from the directory when the request
-arrives, so a change made elsewhere before that counts. When it cannot be read, nothing is added.
-
-The check reads with the signed-in user's own directory sign-in, never with the service account, because a refusal based
-on hidden memberships would disclose them. It therefore has limits:
-
-- A cycle through a group, or a membership, that the user cannot read is not detected.
-- A group outside `LDAP_BASE_DN`, or on another server, counts only when a `memberOf` value names it. Memberships that
-  only its own member list records are not found.
-- Two requests at the same time can still close a cycle together, because LDAP cannot join the check and the change into
-  one step.
-
 ### Unlocking accounts
 
 A locked account can be unlocked from the "Account security" section of the user page, outside read-only mode. The
@@ -79,6 +63,25 @@ unlock runs with the signed-in user's own directory sign-in, so the directory de
 group is set. If the membership cannot be checked, the unlock is refused too. The default is empty. See
 [Account security](account-security.md#unlocking-a-locked-account) for the rights, the privileged-account rule and the
 log line.
+
+### Membership cycles
+
+LDAP Manager refuses to add a group to a group when that would make a group a member of itself, directly or through
+other groups. This holds for every form and route that writes a membership. The group page, the user page and the list
+page after a bulk action name this reason when an entry was refused. The hierarchy is read from the directory when the request
+arrives, so a change made elsewhere before that counts. When it cannot be read for an entry, that entry is not added.
+
+The check reads with the signed-in user's own directory sign-in, never with the service account, because a refusal based
+on hidden memberships would disclose them. It therefore has limits:
+
+- A cycle is not detected when nothing that the user can read shows the link, for example because a group in the middle
+  is hidden.
+- A group that a `memberOf` value names but the user cannot read is compared by its name, without regard to case and
+  extra spaces. Other spellings of the same name are not recognised.
+- A group outside `LDAP_BASE_DN`, or on another server, counts only when a `memberOf` value names it. Memberships that
+  only its own member list records are not found.
+- Two requests at the same time can still close a cycle together, because LDAP cannot join the check and the change into
+  one step.
 
 ### Export
 
