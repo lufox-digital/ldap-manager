@@ -173,43 +173,44 @@ func ppolicySchemaTypes() [][2]string {
 func upperCaseDirectory(user [][2]string, policyDN string, policy [][2]string) func(wireSearch) []wireEntry {
 	const schemaDN = "cn=Subschema"
 
-	upper := func(dn string, attrs [][2]string) []wireEntry {
-		out := make([][2]string, 0, len(attrs))
-		for _, a := range attrs {
-			out = append(out, [2]string{strings.ToUpper(a[0]), a[1]})
-		}
-
-		return []wireEntry{{dn: dn, attrs: out}}
-	}
-
 	return func(req wireSearch) []wireEntry {
-		switch {
-		case req.base == "":
-			return upper("", [][2]string{{"subschemaSubentry", schemaDN}})
-		case strings.EqualFold(req.base, schemaDN):
-			return upper(schemaDN, ppolicySchemaTypes())
-		}
-
 		attrs := user
 		if strings.EqualFold(req.base, policyDN) {
 			attrs = policy
 		}
 
-		if len(req.attributes) == 1 && req.attributes[0] == "1.1" {
-			name := strings.TrimSuffix(strings.TrimPrefix(req.filter, "(!("), "=*))")
-			for _, a := range attrs {
-				if strings.EqualFold(a[0], name) {
-					return nil // present: the probe for absence does not match
-				}
-			}
-
-			return []wireEntry{{dn: req.base}}
+		switch {
+		case req.base == "":
+			return upperCaseEntry("", [][2]string{{"subschemaSubentry", schemaDN}})
+		case strings.EqualFold(req.base, schemaDN):
+			return upperCaseEntry(schemaDN, ppolicySchemaTypes())
+		case len(req.attributes) == 1 && req.attributes[0] == "1.1":
+			return absenceProbe(req, attrs)
+		default:
+			return upperCaseEntry(req.base, attrs)
 		}
-
-		if strings.EqualFold(req.base, policyDN) {
-			return upper(policyDN, policy)
-		}
-
-		return upper(req.base, user)
 	}
+}
+
+// upperCaseEntry is the entry dn with every attribute name in upper case.
+func upperCaseEntry(dn string, attrs [][2]string) []wireEntry {
+	out := make([][2]string, 0, len(attrs))
+	for _, a := range attrs {
+		out = append(out, [2]string{strings.ToUpper(a[0]), a[1]})
+	}
+
+	return []wireEntry{{dn: dn, attrs: out}}
+}
+
+// absenceProbe answers a base search with the filter (!(attr=*)): the entry
+// matches when it has no such attribute.
+func absenceProbe(req wireSearch, attrs [][2]string) []wireEntry {
+	name := strings.TrimSuffix(strings.TrimPrefix(req.filter, "(!("), "=*))")
+	for _, a := range attrs {
+		if strings.EqualFold(a[0], name) {
+			return nil
+		}
+	}
+
+	return []wireEntry{{dn: req.base}}
 }
