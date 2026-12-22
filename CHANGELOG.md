@@ -9,6 +9,161 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [v1.10.0] - 2026-12-22
+
+### Security
+
+- **The binaries and the container image are built with Go 1.27.5 and golang.org/x/net 0.65.0**
+  ([#781](https://github.com/lufox-digital/ldap-manager/pull/781),
+  [#806](https://github.com/lufox-digital/ldap-manager/pull/806)). govulncheck reported six vulnerabilities for the code
+  with the versions of v1.9.1: GO-2026-7037 (CVE-2026-97048), GO-2026-7038 (CVE-2026-97050), GO-2026-7039
+  (CVE-2026-97049), GO-2026-7049 (CVE-2026-97053), GO-2026-7051 (CVE-2026-97044) and GO-2026-7052 (CVE-2026-97047). Five
+  of them allow excessive CPU or memory use, GO-2026-7049 concerns HTTP clients behind an HTTPS proxy.
+- **More users can pass the admin check: a user whom the `LDAP_ADMIN_GROUP` group lists in its own `member` attribute is
+  an admin now** ([#783](https://github.com/lufox-digital/ldap-manager/pull/783)). Before, only the user's `memberOf`
+  counted, so on an OpenLDAP server without the memberof overlay no member of the group could open the password-expiry
+  overview. The roster still reads with the admin's own bind. Check the member list of that group before the upgrade.
+- **A session whose password the directory rejected cannot bind again when the session store fails to delete it**
+  ([#815](https://github.com/lufox-digital/ldap-manager/pull/815)). The application notes the rejection and refuses
+  every later request of that session until the server restarts.
+
+### Added
+
+- **A read-only directory browser** at `/directory` ([#820](https://github.com/lufox-digital/ldap-manager/pull/820),
+  requested in [#753](https://github.com/lufox-digital/ldap-manager/issues/753) by
+  [@NoJokeFNA](https://github.com/NoJokeFNA)). It shows the tree below `LDAP_BASE_DN` and every attribute of the chosen
+  entry that the signed-in user's own bind may read, operational attributes included. Password, LAPS, BitLocker and
+  other secret attributes never show their value. Every signed-in user sees the page, and there is no setting that turns
+  it off. It can search below an entry ([#821](https://github.com/lufox-digital/ldap-manager/pull/821)), save up to 25
+  searches per user in the file of the pinned items ([#822](https://github.com/lufox-digital/ldap-manager/pull/822)),
+  copy the DN and text values ([#823](https://github.com/lufox-digital/ldap-manager/pull/823)) and sort and filter the
+  attributes ([#825](https://github.com/lufox-digital/ldap-manager/pull/825)). It was tested against OpenLDAP, not
+  against Active Directory. See the [directory browser guide](docs/user-guide/directory-browser.md).
+- **Navigation entries and attribute labels from a YAML file**, named by `LDAP_DIRECTORY_VIEWS_FILE` or
+  `--directory-views-file` ([#824](https://github.com/lufox-digital/ldap-manager/pull/824),
+  [#825](https://github.com/lufox-digital/ldap-manager/pull/825)). Each entry opens a table of up to 200 entries that
+  match an LDAP filter below a base DN. The file is read at startup, and an invalid file stops the start with a message
+  that names the entry and the field.
+- **Export of the users, groups and computers lists as CSV, JSON or LDIF**, for the filtered list or for selected rows,
+  with a choice of columns ([#811](https://github.com/lufox-digital/ldap-manager/pull/811),
+  [#812](https://github.com/lufox-digital/ldap-manager/pull/812),
+  [#813](https://github.com/lufox-digital/ldap-manager/pull/813), requested in
+  [#755](https://github.com/lufox-digital/ldap-manager/issues/755) by [@NoJokeFNA](https://github.com/NoJokeFNA)). An
+  export holds only what the signed-in user may read. The export is on by default: `DISABLE_EXPORT=true` turns it off,
+  and `EXPORT_MAX_ENTRIES` refuses exports of more entries. Each export writes a log line without entry values; it needs
+  the log level `info` (the default) or lower.
+- **An "Account security" section on the user page** ([#815](https://github.com/lufox-digital/ldap-manager/pull/815),
+  [#835](https://github.com/lufox-digital/ldap-manager/pull/835), requested in
+  [#756](https://github.com/lufox-digital/ldap-manager/issues/756) by [@NoJokeFNA](https://github.com/NoJokeFNA)): lock
+  state, failed sign-ins, last password change, required password change and password expiry, read live with the
+  signed-in user's own bind. It supports Active Directory and OpenLDAP with the ppolicy overlay; a value that cannot be
+  read shows "Unknown". See the [account security guide](docs/user-guide/account-security.md).
+- **Unlocking a locked account from the user page** ([#817](https://github.com/lufox-digital/ldap-manager/pull/817),
+  [#835](https://github.com/lufox-digital/ldap-manager/pull/835), requested in
+  [#756](https://github.com/lufox-digital/ldap-manager/issues/756) by [@NoJokeFNA](https://github.com/NoJokeFNA)). The
+  unlock runs with the signed-in user's own bind and never with the service account, so the directory decides who may do
+  it. `LDAP_UNLOCK_GROUP` or `--unlock-group` limits it to the members of a group; it needs the service account
+  (`LDAP_READONLY_USER`), and without one every unlock is refused while the group is set. Only an administrator can
+  unlock a privileged account: one with `adminCount=1` on Active Directory, or a member of `LDAP_ADMIN_GROUP`. On
+  OpenLDAP this protection needs `LDAP_ADMIN_GROUP`. On Active Directory it misses an `adminCount` that the signed-in
+  user may not read; the [account security guide](docs/user-guide/account-security.md#unlocking-a-locked-account)
+  describes this limit. Every request is logged with `event=account_unlock`; successful unlocks need the log level
+  `info` (the default) or lower. Read-only mode turns the unlock off.
+- **Comparison of two users** at `/compare`: attributes and direct group memberships side by side, with a switch that
+  shows only the differences ([#814](https://github.com/lufox-digital/ldap-manager/pull/814), requested in
+  [#754](https://github.com/lufox-digital/ldap-manager/issues/754) by [@NoJokeFNA](https://github.com/NoJokeFNA)).
+- **Global read-only mode**: `LDAP_READ_ONLY_MODE=true` or `--read-only-mode` hides the write controls and answers every
+  LDAP write route with 403, whatever the user may write in the directory
+  ([#773](https://github.com/lufox-digital/ldap-manager/pull/773) by [@NoJokeFNA](https://github.com/NoJokeFNA),
+  [#751](https://github.com/lufox-digital/ldap-manager/issues/751)). The default is `false`.
+- **All group memberships on the user page**: the list expands beyond the first 20 groups and can be filtered by name
+  ([#763](https://github.com/lufox-digital/ldap-manager/pull/763) by [@NoJokeFNA](https://github.com/NoJokeFNA),
+  [#752](https://github.com/lufox-digital/ldap-manager/issues/752)).
+- **`UI_BRAND=lufox` or `--ui-brand lufox`** switches the web UI to the Lufox colours, fonts, logo and legal footer
+  ([#779](https://github.com/lufox-digital/ldap-manager/pull/779)). The default look stays.
+
+### Changed
+
+- **The container image is `ghcr.io/lufox-digital/ldap-manager`.** The documentation of v1.9.1 named
+  `ghcr.io/netresearch/ldap-manager`, which gets no new versions: its `latest` is 1.9.0, without the security fix of
+  v1.9.1 ([GHSA-7g54-p9f7-pr2c](https://github.com/lufox-digital/ldap-manager/security/advisories/GHSA-7g54-p9f7-pr2c)).
+  Change the image name in your deployment. The documentation names the new image now
+  ([#778](https://github.com/lufox-digital/ldap-manager/pull/778)).
+- **The user, group and computer lists are read page by page, 1,000 entries per page**
+  ([#808](https://github.com/lufox-digital/ldap-manager/pull/808),
+  [#837](https://github.com/lufox-digital/ldap-manager/pull/837)). An Active Directory base DN with more than
+  `MaxPageSize` (default 1,000) users, groups or computers works now; before, every page behind the sign-in answered
+  503. OpenLDAP still limits the total of a paged search, and it refuses the search when `size.pr` is below 1000. See
+  [Directory Size Limits](docs/user-guide/configuration.md#directory-size-limits), written in
+  [#804](https://github.com/lufox-digital/ldap-manager/pull/804).
+- **simple-ldap-go v1.18.1 → v1.22.2** ([#808](https://github.com/lufox-digital/ldap-manager/pull/808),
+  [#815](https://github.com/lufox-digital/ldap-manager/pull/815),
+  [#835](https://github.com/lufox-digital/ldap-manager/pull/835)). Active Directory groups with more than 1,500 members
+  and entries in more than 1,500 groups have complete lists now; before, these lists were empty. If reading such a list
+  fails, the pages behind the sign-in answer 503.
+- **Bulk disable is offered only on Active Directory.** On other directories the action is gone from the selection bar,
+  and a direct request answers 403 instead of 501 ([#802](https://github.com/lufox-digital/ldap-manager/pull/802)).
+- **Most errors of a page view are pages of the application** with a link home, instead of plain text
+  ([#776](https://github.com/lufox-digital/ldap-manager/pull/776)). A write that read-only mode refuses still answers
+  plain text. A server error shows a reference that the log line carries as `request_id`. A request body over 4 KiB gets
+  a 413 page too ([#787](https://github.com/lufox-digital/ldap-manager/pull/787)).
+- The "locked" and "must change password" badges on the user page follow the live state of the account security section
+  ([#815](https://github.com/lufox-digital/ldap-manager/pull/815)). The "locked" badge no longer stays after an Active
+  Directory lockout has ended.
+- Dependencies: `go.etcd.io/bbolt` 1.5.1 and `gofiber/storage/bbolt/v2` 2.2.9
+  ([#819](https://github.com/lufox-digital/ldap-manager/pull/819)); `go.yaml.in/yaml/v3` is a direct dependency now
+  ([#824](https://github.com/lufox-digital/ldap-manager/pull/824)).
+- **Development environment:** the dev directory uses `dc=example,dc=local` and new volumes, so `docker compose
+  --profile dev up` starts with fresh seed data ([#778](https://github.com/lufox-digital/ldap-manager/pull/778)). It
+  lifts OpenLDAP's limit of 500 entries ([#804](https://github.com/lufox-digital/ldap-manager/pull/804)).
+
+### Fixed
+
+- **Accessibility of the web UI** ([#775](https://github.com/lufox-digital/ldap-manager/pull/775)): visible focus
+  outlines and control borders, focus handling in the drawer and the command palette, names and roles for screen
+  readers, headings on detail pages, last-logon markers that differ by shape, and no sideways scrolling at 320 and 375
+  px.
+- **The login form says what is wrong and keeps the username** after a failed sign-in or an empty field
+  ([#776](https://github.com/lufox-digital/ldap-manager/pull/776)). Lists, tables and the graph have corrected labels,
+  and a graph of more than 40 nodes shows names on hover or focus only.
+- **Groups and graph on OpenLDAP without the memberof overlay**: the graph and the computer page show the groups whose
+  member list names the entry ([#800](https://github.com/lufox-digital/ldap-manager/pull/800),
+  [#788](https://github.com/lufox-digital/ldap-manager/issues/788)), and a group page lists its parent groups
+  ([#784](https://github.com/lufox-digital/ldap-manager/pull/784)).
+- **Removing a parent group keeps the current group on screen**, and an add form with an unknown name sends no request
+  ([#784](https://github.com/lufox-digital/ldap-manager/pull/784)).
+- **A page no longer shows duplicated or blank members** when another request removes a member, user, group or computer
+  at the same moment ([#793](https://github.com/lufox-digital/ldap-manager/pull/793),
+  [#792](https://github.com/lufox-digital/ldap-manager/issues/792)).
+- The selection bar fits narrow screens and no longer covers the last rows
+  ([#803](https://github.com/lufox-digital/ldap-manager/pull/803)). Disabled rows stay legible, and the web manifest
+  icons load ([#786](https://github.com/lufox-digital/ldap-manager/pull/786)). Dashboard cards have equal heights, and
+  table headers align with their columns ([#810](https://github.com/lufox-digital/ldap-manager/pull/810), reported in
+  [#750](https://github.com/lufox-digital/ldap-manager/issues/750) by [@NoJokeFNA](https://github.com/NoJokeFNA)).
+
+### Internal
+
+- Refactorings and test clean-up without a change in behaviour
+  ([#789](https://github.com/lufox-digital/ldap-manager/pull/789),
+  [#790](https://github.com/lufox-digital/ldap-manager/pull/790),
+  [#791](https://github.com/lufox-digital/ldap-manager/pull/791),
+  [#794](https://github.com/lufox-digital/ldap-manager/pull/794),
+  [#795](https://github.com/lufox-digital/ldap-manager/pull/795),
+  [#797](https://github.com/lufox-digital/ldap-manager/pull/797),
+  [#799](https://github.com/lufox-digital/ldap-manager/pull/799),
+  [#801](https://github.com/lufox-digital/ldap-manager/pull/801)), new README screenshots
+  ([#785](https://github.com/lufox-digital/ldap-manager/pull/785),
+  [#798](https://github.com/lufox-digital/ldap-manager/pull/798)), and updates of development tools
+  ([#777](https://github.com/lufox-digital/ldap-manager/pull/777),
+  [#805](https://github.com/lufox-digital/ldap-manager/pull/805),
+  [#806](https://github.com/lufox-digital/ldap-manager/pull/806),
+  [#807](https://github.com/lufox-digital/ldap-manager/pull/807),
+  [#818](https://github.com/lufox-digital/ldap-manager/pull/818),
+  [#833](https://github.com/lufox-digital/ldap-manager/pull/833),
+  [#834](https://github.com/lufox-digital/ldap-manager/pull/834)).
+
+---
+
 ## [v1.9.1] - 2026-12-09
 
 ### Security
