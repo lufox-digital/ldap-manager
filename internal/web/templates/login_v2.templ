@@ -77,6 +77,10 @@ templ LoginV2(flashes []Flash, version, csrfToken, username string) {
 
 				<button type="submit">Sign in</button>
 
+				if guestBrowsing(ctx) {
+					<p class="login-card__guest"><a href="/guest">Browse anonymously</a></p>
+				}
+
 				<footer class="app-footer">
 					<p>
 						Powered by

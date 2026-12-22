@@ -58,6 +58,14 @@ const scopeHiddenACL = "olcAccess: to dn.exact=\"" + scopeHiddenDN + "\"\n" +
 func startScopeDirectory(t *testing.T) *ldapIntegrationEnv {
 	t.Helper()
 
+	return startScopeDirectoryWith(t, scopeHiddenACL)
+}
+
+// startScopeDirectoryWith is startScopeDirectory with other access rules in
+// front of the image's own.
+func startScopeDirectoryWith(t *testing.T, acl string) *ldapIntegrationEnv {
+	t.Helper()
+
 	ctx := context.Background()
 	req := testcontainers.ContainerRequest{
 		Image:        integration.OpenLDAPImage,
@@ -67,12 +75,13 @@ func startScopeDirectory(t *testing.T) *ldapIntegrationEnv {
 			"OPENLDAP_BOOTSTRAP_ORGANIZATION":                  "Scope Test",
 			"OPENLDAP_BOOTSTRAP_SUFFIX":                        scopeBaseDN,
 			"OPENLDAP_BOOTSTRAP_DATA_ROOT_PASSWORD_HASHED":     scopeAdminPass,
+			"OPENLDAP_BOOTSTRAP_CONFIG_ROOT_PASSWORD_HASHED":   scopeAdminPass,
 			"OPENLDAP_BOOTSTRAP_DATA_READONLY":                 "true",
 			"OPENLDAP_BOOTSTRAP_DATA_READONLY_DN":              scopeReaderDN,
 			"OPENLDAP_BOOTSTRAP_DATA_READONLY_PASSWORD_HASHED": scopeReaderPass,
 		},
 		Files: []testcontainers.ContainerFile{{
-			Reader:            strings.NewReader(scopeHiddenACL),
+			Reader:            strings.NewReader(acl),
 			ContainerFilePath: "/container/services/openldap-bootstrap/assets/ldif/config/custom/63-hidden-entry-acl.ldif",
 			FileMode:          0o644,
 		}},

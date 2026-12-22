@@ -62,6 +62,9 @@ type App struct {
 	unlockGroupDN string
 	// loginAccess restricts who may use the application; nil restricts nothing.
 	loginAccess *loginAccess
+	// guests is the directory for visitors without a sign-in; nil means that
+	// anonymous browsing is off.
+	guests *guestDirectory
 	// unlockClient overrides the signed-in user's own client for an unlock.
 	// Nil in production; tests inject a fake.
 	unlockClient unlockClient
@@ -295,6 +298,11 @@ func NewApp(opts *options.Opts) (*App, error) {
 		ldapOpts = append(ldapOpts, ldap.WithTLS(tlsConfig))
 	}
 
+	guests, err := newGuests(opts)
+	if err != nil {
+		return nil, err
+	}
+
 	// Create readonly LDAP client only when service account is configured
 	var ldapReadonly *ldap.LDAP
 	var ldapCache *ldap_cache.Manager
@@ -381,6 +389,7 @@ func NewApp(opts *options.Opts) (*App, error) {
 		adminGroupDN:    opts.AdminGroupDN,
 		unlockGroupDN:   opts.UnlockGroupDN,
 		loginAccess:     newLoginAccess(opts.AllowedUsers, opts.AllowedGroupDNs),
+		guests:          guests,
 		readOnlyMode:    opts.ReadOnlyMode,
 		exportDisabled:  opts.DisableExport,
 		exportMax:       opts.ExportMaxEntries,
@@ -403,6 +412,21 @@ func NewApp(opts *options.Opts) (*App, error) {
 	a.setupRoutes()
 
 	return a, nil
+}
+
+// newGuests builds the directory for visitors with the TLS settings of the
+// other LDAP connections, and nothing else of them.
+func newGuests(opts *options.Opts) (*guestDirectory, error) {
+	var tlsConfig *tls.Config
+
+	if opts.HasLDAPTLSSettings() {
+		var err error
+		if tlsConfig, err = opts.LDAPTLSConfig(); err != nil {
+			return nil, err
+		}
+	}
+
+	return newGuestDirectory(opts.LDAP.Server, tlsConfig, opts.Anonymous)
 }
 
 // setupMiddleware configures all middleware for the Fiber app
@@ -543,6 +567,9 @@ func (a *App) setupRoutes() {
 	f.Get("/health", a.healthHandler)
 	f.Get("/health/ready", a.readinessHandler)
 	f.Get("/health/live", a.livenessHandler)
+
+	// Pages without a sign-in, when the operator opened them.
+	a.registerGuestRoutes(f)
 
 	// Template cache stats endpoint for monitoring (authenticated)
 	f.Get("/debug/cache", a.RequireAuth(), a.cacheStatsHandler)

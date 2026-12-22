@@ -16,6 +16,19 @@ const (
 	allowedGroupsFlag = "allowed-groups"
 )
 
+// parseLoginRestriction parses both lists of the login restriction.
+func parseLoginRestriction(rawUsers, rawGroups string) (users, groupDNs []string, err error) {
+	if users, err = parseAllowedUsers(rawUsers); err != nil {
+		return nil, nil, err
+	}
+
+	if groupDNs, err = parseAllowedGroups(rawGroups); err != nil {
+		return nil, nil, err
+	}
+
+	return users, groupDNs, nil
+}
+
 // parseAllowedUsers splits a comma-separated list of usernames. An unset
 // (empty) value means no restriction by username. A value that is set but
 // names nobody, such as " , ", is refused: read as "no restriction" it would

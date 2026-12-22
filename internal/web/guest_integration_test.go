@@ -1,0 +1,247 @@
+//go:build integration
+
+package web
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	goldap "github.com/go-ldap/ldap/v3"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/netresearch/ldap-manager/internal/options"
+)
+
+const guestStaffDN = "ou=staff," + scopeBaseDN
+
+// guestACL opens a part of the directory to anonymous binds: below ou=staff
+// everything but mail, and not the entry secret-person. The entry below
+// ou=internal is readable too, but outside the base that the application opens.
+const guestACL = "olcAccess: to dn.exact=\"cn=secret-person," + guestStaffDN + "\"\n" +
+	"  by users read\n  by anonymous none\n" +
+	"olcAccess: to dn.subtree=\"" + guestStaffDN + "\" attrs=mail\n" +
+	"  by users read\n  by anonymous none\n" +
+	"olcAccess: to dn.subtree=\"" + guestStaffDN + "\" attrs=userPassword\n" +
+	"  by anonymous auth\n  by * none\n" +
+	"olcAccess: to dn.subtree=\"" + guestStaffDN + "\"\n  by * read\n" +
+	"olcAccess: to dn.subtree=\"ou=internal," + scopeBaseDN + "\"\n  by * read\n"
+
+func seedGuestDirectory(t *testing.T, env *ldapIntegrationEnv) {
+	t.Helper()
+
+	l := dialScope(t, env)
+	require.NoError(t, l.Bind("cn=admin,"+scopeBaseDN, scopeAdminPass))
+
+	for _, ou := range []string{"staff", "internal"} {
+		add := goldap.NewAddRequest("ou="+ou+","+scopeBaseDN, nil)
+		add.Attribute("objectClass", []string{"organizationalUnit", "top"})
+		add.Attribute("ou", []string{ou})
+		require.NoError(t, l.Add(add))
+	}
+
+	for dn, a := range map[string][2]string{
+		"cn=open-person," + guestStaffDN:                {"open-person", "4711"},
+		"uid=private-uid," + guestStaffDN:               {"uid-person", "4712"},
+		"cn=secret-person," + guestStaffDN:              {"secret-person", "4713"},
+		"cn=internal-person,ou=internal," + scopeBaseDN: {"internal-person", "4714"},
+	} {
+		add := goldap.NewAddRequest(dn, nil)
+		add.Attribute("objectClass", []string{"inetOrgPerson", "organizationalPerson", "person", "top"})
+		add.Attribute("cn", []string{a[0]})
+		add.Attribute("sn", []string{"surname-" + a[0]})
+		add.Attribute("telephoneNumber", []string{a[1]})
+		add.Attribute("mail", []string{a[0] + "@hidden.test"})
+		add.Attribute("description", []string{"not-opened"})
+
+		if strings.HasPrefix(dn, "uid=") {
+			add.Attribute("uid", []string{"private-uid"})
+		}
+
+		require.NoError(t, l.Add(add))
+	}
+}
+
+func guestGet(t *testing.T, app *App, path string, cookies ...*http.Cookie) (status int, body, location string) {
+	t.Helper()
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, http.NoBody)
+	for _, c := range cookies {
+		req.AddCookie(c)
+	}
+
+	resp, err := app.fiber.Test(req)
+	require.NoError(t, err)
+	raw, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+
+	return resp.StatusCode, string(raw), resp.Header.Get("Location")
+}
+
+// Issue #774: load the directory as users with broader rights, then read it
+// without a sign-in on every guest route.
+func TestIntegration_AnonymousBrowsing(t *testing.T) {
+	env := startScopeDirectoryWith(t, guestACL)
+	seedGuestDirectory(t, env)
+
+	opts := env.serviceAccountOpts()
+	opts.PinnedPath = "none"
+	opts.SessionDuration = time.Hour
+	opts.CookieSecure = false
+	opts.Anonymous = options.AnonymousBrowsing{
+		Enabled: true, BaseDN: guestStaffDN, Attributes: []string{"cn", "telephoneNumber", "mail"},
+	}
+
+	app, err := NewApp(opts)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = app.Shutdown(context.Background()) })
+
+	app.ldapCache.WarmupCache()
+
+	status, body, _ := guestGet(t, app, "/users", scopeSessionWith(t, app.sessionStore, scopeReaderDN, scopeReaderPass)...)
+	require.Equal(t, http.StatusOK, status)
+	require.Contains(t, body, "secret-person", "the signed-in user sees it, and it is in the caches")
+
+	// What no guest answer may hold: the hidden entry, hidden and not opened
+	// attributes, the entry outside the base, and any DN.
+	banned := []string{
+		"secret-person", "4713", "hidden.test", "not-opened", "surname-", "internal-person", "4714",
+		"private-uid", "ou=staff", "dc=scope", "viewer", "hidden-marker",
+	}
+	clean := func(t *testing.T, body string) {
+		t.Helper()
+
+		for _, text := range banned {
+			assert.NotContains(t, body, text)
+		}
+	}
+
+	status, list, _ := guestGet(t, app, "/guest")
+	require.Equal(t, http.StatusOK, status, list)
+	assert.Contains(t, list, "open-person")
+	assert.Contains(t, list, "uid-person")
+	assert.Contains(t, list, "4711")
+	clean(t, list)
+
+	links := regexp.MustCompile(`/guest/entry/[0-9a-f]{32}`).FindAllString(list, -1)
+	require.Len(t, links, 2)
+
+	for _, link := range links {
+		status, body, _ := guestGet(t, app, link)
+		require.Equal(t, http.StatusOK, status)
+		assert.Contains(t, body, "471")
+		clean(t, body)
+	}
+
+	t.Run("search does not confirm hidden values", func(t *testing.T) {
+		status, body, _ := guestGet(t, app, "/guest?q=4711")
+		require.Equal(t, http.StatusOK, status)
+		assert.Contains(t, body, "open-person")
+
+		for _, q := range []string{"secret", "4713", "hidden.test", "not-opened", "private", "internal", "surname"} {
+			_, body, _ := guestGet(t, app, "/api/guest.json?q="+url.QueryEscape(q))
+			assert.JSONEq(t, `{"total":0,"incomplete":false,"entries":[]}`, body, q)
+
+			_, body, _ = guestGet(t, app, "/guest?q="+url.QueryEscape(q))
+			assert.Contains(t, body, "No entries", q)
+		}
+	})
+
+	t.Run("JSON has the same scope", func(t *testing.T) {
+		status, body, _ := guestGet(t, app, "/api/guest.json")
+		require.Equal(t, http.StatusOK, status)
+		clean(t, body)
+
+		var answer struct {
+			Total   int
+			Entries []guestJSONEntry
+		}
+		require.NoError(t, json.Unmarshal([]byte(body), &answer))
+		assert.Equal(t, 2, answer.Total)
+		assert.Equal(t, map[string][]string{"cn": {"open-person"}, "telephoneNumber": {"4711"}}, answer.Entries[0].Attributes)
+	})
+
+	t.Run("direct addresses", func(t *testing.T) {
+		for _, name := range []string{"cn=secret-person," + guestStaffDN, "cn=open-person," + guestStaffDN, "x"} {
+			status, body, _ := guestGet(t, app, "/guest/entry/"+url.PathEscape(name))
+			assert.Equal(t, http.StatusNotFound, status)
+			assert.NotContains(t, body, "4711")
+		}
+	})
+
+	t.Run("every other route still needs a sign-in", func(t *testing.T) {
+		assertGuestRoutesOnly(t, app)
+	})
+
+	t.Run("the caches stay apart", func(t *testing.T) {
+		_, body, _ := guestGet(t, app, "/users", scopeSessionWith(t, app.sessionStore, scopeReaderDN, scopeReaderPass)...)
+		assert.Contains(t, body, "secret-person", "the guest reading changes nothing for a signed-in user")
+	})
+
+	t.Run("the sign-in page offers it, and signing in works", func(t *testing.T) {
+		_, body, _ := guestGet(t, app, "/login")
+		assert.Contains(t, body, `href="/guest"`)
+		assert.Contains(t, list, `href="/login"`)
+	})
+}
+
+// A directory that refuses the anonymous bind, refuses the search or shows
+// nothing makes browsing unavailable; no other account fills in.
+func TestIntegration_AnonymousBrowsing_Unavailable(t *testing.T) {
+	env := startScopeDirectoryWith(t, "olcAccess: to dn.subtree=\""+scopeBaseDN+"\"\n"+
+		"  by dn.exact=\""+scopeReaderDN+"\" read\n  by anonymous auth\n  by * none\n")
+
+	opts := env.serviceAccountOpts()
+	opts.PinnedPath = "none"
+	opts.SessionDuration = time.Hour
+	opts.Anonymous = options.AnonymousBrowsing{Enabled: true, BaseDN: scopeBaseDN, Attributes: []string{"cn"}}
+
+	app, err := NewApp(opts)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = app.Shutdown(context.Background()) })
+
+	app.ldapCache.WarmupCache()
+	require.NotEmpty(t, app.ldapCache.FindUsers(true), "the service account reads entries")
+
+	assertUnavailable := func(t *testing.T) {
+		t.Helper()
+
+		for _, path := range []string{"/guest", "/guest?q=viewer", "/guest/entry/x", "/api/guest.json"} {
+			status, body, _ := guestGet(t, app, path)
+			assert.Equal(t, http.StatusServiceUnavailable, status, path)
+			assert.Contains(t, body, guestUnavailableTitle, path)
+			assert.NotContains(t, body, scopeHiddenCN, path)
+		}
+	}
+
+	t.Run("entries hidden from anonymous", assertUnavailable)
+
+	t.Run("anonymous bind disabled", func(t *testing.T) {
+		cfg := dialScope(t, env)
+		require.NoError(t, cfg.Bind("cn=admin,cn=config", scopeAdminPass))
+
+		disallow := goldap.NewModifyRequest("cn=config", nil)
+		disallow.Add("olcDisallows", []string{"bind_anon"})
+		require.NoError(t, cfg.Modify(disallow))
+
+		app.guests.expires = time.Time{}
+		_, err := app.guests.load()
+		require.ErrorContains(t, err, "anonymous browsing: bind:")
+		assertUnavailable(t)
+	})
+
+	t.Run("directory unreachable", func(t *testing.T) {
+		app.guests.server = unreachableLDAPServer
+		app.guests.expires = time.Time{}
+		assertUnavailable(t)
+	})
+}

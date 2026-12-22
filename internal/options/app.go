@@ -46,6 +46,9 @@ type Opts struct {
 	AllowedUsers    []string
 	AllowedGroupDNs []string
 
+	// Anonymous configures the pages that need no sign-in.
+	Anonymous AnonymousBrowsing
+
 	PersistSessions bool
 	SessionPath     string
 	SessionDuration time.Duration
@@ -398,6 +401,11 @@ func Parse() (*Opts, error) {
 		return nil, err
 	}
 
+	anonymousFlags, err := registerAnonymousFlags()
+	if err != nil {
+		return nil, err
+	}
+
 	persistSessions, err := envBoolOrDefault("PERSIST_SESSIONS", false)
 	if err != nil {
 		return nil, err
@@ -577,11 +585,12 @@ func Parse() (*Opts, error) {
 		return nil, err
 	}
 
-	allowedUsers, err := parseAllowedUsers(*fAllowedUsers)
+	allowedUsers, allowedGroups, err := parseLoginRestriction(*fAllowedUsers, *fAllowedGroups)
 	if err != nil {
 		return nil, err
 	}
-	allowedGroups, err := parseAllowedGroups(*fAllowedGroups)
+
+	anonymous, err := anonymousFlags.scope(*fBaseDN, len(allowedUsers)+len(allowedGroups) > 0)
 	if err != nil {
 		return nil, err
 	}
@@ -640,6 +649,7 @@ func Parse() (*Opts, error) {
 		UnlockGroupDN:    *fUnlockGroup,
 		AllowedUsers:     allowedUsers,
 		AllowedGroupDNs:  allowedGroups,
+		Anonymous:        anonymous,
 
 		PersistSessions: *fPersistSessions,
 		SessionPath:     *fSessionPath,

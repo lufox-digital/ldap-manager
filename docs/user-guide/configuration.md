@@ -108,6 +108,41 @@ rate limiter. A sign-in whose permission could not be checked says so and is not
 
 Whoever can change the members of a listed group, or the username of an entry, decides who may sign in.
 
+### Anonymous browsing
+
+An operator can open a part of the directory to visitors who do not sign in, for example a staff directory with names,
+departments and extensions. It is off by default. Three options turn it on, and none of them has a default scope:
+
+```bash
+LDAP_ANONYMOUS_BROWSING=true
+# Only entries at or below this DN; it must lie at or below LDAP_BASE_DN
+LDAP_ANONYMOUS_BASE_DN='ou=Staff,dc=example,dc=com'
+# Only these attributes, in the order of the columns; no wildcards
+LDAP_ANONYMOUS_ATTRIBUTES='cn,department,telephoneNumber'
+```
+
+The flags are `--anonymous-browsing`, `--anonymous-base-dn` and `--anonymous-attributes`. The sign-in page then offers
+**Browse anonymously**. Visitors get the list with a search (`/guest`), a page per entry (`/guest/entry/<id>`) and the
+list as JSON (`/api/guest.json`). Every other page, all changes, pins and the administration still need a sign-in.
+
+- **Own connection.** LDAP Manager reads this part with an anonymous LDAP bind, without a name and a password. The access
+  rules of the directory apply on top of the two lists. It never uses the service account or a signed-in user's data
+  for it, and keeps the result in a cache of its own, for 30 seconds.
+- **Unavailable.** When the directory refuses the anonymous bind or the search, or shows no entry, the pages say that
+  anonymous browsing is unavailable (HTTP 503). The log names the cause. Active Directory refuses anonymous searches
+  unless they are enabled in the forest.
+- **No DNs.** A DN spells out attribute values, so the pages show none and name an entry by a random-looking id. The id
+  changes when LDAP Manager restarts, so a bookmark of an entry does not outlive a restart. The first column holds the
+  name of the entry: its value of the first listed attribute, or of the next one that it has. The value of an attribute
+  such as `member` or `manager` is a DN, and visitors see it when you list that attribute.
+- **Search** looks only at the values that visitors may see.
+- **Secrets.** An attribute that holds a password or a key stops the start.
+- **Limits.** One reading keeps at most 10,000 entries, a list shows the first 200 matches, and a size limit of the
+  directory for anonymous binds can cut the list. The page says so in each case.
+- **Beside a sign-in restriction.** With `LDAP_ALLOWED_USERS` or `LDAP_ALLOWED_GROUPS`, anonymous browsing would show
+  directory data to people whom the restriction keeps out. The start stops unless
+  `LDAP_ANONYMOUS_WITH_LOGIN_RESTRICTION=true` (`--anonymous-with-login-restriction`) permits both.
+
 ### Unlocking accounts
 
 A locked account can be unlocked from the "Account security" section of the user page, outside read-only mode. The

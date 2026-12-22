@@ -164,6 +164,9 @@ the full list.
 | `LOG_LEVEL`              | `--log-level`          | `info`                              | Log level (trace, debug, info, warn, error)                |
 | `UI_BRAND`               | `--ui-brand`           | `default`                           | Look of the web UI: `default` or `lufox` (see below)       |
 
+`LDAP_ANONYMOUS_BROWSING` and its scope let visitors browse a part of the directory without a sign-in; it is off by
+default. See [Anonymous browsing](docs/user-guide/configuration.md#anonymous-browsing).
+
 The `LDAP_TLS_*` options apply to `ldaps://` connections; see
 [SSL/TLS for LDAPS](docs/user-guide/configuration.md#ssltls-for-ldaps).
 
