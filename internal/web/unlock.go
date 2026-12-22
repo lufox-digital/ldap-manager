@@ -349,9 +349,9 @@ func (a *App) unlockGroupAllows(actor string) (allowed, checked bool) {
 		return true, true
 	}
 
-	// The actor's own memberOf counts, as in the admin check: the group's
-	// cached list is read from "member" alone and misses a groupOfUniqueNames
-	// and the ranges of a large Active Directory group.
+	// The actor's own memberOf counts, as in the admin check: the cache holds
+	// no group that is only a groupOfUniqueNames, and a group's cached list is
+	// read from "member" alone.
 	if a.ldapCache != nil {
 		if user, err := a.ldapCache.FindUserByDN(actor); err == nil && user != nil && user.IsMemberOf(a.unlockGroupDN) {
 			return true, true
@@ -462,10 +462,10 @@ const hiddenPrivilegeText = "Your account cannot read whether this account is pr
 // the member counts as listed when a value names it (compared here, DN
 // normalised and case-insensitive, without the optional #bitstring of a
 // uniqueMember) or when the server says so to a search for the member on the
-// entry. Values that are visible are no proof that the list is whole: Active
-// Directory answers a long list in ranges, and the comparison here can differ
-// from the server's distinguishedNameMatch. A value-level access rule that hides
-// single values is not detected: the filter then finds nothing either.
+// entry, because the comparison here can differ from the server's
+// distinguishedNameMatch. A list that Active Directory answers in ranges is read
+// completely, and a failed range read is an error. A value-level access rule that
+// hides single values is not detected: the filter then finds nothing either.
 //
 // readable is false when the bind cannot tell: the entry is not visible,
 // access is denied, the entry comes back without either attribute (which is how

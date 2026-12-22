@@ -59,7 +59,8 @@ its only action. This setting works with either service-account configuration.
 A locked account can be unlocked from the "Account security" section of the user page, outside read-only mode. The
 unlock runs with the signed-in user's own directory sign-in, so the directory decides who may do it. Set
 `LDAP_UNLOCK_GROUP` (`--unlock-group`) to a group DN to narrow this to the members of that group. It is separate from
-`LDAP_ADMIN_GROUP`. If it is set and the membership cannot be checked, the unlock is refused. The default is empty. See
+`LDAP_ADMIN_GROUP` and needs the service account (`LDAP_READONLY_USER`): without one, every unlock is refused while the
+group is set. If the membership cannot be checked, the unlock is refused too. The default is empty. See
 [Account security](account-security.md#unlocking-a-locked-account) for the rights, the privileged-account rule and the
 log line.
 

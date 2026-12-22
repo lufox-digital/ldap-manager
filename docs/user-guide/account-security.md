@@ -61,8 +61,12 @@ Three checks of the application come before the directory:
 - `LDAP_UNLOCK_GROUP` (`--unlock-group`, optional): the DN of a group. If it is set, only its members may unlock.
   This is separate from `LDAP_ADMIN_GROUP`, which also opens the password expiry overview. A user is a member
   when the user's own `memberOf` names the group, or when the group's `member` list in the service account's cache
-  lists the user (the same two records as the admin check). The cached list is read from `member` alone, so a group
-  of `groupOfUniqueNames` or one whose members Active Directory returns in ranges shows no members there. If the
+  lists the user (the same two records as the admin check). The cache holds groups of the classes `group` and
+  `groupOfNames` and reads their `member` values, so a group that is only a `groupOfUniqueNames` is not in it. A member
+  list that Active Directory returns in ranges (more than 1,500 members by default) is read completely. If reading a
+  range fails, the whole refresh of the groups fails and the cache keeps the groups of the last successful refresh:
+  until a refresh succeeds, the cached list still names a member removed outside LDAP Manager and misses one added
+  there. If no refresh has succeeded since the start, the group is not in the cache. If the
   group is set and neither record names the user, but the group has no readable `member` list (no service account,
   the group is not in the cache, for example because the DN is mistyped, or its list is empty), the membership cannot be
   told, and the unlock is refused with the reason "cannot be checked right now". Set `memberOf` (the memberof overlay
@@ -86,8 +90,9 @@ Three checks of the application come before the directory:
   neither `memberOf` nor `adminCount` of the target comes back. Administrators are not affected. The cost: the
   sign-in of a helpdesk user needs read access to the admin group entry and to its `member` (or `uniqueMember`)
   values: the application reads them and compares the DNs itself (a `uniqueMember` without its `#...` suffix),
-  and, when no value names the target, also asks the directory whether the group lists it, because visible values may
-  be only part of the list (Active Directory ranges) and the comparison can differ from the directory's. The target
+  and, when no value names the target, also asks the directory whether the group lists it, because the comparison
+  can differ from the directory's. A member list that Active Directory returns in ranges is read completely; if that
+  read fails, the unlock is refused with `refused_target_not_readable`. The target
   counts as listed if either says so; if the directory's answer fails or is refused, the group is not readable. A group
   whose member list comes back without either attribute counts as not readable, so an empty admin group must be
   readable as such (a group of `groupOfNames` always lists a member), and

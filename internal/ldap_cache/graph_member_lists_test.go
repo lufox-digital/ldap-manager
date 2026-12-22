@@ -196,9 +196,8 @@ func TestBuildGraph_BothSources_NoDuplicateEdges(t *testing.T) {
 	})
 }
 
-// Active Directory returns the member list of a group above its MaxValRange
-// limit only in ranged parts, which leave Members empty; memberOf still
-// names the group, so the graph keeps it.
+// A member list that the reading bind may not read leaves Members empty;
+// memberOf still names the group, so the graph keeps it.
 func TestBuildGraph_MemberOfOnlyGroupKept(t *testing.T) {
 	const bigDN = "cn=everyone,ou=Groups,dc=example,dc=local"
 
