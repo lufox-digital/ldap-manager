@@ -427,8 +427,8 @@ github.com/nakabonne/nestif v0.3.1 h1:wm28nZjhQY5HyYPx+weN3Q65k6ilSBxDb8v5S81B81
 github.com/nakabonne/nestif v0.3.1/go.mod h1:9EtoZochLn5iUprVDmDjqGKPofoUEBL8U4Ngq6aY7OE=
 github.com/natefinch/atomic v1.0.1 h1:ZPYKxkqQOx3KZ+RsbnP/YsgvxWQPGxjC0oBt2AhwV0A=
 github.com/natefinch/atomic v1.0.1/go.mod h1:N/D/ELrljoqDyT3rZrsUmtsuzvHkeB/wWjHV22AZRbM=
-github.com/netresearch/simple-ldap-go v1.22.1 h1:st8vgsUmSZqfzkOwR5myzePUwC4HeeBaGUu4RMa6hdw=
-github.com/netresearch/simple-ldap-go v1.22.1/go.mod h1:4+R1SEgXhDEmX3hqyCpnoTPcBf7pElPzkglLavVNDH8=
+github.com/netresearch/simple-ldap-go v1.22.2 h1:LlCbia8PhlJH0cb/QkjUt6S7EZYdKWS5LxP7kP/VbwE=
+github.com/netresearch/simple-ldap-go v1.22.2/go.mod h1:4+R1SEgXhDEmX3hqyCpnoTPcBf7pElPzkglLavVNDH8=
 github.com/nishanths/exhaustive v0.18.0 h1:zyga7vqseL+FVlKE7hwgYmNyinWjz5YvW2oq8YqZzMI=
 github.com/nishanths/exhaustive v0.18.0/go.mod h1:0UGBLQsDSOLT/0KWxVXwcyFSuj5lQdJkwV/6iU1zHf0=
 github.com/nishanths/predeclared v0.4.0 h1:NZn9MaHqi7Pda8q/8yWS+XXiZ/kCqpLfVhgW0Mq7+V8=

@@ -1648,31 +1648,26 @@ func TestUnlock_OneLimitForTheReadsAndTheWrite(t *testing.T) {
 	}
 }
 
-// The library refuses a DN that its own check rejects, such as one with an
-// empty component, although go-ldap parses it. No form is offered for it.
-func TestAccountSecurityFragment_NoUnlockFormForADNTheLibraryRefuses(t *testing.T) {
-	const awkward = "cn=Smith\\,,ou=people,dc=test,dc=local"
+// A DN whose RDN value ends in an escaped comma (RFC 4514, section 2.4) is a
+// valid name: the real client reads its lock, and the form is offered.
+func TestAccountSecurityFragment_EscapedCommaDNShowsItsLockAndTheForm(t *testing.T) {
+	const escaped = "cn=Smith\\,,ou=people,dc=test,dc=local"
 
-	require.NoError(t, validateEntryDN(awkward), "the DN passes the application's own check")
+	require.NoError(t, validateEntryDN(escaped), "the DN passes the application's own check")
 
-	_, err := ldap.ValidateDN(awkward)
-	require.Error(t, err, "and not the library's")
+	dir := newWireDirectory(t, upperCaseDirectory([][2]string{
+		{"msDS-User-Account-Control-Computed", "16"},
+		{"lockoutTime", fileTime(time.Now().Add(-time.Minute))},
+	}, "", nil))
 
-	u := lockedAlice()
-	u.put(awkward, map[string][]string{
-		"msDS-User-Account-Control-Computed": {"16"},
-		"lockoutTime":                        {fileTime(time.Now().Add(-time.Minute))},
-		"badPwdCount":                        {"4"},
-		"pwdLastSet":                         {fileTime(time.Now().Add(-72 * time.Hour))},
-	})
-	app, cookies := unlockApp(t, false, u)
+	app, cookies := securityApp(t, false, nil)
+	app.securityClient = nil
+	app.ldapConfig.Server = dir.url()
 
-	// The library refuses the DN (ErrInvalidDN), so the lock state cannot be
-	// read for it.
-	_, body := getBody(t, app, "/account-security/"+url.PathEscape(awkward), cookies, htmxHeader)
-	has(t, body, "cannot use the name of this account")
-	lacks(t, body, "data-unlock-form")
-
-	_, body = getBody(t, app, sectionPath, cookies, htmxHeader)
-	has(t, body, "data-unlock-form", "a DN the library accepts keeps its form")
+	status, body := getBody(t, app, "/account-security/"+url.PathEscape(escaped), cookies, htmxHeader)
+	require.Equal(t, http.StatusOK, status)
+	has(t, body, "drawer__badge--danger")
+	has(t, body, "Locked since")
+	has(t, body, "data-unlock-form")
+	lacks(t, body, "cannot use the name of this account")
 }

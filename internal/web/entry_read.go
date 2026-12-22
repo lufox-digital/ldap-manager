@@ -29,8 +29,7 @@ type entrySearcher interface {
 }
 
 // validateEntryDN refuses an empty, oversized or control-character DN and one
-// that does not parse. ldap.ValidateDN would also refuse a valid DN such as
-// "cn=Smith\,,ou=people" (an escaped comma before the separator).
+// that does not parse.
 func validateEntryDN(dn string) error {
 	if dn == "" || len(dn) > ldap.MaxDNLength {
 		return errors.New("DN is empty or too long")

@@ -136,9 +136,9 @@ The signed-in user needs these rights in the directory, in addition to reading t
   `refused_read_only` or `refused_session` (no session; `actor` is then empty), and `target` is the DN the form
   sent. A directory refusal adds its numeric result code as `ldap_result`. The line never holds a password, an
   attribute value or the text of an error.
-- The form is not offered for an account whose DN the unlock library rejects (for example one with an empty component such
-  as `cn=Smith\,,ou=people`), and a request for such an account is answered with `refused_invalid_dn` and a readable
-  text instead of a bare failure.
+- The form is not offered for an account whose DN the unlock library rejects, and a request for such an account is
+  answered with `refused_invalid_dn` and a readable text instead of a bare failure. A DN whose value ends in an escaped
+  comma, such as `cn=Smith\,,ou=people`, is valid and gets the form.
 - The request is a POST with the CSRF token, needs a signed-in session, and is refused with 403 in read-only mode.
 - An unlock that gets no answer within 10 seconds, or whose connection fails after it was sent, may still have been
   applied. The page then says "Outcome unknown." and shows the state read afterwards. Only an answer of the directory
