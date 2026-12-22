@@ -126,9 +126,9 @@ func humaniseLDAPError(err error) string {
 
 	switch {
 	case errors.Is(err, errMembershipCycle):
-		return "Not added: the group would become a member of itself, directly or through other groups."
+		return membershipCycleText
 	case errors.Is(err, errMembershipUnchecked):
-		return "Not added: the group hierarchy could not be read, so a membership cycle cannot be ruled out."
+		return membershipUncheckedText
 	case strings.Contains(msg, "Insufficient Access Rights"),
 		strings.Contains(msg, "Code 50"):
 		return "The signed-in account does not have permission to make this change on the directory."

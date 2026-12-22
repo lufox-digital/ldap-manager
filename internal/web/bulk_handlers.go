@@ -13,6 +13,7 @@
 package web
 
 import (
+	"errors"
 	"fmt"
 	"net/url"
 	"strings"
@@ -227,13 +228,13 @@ func (a *App) bulkAddToGroup(c fiber.Ctx) error {
 
 	writer := a.newMembershipWriter(client)
 
-	var refusal error
+	var refused error
 
 	added := 0
 	for _, userDN := range targets {
 		if err := writer.add(c.Context(), userDN, groupDN); err != nil {
 			if isMembershipRefusal(err) {
-				refusal = err
+				refused = errors.Join(refused, err)
 			}
 
 			log.Warn().Err(err).Str("user", userDN).Str("group", groupDN).Msg("bulk add-to-group failed for user")
@@ -256,7 +257,7 @@ func (a *App) bulkAddToGroup(c fiber.Ctx) error {
 		Str("group", groupDN).
 		Msg("bulk add-to-group complete")
 
-	a.flashMembershipRefusal(c, refusal)
+	a.flashMembershipRefusal(c, added, refused)
 
 	return redirectToList(c, usersListPath)
 }
@@ -606,13 +607,13 @@ func (a *App) bulkAddMembersToGroups(c fiber.Ctx) error {
 
 	writer := a.newMembershipWriter(client)
 
-	var refusal error
+	var refused error
 
 	added := 0
 	for _, groupDN := range targets {
 		if err := writer.add(c.Context(), userDN, groupDN); err != nil {
 			if isMembershipRefusal(err) {
-				refusal = err
+				refused = errors.Join(refused, err)
 			}
 
 			log.Warn().Err(err).Str("user", userDN).Str("group", groupDN).Msg("bulk add-members failed for group")
@@ -635,16 +636,16 @@ func (a *App) bulkAddMembersToGroups(c fiber.Ctx) error {
 		Str("user", userDN).
 		Msg("bulk add-members complete")
 
-	a.flashMembershipRefusal(c, refusal)
+	a.flashMembershipRefusal(c, added, refused)
 
 	return redirectToList(c, groupsListPath)
 }
 
 // flashMembershipRefusal says on the next page why the cycle check refused
-// entries of a bulk add. A nil refusal says nothing.
-func (a *App) flashMembershipRefusal(c fiber.Ctx, refusal error) {
-	if refusal != nil {
-		a.setFlash(c, templates.ErrorFlash("Not every entry was added. "+humaniseLDAPError(refusal)))
+// entries of a bulk add. Without a refusal it says nothing.
+func (a *App) flashMembershipRefusal(c fiber.Ctx, added int, refused error) {
+	if refused != nil {
+		a.setFlash(c, templates.ErrorFlash(membershipRefusalText(added, refused)))
 	}
 }
 

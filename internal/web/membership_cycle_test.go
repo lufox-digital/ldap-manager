@@ -60,7 +60,8 @@ func (f *fakeMembershipClient) SearchIter(_ context.Context, req *goldap.SearchR
 		}
 
 		for dn, g := range f.groups {
-			found := req.Scope == goldap.ScopeBaseObject && strings.EqualFold(dn, req.BaseDN)
+			// A server ignores case and repeated spaces when it looks up a DN.
+			found := req.Scope == goldap.ScopeBaseObject && strings.EqualFold(dn, strings.Join(strings.Fields(req.BaseDN), " "))
 			for attr, values := range map[string][]string{"member": g.member, "uniqueMember": g.uniqueMember} {
 				for _, value := range values {
 					found = found || strings.Contains(req.Filter, "("+attr+"="+goldap.EscapeFilter(value)+")")
@@ -109,6 +110,14 @@ func TestMembershipWriter_Add(t *testing.T) {
 		{"unrelated, above an existing cycle", map[string]fakeGroup{a: {member: []string{b}}, b: {member: []string{a}}, c: {}}, c, b, false},
 		{"named by memberOf, not readable", map[string]fakeGroup{b: {memberOf: []string{a}}}, a, b, true},
 		{"named by memberOf, not readable, type as OID", map[string]fakeGroup{b: {memberOf: []string{a}}}, "2.5.4.3=a,ou=groups," + cycleBaseDN, b, true},
+		{"named by memberOf in another spelling, its own parent by member list", map[string]fakeGroup{
+			b: {memberOf: []string{"cn=a  a,ou=groups," + cycleBaseDN}}, cycleDN("a a"): {memberOf: []string{c}},
+		}, c, b, true},
+		{"named by memberOf with other non-ASCII case", map[string]fakeGroup{
+			b: {memberOf: []string{cycleDN("GRÜN")}}, cycleDN("Grün"): {memberOf: []string{c}},
+		}, c, b, true},
+		{"named by memberOf, not readable, extra spaces", map[string]fakeGroup{b: {memberOf: []string{cycleDN("a a")}}}, "cn=\\20a  A,ou=groups," + cycleBaseDN, b, true},
+		{"not readable user with the name of a group", map[string]fakeGroup{b: {memberOf: []string{cycleDN("backup")}}}, "uid=backup,ou=groups," + cycleBaseDN, b, false},
 		// a -> b -> c with b hidden from this bind: the path is not detected,
 		// because telling the user would disclose b's memberships.
 		{"path through a hidden group", map[string]fakeGroup{a: {}, c: {}}, a, c, false},
@@ -214,10 +223,10 @@ func TestMembershipWriter_ReadsEachGroupOncePerRequest(t *testing.T) {
 	assert.Equal(t, 4, client.searches)
 
 	require.NoError(t, w.add(t.Context(), "cn=two,ou=users,"+cycleBaseDN, b))
-	assert.Equal(t, 6, client.searches, "same group: the two entries")
+	assert.Equal(t, 5, client.searches, "same group: the new member")
 
 	require.NoError(t, w.add(t.Context(), "cn=two,ou=users,"+cycleBaseDN, c))
-	assert.Equal(t, 9, client.searches, "sibling: the two entries and its own parents")
+	assert.Equal(t, 7, client.searches, "sibling: the group and its own parents")
 
 	require.ErrorIs(t, w.add(t.Context(), a, b), errMembershipCycle)
 	assert.Len(t, client.written, 3)
@@ -245,4 +254,48 @@ func TestMembershipWriter_ActiveDirectoryFilter(t *testing.T) {
 		require.Len(t, filters, 1)
 		assert.Equal(t, !isAD, strings.Contains(filters[0], "uniqueMember"))
 	}
+}
+
+// Active Directory accepts <GUID=...> and <SID=...> as a DN. Such a name can be
+// compared only by the entry it reads.
+func TestMembershipWriter_ObjectIdentifierNeedsTheEntry(t *testing.T) {
+	t.Parallel()
+
+	client := &fakeMembershipClient{groups: map[string]fakeGroup{cycleDN("a"): {}}}
+	err := cycleWriter(client).add(t.Context(), "<GUID=0123456789abcdef0123456789abcdef>", cycleDN("a"))
+
+	require.ErrorIs(t, err, errMembershipUnchecked)
+	assert.Empty(t, client.written)
+}
+
+func TestDNKey(t *testing.T) {
+	t.Parallel()
+
+	const dn = "cn=Dev Team,ou=groups,dc=test,dc=local"
+
+	for _, same := range []string{
+		"CN=dev team, OU=Groups,DC=test,DC=local", "cn=Dev  Team,ou=groups,dc=test,dc=local",
+		"2.5.4.3=Dev Team,ou=groups,dc=test,dc=local", "commonName=\\20Dev Team,2.5.4.11=groups,domainComponent=test,dc=local",
+		"cn=D\\65v Team,ou=groups,dc=test,dc=local",
+	} {
+		assert.Equal(t, dnKey(dn), dnKey(same), same)
+	}
+
+	for _, other := range []string{
+		"cn=DevTeam,ou=groups,dc=test,dc=local", "ou=Dev Team,ou=groups,dc=test,dc=local",
+		"cn=Dev Team,ou=groups,dc=test", "cn=Dev Team+ou=groups,dc=test,dc=local", "cn=Dev Team\\,ou\\=groups,dc=test,dc=local",
+	} {
+		assert.NotEqual(t, dnKey(dn), dnKey(other), other)
+	}
+
+	assert.Equal(t, dnKey("cn=a+uid=b,dc=x"), dnKey("uid=B+cn=A,dc=x"))
+}
+
+func TestMembershipRefusalText(t *testing.T) {
+	t.Parallel()
+
+	both := errors.Join(errMembershipCycle, errMembershipUnchecked)
+
+	assert.Equal(t, "Not every entry was added. "+membershipCycleText, membershipRefusalText(1, errMembershipCycle))
+	assert.Equal(t, "Nothing was added. "+membershipCycleText+" "+membershipUncheckedText, membershipRefusalText(0, both))
 }

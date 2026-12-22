@@ -58,7 +58,7 @@ its only action. This setting works with either service-account configuration.
 
 LDAP Manager refuses to add a group to a group when that would make a group a member of itself, directly or through
 other groups. This holds for every form and route that writes a membership. The group page, the user page and the list
-page after a bulk action say why an entry was not added. The hierarchy is read from the directory when the request
+page after a bulk action name this reason when an entry was refused. The hierarchy is read from the directory when the request
 arrives, so a change made elsewhere before that counts. When it cannot be read, nothing is added.
 
 The check reads with the signed-in user's own directory sign-in, never with the service account, because a refusal based
