@@ -782,8 +782,8 @@ ldapsearch -H ldaps://dc.example.com -D "user@example.com" -W \
 #### Symptom: "Size limit exceeded"
 
 Every page behind the sign-in answers 503, and the log holds `LDAP Result Code 4 "Size Limit Exceeded"`. The directory
-has more users, groups or computers than one search may return. LDAP Manager does not page its list searches yet, so
-`MaxPageSize` (default 1,000) is the limit. See
+has more users, groups or computers than one unpaged search may return (`MaxPageSize`, default 1,000). LDAP Manager 1.9.1
+and earlier do not page their list searches; releases after 1.9.1 do. See
 [Directory Size Limits](../user-guide/configuration.md#directory-size-limits).
 
 ### OpenLDAP Issues

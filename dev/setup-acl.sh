@@ -38,7 +38,7 @@ echo "ACLs applied successfully."
 # more than 500 users or groups answered 503. Every user who signs in reads the
 # lists with their own bind, so the limit is lifted for all of them, not only
 # for cn=readonly. size.soft applies to unpaged searches, size.prtotal to the
-# total of a paged search, and size.hard is the upper bound of both.
+# total of a paged search, and size.hard to a limit that a client requests.
 # See docs/user-guide/configuration.md#directory-size-limits.
 echo "Applying size limits..."
 ldapmodify -H "$LDAP_HOST" -D "cn=admin,cn=config" -w config <<'EOF'
