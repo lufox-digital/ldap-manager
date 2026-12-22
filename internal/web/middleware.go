@@ -20,6 +20,19 @@ func (a *App) RequireAuth() fiber.Handler { return a.requireAuth(true) }
 // does not read it and must not wait for its (re)load.
 func (a *App) requireSession() fiber.Handler { return a.requireAuth(false) }
 
+// viewerAdmittedLocal is the c.Locals key that requireAuth sets once every
+// check of the session succeeded. A guard renders outside the authentication
+// it wraps, also after a refusal, so what it calls must not read the directory
+// for the session without this mark.
+const viewerAdmittedLocal = "viewerAdmitted"
+
+// viewerAdmitted reports whether requireAuth let this request through.
+func viewerAdmitted(c fiber.Ctx) bool {
+	admitted, _ := c.Locals(viewerAdmittedLocal).(bool)
+
+	return admitted
+}
+
 // checkViewer refuses a session whose credentials the directory rejected or
 // whose account the login restriction does not admit and, unless the route
 // needs only the session, loads the viewer snapshot.
@@ -80,6 +93,8 @@ func (a *App) requireAuth(loadDirectory bool) fiber.Handler {
 		if err := a.checkViewer(c, sess, userDN, password, loadDirectory); err != nil {
 			return a.failViewerDirectory(c, sess, userDN, err)
 		}
+
+		c.Locals(viewerAdmittedLocal, true)
 
 		log.Debug().
 			Str("userDN", userDN).

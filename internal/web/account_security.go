@@ -59,6 +59,7 @@ const (
 
 	adComputedAttr      = "msDS-User-Account-Control-Computed"
 	msgNoAnswer         = "The directory did not answer in time."
+	msgSectionNotLoaded = "The account security could not be loaded just now."
 	msgSignInUnusable   = "Your sign-in could not be used to read the directory just now."
 	lockedSincePrefix   = "Locked since "
 	msgEntryNotReadable = "Your account cannot read this entry's security attributes."
@@ -94,6 +95,10 @@ func (a *App) accountSecurityFor(c fiber.Ctx, userDN string) *templates.AccountS
 // accountSecurityWithin is accountSecurityFor with a time limit that may only
 // shorten the usual one; 0 keeps it.
 func (a *App) accountSecurityWithin(c fiber.Ctx, userDN string, limit time.Duration) *templates.AccountSecurityVM {
+	if !viewerAdmitted(c) {
+		return unknownSecurity(msgSectionNotLoaded)
+	}
+
 	// Fiber reuses request buffers: what the worker goroutine outlives the
 	// handler with must be a copy.
 	userDN = strings.Clone(userDN)
@@ -255,7 +260,7 @@ func (a *App) registerAccountSecurityRoute(r fiber.Router, auth ...fiber.Handler
 // status 200, which htmx 2 swaps, where it drops 4xx and 5xx bodies.
 func (a *App) accountSecurityGuard(c fiber.Ctx) error {
 	return hxGuard(c, nil, func(int) error {
-		return templates.AccountSecurityFragment(unknownSecurity("The account security could not be loaded just now.")).
+		return templates.AccountSecurityFragment(unknownSecurity(msgSectionNotLoaded)).
 			Render(c.Context(), c.Response().BodyWriter())
 	})
 }
