@@ -4,11 +4,12 @@
 
 ## Overview
 
-Core application logic for LDAP Manager. All business logic, domain models, and service implementations live here.
+Core application logic for LDAP Manager. The LDAP client and the evaluation of directory attributes live in
+[simple-ldap-go](https://github.com/lufox-digital/simple-ldap-go) (see House Rules).
 
 **Packages:**
 
-- `ldap/` — LDAP client wrapper, query builders, connection management
+- `ldap/` — Package comment only (`doc.go`)
 - `ldap_cache/` — Caching layer for LDAP queries
 - `options/` — Configuration parsing and validation
 - `version/` — Build version info (injected via ldflags)
@@ -17,8 +18,7 @@ Core application logic for LDAP Manager. All business logic, domain models, and 
 **Entry points:**
 
 - `web/server.go` — Main server initialization
-- `ldap/client.go` — LDAP connection factory
-- `options/options.go` — Configuration struct
+- `options/app.go` — Configuration struct
 
 ## Setup & Environment
 
@@ -45,7 +45,7 @@ Required environment variables (see `.envrc` or `.env`):
 go build ./internal/...
 
 # Test specific package
-go test ./internal/ldap/
+go test ./internal/ldap_cache/
 go test ./internal/web/
 
 # Test with coverage
@@ -67,13 +67,12 @@ Follow Go's standard project layout:
 
 ```text
 internal/
-├── ldap/          # Domain: LDAP operations
-│   ├── client.go  # Public API
-│   ├── query.go   # Internal helpers
+├── ldap_cache/    # Domain: Caching layer
+│   ├── manager.go # Public API
 │   └── *_test.go  # Tests
 ├── web/           # Domain: HTTP layer
 │   ├── server.go  # Public API
-│   ├── handlers.go
+│   ├── *_handler.go
 │   └── *_test.go
 └── options/       # Domain: Configuration
 ```
@@ -233,7 +232,6 @@ if err := ValidateUsername(input); err != nil {
 
 ```text
 internal/
-├── ldap/          # Domain: LDAP operations
 ├── ldap_cache/    # Domain: Caching layer
 ├── web/           # Domain: HTTP layer (see web/AGENTS.md)
 ├── options/       # Domain: Configuration
@@ -365,8 +363,8 @@ func skipIfNoLDAP(t *testing.T) *ldapIntegrationEnv {
 
 ## When stuck
 
-1. **LDAP operations**: Check `internal/ldap/` for existing patterns
-2. **Configuration**: See `internal/options/options.go` for struct tags and flag definitions
+1. **LDAP operations**: Check simple-ldap-go for an existing function, and `internal/ldap_cache/` for how it is called
+2. **Configuration**: See `internal/options/app.go` for the `Opts` struct, the flags and their environment variables
 3. **Web handlers**: Review `internal/web/AGENTS.md` for HTTP patterns
 4. **Testing**: Look at existing `*_test.go` files for table-driven examples
 5. **LDAP integration tests**: See `internal/web/ldap_integration_test.go` for real LDAP patterns.
@@ -381,6 +379,12 @@ func skipIfNoLDAP(t *testing.T) *ldapIntegrationEnv {
 
 ## House Rules
 
+- **LDAP evaluation belongs in [simple-ldap-go](https://github.com/lufox-digital/simple-ldap-go)**: the library decides
+  what directory attributes mean (lock state, password expiry, password policy); this repository calls it and renders
+  the answer. If the library lacks a function, add and release it there first. `web/account_security.go` still
+  evaluates some attributes itself, for example the ppolicy idle limit, validity window and expiry. Fix bugs there in
+  place; put new evaluation into the library. Do not replace `ppolicyExpiryRow` with `PasswordExpiryFor` as it is: the
+  page reports an unreadable `pwdMaxAge` as unknown, and the library reports it as no expiry
 - **No panics**: Production code must handle all errors gracefully
 - **Test coverage**: Minimum 80% enforced by `.testcoverage.yml`
 - **LDAP safety**: Always escape user input with `ldap.EscapeFilter()`

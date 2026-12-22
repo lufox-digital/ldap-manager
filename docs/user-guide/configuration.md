@@ -588,9 +588,10 @@ services:
 
 LDAP Manager reads the complete list of users, groups and computers below `LDAP_BASE_DN`. It reads them twice: the
 service account (`LDAP_READONLY_USER`) fills the background cache, and every signed-in user reads the lists with their
-own credentials for the pages they see. A directory server limits how many entries one search may return. When a list
-is larger than that limit, every page behind the sign-in answers **503 Service Unavailable**, and the log names the cause
-(lines from a development directory with 603 users, timestamps and colour codes removed):
+own credentials for the pages they see. LDAP Manager requests each list in pages of 1,000 entries. A directory server can
+limit the total of such a search. When a list is larger than that limit, every page behind the sign-in answers
+**503 Service Unavailable**, and the log names the cause (lines from a development directory with 603 users, timestamps
+and colour codes removed):
 
 ```text
 ERROR user_list_search_failed operation=FindUsers error="LDAP Result Code 4 \"Size Limit Exceeded\": " duration=5.419697ms
@@ -606,11 +607,11 @@ exports alone (see [Export](#export)).
 
 ### Active Directory
 
-A domain controller returns at most `MaxPageSize` objects (default 1,000) for one search. A larger result needs the
+A domain controller returns at most `MaxPageSize` objects (default 1,000) at once. A larger result needs the
 paged results control ([MS-ADTS: LDAP Policies](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/3f0137a1-63df-400c-bf97-e1040f055a99)).
-LDAP Manager reads its lists through [simple-ldap-go](https://github.com/lufox-digital/simple-ldap-go), which does not
-page these searches yet; paging is coming with the next simple-ldap-go release. Until LDAP Manager uses that release,
-a base DN with more users, groups or computers than `MaxPageSize` cannot be listed.
+LDAP Manager reads its lists with that control, and a domain controller shortens a page to its `MaxPageSize`, so a base
+DN with more users, groups or computers than `MaxPageSize` needs no change on the domain controller. LDAP Manager 1.9.1
+and earlier do not page these searches and cannot list such a base DN.
 
 ### OpenLDAP
 
@@ -631,10 +632,13 @@ olcLimits: users size.soft=unlimited size.hard=unlimited size.prtotal=unlimited
   selector works as long as it covers all of them, for example one line with
   `dn.exact="cn=ldap-manager,ou=System,dc=example,dc=com"` for the service account and one with
   `dn.subtree="ou=People,dc=example,dc=com"` for the users.
-- `size.soft` applies to an unpaged search that asks for no limit, `size.prtotal` to the total of a paged search, and
-  `size.hard` is the upper bound of both. LDAP Manager's searches are unpaged today and will be paged once it uses the
-  next simple-ldap-go release, so set all three. A number instead of `unlimited` works too; it has to be at least the
-  size of the largest list.
+- `size.prtotal` applies to the total of a paged search, which is how LDAP Manager reads its lists. `size.soft` applies
+  to an unpaged search that asks for no limit, which is how LDAP Manager 1.9.1 and earlier read them. `size.hard` caps a
+  limit that a client requests, and it is the total of a paged search when `size.prtotal` is not set. A number instead of
+  `unlimited` works too; it has to be at least the size of the largest list.
+- Do not set `size.pr` below 1000. LDAP Manager asks for 1,000 entries per page, and OpenLDAP refuses a search that asks
+  for a larger page than `size.pr` allows. If you set `size.pr`, a number for `size.prtotal` has to be at least 1000 too,
+  because OpenLDAP lowers `size.pr` to `size.prtotal`.
 - The database index (`{1}mdb` above) differs between installations. Look it up with your `cn=config` admin bind:
   `ldapsearch -x -H ldap://ldap.example.com -D cn=admin,cn=config -W -b cn=config "(olcSuffix=*)" olcSuffix`.
 - If the database already has `olcLimits` values, add the line to them instead of replacing them.
@@ -644,7 +648,7 @@ end with `Size limit exceeded (4)`:
 
 ```bash
 ldapsearch -x -H ldap://ldap.example.com -D "$LDAP_READONLY_USER" -W -b "$LDAP_BASE_DN" \
-  -E pr=200/noprompt "(objectClass=inetOrgPerson)" dn
+  -E pr=1000/noprompt "(objectClass=inetOrgPerson)" dn
 ```
 
 The development stack in `compose.yml` applies this limit in `dev/setup-acl.sh`.
