@@ -685,12 +685,31 @@ func sessionWith(t *testing.T, app *App, dn, password string) []*http.Cookie {
 	return resp.Cookies()
 }
 
-func TestIsRejectedCredentials(t *testing.T) {
-	wrapped := fmt.Errorf("failed to bind: %w", goldap.NewError(goldap.LDAPResultInvalidCredentials, errors.New("")))
-	assert.True(t, isRejectedCredentials(wrapped), "a wrapped go-ldap invalid-credentials error")
+// A refused bind of a user reads as an authentication error, which ends the
+// session. Neither a directory that is down nor a refused service account does.
+func TestOpenAsUser_RefusedCredentialsAreAnAuthenticationError(t *testing.T) {
+	dir := &signInDirectory{}
+	app := &App{ldapConfig: ldap.Config{Server: newWireDirectoryWithBind(t, dir.bind, dir.search).url(), BaseDN: "dc=test,dc=local"}}
 
-	refused := fmt.Errorf("failed to bind: %w", goldap.NewError(goldap.ErrorNetwork, errors.New("connection refused")))
-	assert.False(t, isRejectedCredentials(refused), "an unreachable directory is no credential problem")
+	_, err := app.openAsUser(signInAliceDN, "wrong")
+	assert.True(t, ldap.IsAuthenticationError(err), "refused: %v", err)
+
+	app.serviceDN, app.servicePassword = signInServiceDN, "wrong" // pragma: allowlist secret
+
+	_, _, err = app.openLoginDirectory(signInAliceDN, "wrong")
+	assert.True(t, ldap.IsAuthenticationError(err), "the user's own bind: %v", err)
+
+	app.ldapReadonly = &ldap.LDAP{}
+
+	_, _, err = app.openLoginDirectory(signInAliceDN, "right")
+	require.Error(t, err, "the service account is refused")
+	assert.False(t, ldap.IsAuthenticationError(err), "the service account: %v", err)
+
+	app.ldapConfig.Server = unreachableLDAPServer
+
+	_, err = app.openAsUser(signInAliceDN, "right")
+	require.Error(t, err)
+	assert.False(t, ldap.IsAuthenticationError(err), "a directory that is down: %v", err)
 }
 
 // The loader receives the session's own DN and password.

@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -164,13 +165,19 @@ func (a *App) checkLoginAccess(dn, username, password string, running *atomic.In
 func (a *App) openLoginDirectory(dn, password string) (loginDirectory, func(), error) {
 	// Not the shared client: with an empty pool, as after a restart of the
 	// directory, that one waits for LDAP_POOL_ACQUIRE_TIMEOUT before it dials.
+	limit := connectWithin(loginAccessTimeout)
+
+	var (
+		client *ldap.LDAP
+		err    error
+	)
+
 	if a.ldapReadonly != nil {
-		dn, password = a.serviceDN, a.servicePassword // pragma: allowlist secret
+		client, err = ldap.New(a.ldapConfig, a.serviceDN, a.servicePassword, append(slices.Clone(a.ldapOpts), limit)...)
+	} else {
+		client, err = a.openAsUser(dn, password, limit)
 	}
 
-	opts := append([]ldap.Option{}, a.ldapOpts...)
-
-	client, err := ldap.New(a.ldapConfig, dn, password, append(opts, connectWithin(loginAccessTimeout))...)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -266,7 +273,7 @@ func (a *App) checkSessionAccess(sessionID, dn, username, password string) error
 		return a.checkLoginAccess(dn, username, password, running)
 	})
 
-	ownBindRejected := a.ldapReadonly == nil && isRejectedCredentials(err)
+	ownBindRejected := a.ldapReadonly == nil && ldap.IsAuthenticationError(err)
 
 	switch {
 	case err == nil:

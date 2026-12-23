@@ -6,7 +6,6 @@ import (
 	"iter"
 	"math"
 	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -354,9 +353,8 @@ func (a *App) readAccountSecurity(ctx context.Context, sessionID, dn, password, 
 		if dial == nil {
 			dial = func(dn, password string) (securityClient, func(), error) {
 				deadline, _ := ctx.Deadline()
-				opts := append(slices.Clone(a.ldapOpts), connectWithin(timeLeft(deadline)))
 
-				c, err := ldap.New(a.ldapConfig, dn, password, opts...)
+				c, err := a.openAsUser(dn, password, connectWithin(timeLeft(deadline)))
 				if err != nil {
 					return nil, nil, err
 				}
@@ -373,7 +371,7 @@ func (a *App) readAccountSecurity(ctx context.Context, sessionID, dn, password, 
 
 			return securityRead{
 				vm:       unknownSecurity(msgSignInUnusable),
-				rejected: isRejectedCredentials(err),
+				rejected: ldap.IsAuthenticationError(err),
 			}
 		}
 	}
@@ -396,7 +394,7 @@ type rejectionWatch struct {
 }
 
 func (w *rejectionWatch) note(err error) {
-	if err != nil && isRejectedCredentials(err) {
+	if err != nil && ldap.IsAuthenticationError(err) {
 		w.rejected.Store(true)
 	}
 }

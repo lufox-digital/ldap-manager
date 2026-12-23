@@ -296,14 +296,14 @@ func directoryRead[T any](
 
 	reader, release, err := a.directoryReaderFor(ctx, dn, password)
 	if err != nil {
-		return directoryOutcome[T]{err: err, rejected: isRejectedCredentials(err)}
+		return directoryOutcome[T]{err: err, rejected: ldap.IsAuthenticationError(err)}
 	}
 
 	defer release()
 
 	value, err := work(ctx, reader)
 
-	return directoryOutcome[T]{value: value, err: err, rejected: err != nil && isRejectedCredentials(err)}
+	return directoryOutcome[T]{value: value, err: err, rejected: err != nil && ldap.IsAuthenticationError(err)}
 }
 
 // directorySlotKey is the slot of a session's directory reads.
@@ -338,9 +338,8 @@ func (a *App) directoryReaderFor(ctx context.Context, dn, password string) (dire
 	}
 
 	deadline, _ := ctx.Deadline()
-	opts := append(slices.Clone(a.ldapOpts), connectWithin(timeLeft(deadline)))
 
-	client, err := ldap.New(a.ldapConfig, dn, password, opts...)
+	client, err := a.openAsUser(dn, password, connectWithin(timeLeft(deadline)))
 	if err != nil {
 		return nil, nil, err
 	}

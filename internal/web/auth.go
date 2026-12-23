@@ -282,16 +282,14 @@ func (a *App) authenticateUser(username, password string) (dn string, direct boo
 		return a.authenticateViaOwnBind(username, password)
 	}
 
-	err = a.validateUsername(username)
-	if err == nil {
-		var user *ldap.User
-		if user, err = a.ldapReadonly.CheckPasswordForSAMAccountName(username, password); err == nil {
-			return user.DN(), false, nil
-		}
+	user, err := a.ldapReadonly.CheckPasswordForSAMAccountName(username, password)
 
-		if !errors.Is(err, ldap.ErrUserNotFound) && !ldap.IsAuthenticationError(err) {
-			return "", false, err
-		}
+	switch {
+	case err == nil:
+		return user.DN(), false, nil
+	case errors.Is(err, ldap.ErrInvalidAccountName), errors.Is(err, ldap.ErrUserNotFound), ldap.IsAuthenticationError(err):
+	default:
+		return "", false, err
 	}
 
 	if dn, bindErr := a.authenticateViaDirectBind(username, password); bindErr == nil {
@@ -300,16 +298,6 @@ func (a *App) authenticateUser(username, password string) (dn string, direct boo
 
 	// The first error says more than that of the direct bind.
 	return "", false, fmt.Errorf("%w: %w", errPasswordRefused, err)
-}
-
-// validateUsername refuses a user name that no account of the directory can
-// have, as the library does before it asks the directory.
-func (a *App) validateUsername(username string) error {
-	if a.ldapConfig.IsActiveDirectory {
-		return ldap.ValidateSAMAccountName(username)
-	}
-
-	return ldap.ValidateUID(username)
 }
 
 // validateBindName refuses a user name that would change the meaning of the DN
@@ -350,12 +338,12 @@ var errNoSuchBindName = errors.New("the directory takes no bind with this form o
 // errPasswordRefused when the directory refuses them, and errNoSuchBindName
 // when it answers with another refusal.
 func (a *App) bindAsUser(name, password string) (*ldap.LDAP, error) {
-	client, err := ldap.New(a.ldapConfig, name, password, a.ldapOpts...)
+	client, err := a.openAsUser(name, password)
 
 	switch code := resultCode(err); {
 	case err == nil:
 		return client, nil
-	case isRejectedCredentials(err):
+	case ldap.IsAuthenticationError(err):
 		return nil, fmt.Errorf("bind as %q: %w: %w", name, errPasswordRefused, err)
 	case code > 0 && code < goldap.ErrorNetwork:
 		return nil, fmt.Errorf("bind as %q: %w: %w", name, errNoSuchBindName, err)
