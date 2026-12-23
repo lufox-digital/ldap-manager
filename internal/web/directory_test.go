@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/netresearch/ldap-manager/internal/ldap_cache"
+	"github.com/netresearch/ldap-manager/internal/web/static"
 )
 
 const (
@@ -171,7 +172,7 @@ func TestDirectory_PageShowsTheBaseAndReadsNothing(t *testing.T) {
 	has(t, body, `data-dn="`+dirBase+`"`)
 	has(t, body, `tabindex="0"`)
 	has(t, body, "Select an entry in the tree")
-	has(t, body, `src="/static/js/v2-directory.js"`, "the script that opens the tree")
+	has(t, body, `src="`+static.URL("js/v2-directory.js")+`"`, "the script that opens the tree")
 	assert.Empty(t, f.asked(), "the page alone reads nothing from the directory")
 	assert.Equal(t, 1, strings.Count(body, `tabindex="0"`), "the tree has one tab stop")
 }

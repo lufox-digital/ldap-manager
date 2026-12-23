@@ -6,13 +6,15 @@ import (
 	"encoding/xml"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
 )
 
 // iconSourcesFromStatic returns the icon URLs that site.webmanifest and
-// browserconfig.xml name.
+// browserconfig.xml name. A browser resolves them against the address of the
+// file that names them.
 func iconSourcesFromStatic(t *testing.T) []string {
 	t.Helper()
 
@@ -46,10 +48,10 @@ func iconSourcesFromStatic(t *testing.T) []string {
 
 	srcs := make([]string, 0, len(manifest.Icons)+len(config.Logos))
 	for _, icon := range manifest.Icons {
-		srcs = append(srcs, icon.Src)
+		srcs = append(srcs, resolveAgainst(t, "/static/site.webmanifest", icon.Src))
 	}
 	for _, logo := range config.Logos {
-		srcs = append(srcs, logo.Src)
+		srcs = append(srcs, resolveAgainst(t, "/static/browserconfig.xml", logo.Src))
 	}
 
 	if len(srcs) < 3 {
@@ -57,6 +59,22 @@ func iconSourcesFromStatic(t *testing.T) []string {
 	}
 
 	return srcs
+}
+
+func resolveAgainst(t *testing.T, base, ref string) string {
+	t.Helper()
+
+	baseURL, err := url.Parse(base)
+	if err != nil {
+		t.Fatalf("parse %s: %v", base, err)
+	}
+
+	target, err := baseURL.Parse(ref)
+	if err != nil {
+		t.Fatalf("parse %s: %v", ref, err)
+	}
+
+	return target.Path
 }
 
 // Every icon the web manifest and browserconfig.xml name must be served,

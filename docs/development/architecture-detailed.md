@@ -310,7 +310,7 @@ Request ──→ Generate Cache Key ──→ Check Cache
 #### Level 3: Static Asset Cache (Cold Cache)
 
 - **Purpose**: Cache CSS, JavaScript, images
-- **TTL**: 24 hours (browser cache)
+- **TTL**: one year (browser cache); the URL carries a content hash of the files
 - **Storage**: Browser cache + CDN-ready
 - **Invalidation**: Version-based cache busting
 - **Data**: Static files with content hashing

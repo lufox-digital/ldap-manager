@@ -1,5 +1,7 @@
 package templates
 
+import "github.com/netresearch/ldap-manager/internal/web/static"
+
 // baseV2 is the new-stack shell: Pico + app.css + small external scripts.
 //
 // Inline scripts are forbidden by the site CSP (script-src 'self'; no
@@ -33,27 +35,27 @@ templ baseV2Shell(title string, pageScroll bool) {
 			<title>{ title } · LDAP Manager</title>
 
 			if isLufox(ctx) {
-				<link rel="icon" type="image/svg+xml" href="/static/brand/lufox/lufox_kopf_blau-favicon.svg"/>
+				<link rel="icon" type="image/svg+xml" href={ static.URL("brand/lufox/lufox_kopf_blau-favicon.svg") }/>
 			} else {
-				<link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32x32.png"/>
-				<link rel="icon" type="image/png" sizes="16x16" href="/static/favicon-16x16.png"/>
-				<link rel="icon" type="image/x-icon" href="/static/favicon.ico"/>
+				<link rel="icon" type="image/png" sizes="32x32" href={ static.URL("favicon-32x32.png") }/>
+				<link rel="icon" type="image/png" sizes="16x16" href={ static.URL("favicon-16x16.png") }/>
+				<link rel="icon" type="image/x-icon" href={ static.URL("favicon.ico") }/>
 			}
-			<link rel="manifest" href="/static/site.webmanifest"/>
+			<link rel="manifest" href={ static.URL("site.webmanifest") }/>
 			// htmx injects a <style> block for its request indicators unless
 			// told not to; the CSP (style-src 'self') blocks that block and
 			// logs an error on every page. No template uses htmx indicators.
 			<meta name="htmx-config" content='{"includeIndicatorStyles":false}'/>
 
-			<link rel="stylesheet" href="/static/vendor/pico.min.css"/>
-			<link rel="stylesheet" href="/static/app.css"/>
+			<link rel="stylesheet" href={ static.URL("vendor/pico.min.css") }/>
+			<link rel="stylesheet" href={ static.URL("app.css") }/>
 			if isLufox(ctx) {
-				<link rel="stylesheet" href="/static/brand/lufox/brand.css"/>
+				<link rel="stylesheet" href={ static.URL("brand/lufox/brand.css") }/>
 			}
 
 			// Pre-paint: runs synchronously in <head> before body, so the
 			// matching data-* attributes are in place before first layout.
-			<script src="/static/js/v2-preferences-init.js"></script>
+			<script src={ static.URL("js/v2-preferences-init.js") }></script>
 		</head>
 		<body class={ bodyClass(pageScroll) }>
 			{ children... }
@@ -72,16 +74,16 @@ templ baseV2Shell(title string, pageScroll bool) {
 				</template>
 			}
 			// Deferred: handlers wire up after DOM parse.
-			<script defer src="/static/vendor/htmx.min.js"></script>
-			<script defer src="/static/js/v2-toggles.js"></script>
-			<script defer src="/static/js/v2-palette.js"></script>
-			<script defer src="/static/js/v2-recents.js"></script>
-			<script defer src="/static/js/v2-drawer.js"></script>
-			<script defer src="/static/js/v2-bulk.js"></script>
-			<script defer src="/static/js/v2-compare.js"></script>
-			<script defer src="/static/js/v2-directory.js"></script>
-			<script defer src="/static/js/v2-search-filter.js"></script>
-			<script defer src="/static/js/v2-graph.js"></script>
+			<script defer src={ static.URL("vendor/htmx.min.js") }></script>
+			<script defer src={ static.URL("js/v2-toggles.js") }></script>
+			<script defer src={ static.URL("js/v2-palette.js") }></script>
+			<script defer src={ static.URL("js/v2-recents.js") }></script>
+			<script defer src={ static.URL("js/v2-drawer.js") }></script>
+			<script defer src={ static.URL("js/v2-bulk.js") }></script>
+			<script defer src={ static.URL("js/v2-compare.js") }></script>
+			<script defer src={ static.URL("js/v2-directory.js") }></script>
+			<script defer src={ static.URL("js/v2-search-filter.js") }></script>
+			<script defer src={ static.URL("js/v2-graph.js") }></script>
 		</body>
 	</html>
 }

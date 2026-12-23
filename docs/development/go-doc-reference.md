@@ -228,7 +228,7 @@ Multi-level caching architecture:
 
 - **LDAP Data Cache**: 30-second refresh for users/groups/computers
 - **Template Cache**: Rendered HTML templates cached with automatic invalidation
-- **Static Asset Cache**: 24-hour browser cache for CSS/JS/images
+- **Static Asset Cache**: One-year browser cache for CSS/JS/images, with a content hash in the URL
 - **Session Cache**: In-memory or persistent session storage
 
 ### Template Caching

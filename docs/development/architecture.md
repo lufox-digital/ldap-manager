@@ -303,7 +303,7 @@ func escapeLDAPFilter(input string) string {
 1. **Application Cache**: In-memory with 30-second TTL
 2. **Connection Pool**: Reuse LDAP connections
 3. **Template Cache**: Compiled templates cached in memory
-4. **Static Assets**: Browser caching with max-age headers
+4. **Static Assets**: Browser caching for a year, with a content hash in the URL
 
 **Cache Invalidation:**
 

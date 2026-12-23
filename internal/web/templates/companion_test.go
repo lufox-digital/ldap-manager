@@ -14,7 +14,7 @@ func TestLoginWizardProgressiveEnhancement(t *testing.T) {
 	if err := LoginV2(nil, "test", "test-csrf", "").Render(context.Background(), &out); err != nil {
 		t.Fatal(err)
 	}
-	for _, required := range []string{`character="wizard"`, `action="special"`, `src="/static/logo.webp"`, `src="/static/companion/wizard-login.js"`, `name="csrf_token" value="test-csrf"`, `autocomplete="current-password"`} {
+	for _, required := range []string{`character="wizard"`, `action="special"`, `src="` + static.URL("logo.webp") + `"`, `src="` + static.URL("companion/wizard-login.js") + `"`, `name="csrf_token" value="test-csrf"`, `autocomplete="current-password"`} {
 		if !strings.Contains(out.String(), required) {
 			t.Errorf("missing login enhancement or form contract: %s", required)
 		}

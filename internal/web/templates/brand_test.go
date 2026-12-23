@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/a-h/templ"
+
+	"github.com/netresearch/ldap-manager/internal/web/static"
 )
 
 func renderBrand(t *testing.T, b Brand, c templ.Component) string {
@@ -28,10 +30,10 @@ func renderBrand(t *testing.T, b Brand, c templ.Component) string {
 func TestLufoxPreset(t *testing.T) {
 	lufoxOnly := []string{
 		`data-brand="lufox"`,
-		`href="/static/brand/lufox/brand.css"`,
-		`src="/static/brand/lufox/lufox_horizontal_schwarz-blau.svg"`,
-		`src="/static/brand/lufox/lufox_horizontal_blau-weiss.svg"`,
-		`href="/static/brand/lufox/lufox_kopf_blau-favicon.svg"`,
+		`href="` + static.URL("brand/lufox/brand.css") + `"`,
+		`src="` + static.URL("brand/lufox/lufox_horizontal_schwarz-blau.svg") + `"`,
+		`src="` + static.URL("brand/lufox/lufox_horizontal_blau-weiss.svg") + `"`,
+		`href="` + static.URL("brand/lufox/lufox_kopf_blau-favicon.svg") + `"`,
 		`<footer class="brand-footer">`,
 		`href="` + lufoxImprintURL + `"`,
 		`href="` + lufoxPrivacyURL + `"`,
@@ -42,8 +44,8 @@ func TestLufoxPreset(t *testing.T) {
 	}
 	defaultOnly := []string{
 		"login-companion",
-		`href="/static/companion/avatar.css"`,
-		`src="/static/companion/wizard-login.js"`,
+		`href="` + static.URL("companion/avatar.css") + `"`,
+		`src="` + static.URL("companion/wizard-login.js") + `"`,
 	}
 
 	login := func(b Brand) string { return renderBrand(t, b, LoginV2(nil, "v1", "tok", "")) }

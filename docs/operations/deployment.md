@@ -496,13 +496,8 @@ server {
         proxy_buffers 8 4k;
     }
 
-    # Static assets with long caching
-    location /static/ {
-        proxy_pass http://ldap_manager;
-        proxy_cache_valid 200 1d;
-        expires 1d;
-        add_header Cache-Control "public, immutable";
-    }
+    # Static assets need no rule of their own: the application sends the
+    # caching headers, long ones only for addresses with a content hash.
 }
 ```
 
@@ -536,12 +531,8 @@ server {
     ProxyPass / http://127.0.0.1:3000/
     ProxyPassReverse / http://127.0.0.1:3000/
 
-    # Static asset caching
-    <LocationMatch "/static/">
-        ExpiresActive On
-        ExpiresDefault "access plus 1 day"
-        Header append Cache-Control "public, immutable"
-    </LocationMatch>
+    # Static assets need no rule of their own: the application sends the
+    # caching headers, long ones only for addresses with a content hash.
 
     # Logging
     CustomLog /var/log/apache2/ldap-manager_access.log combined
@@ -659,6 +650,16 @@ server {
     }
 }
 ```
+
+### Upgrading Several Instances
+
+The pages name their stylesheet and scripts by an address with a content hash (`/static/v/<hash>/...`). An instance
+serves these addresses for its own hash and for the hash of another release.
+
+**v1.10.0 and older do not know these addresses** and answer them with a redirect to the sign-in page. When such an
+instance runs beside a newer one behind the same load balancer, pages can appear without style and scripts. For the
+upgrade from v1.10.0 or older, stop all old instances before the new ones take requests (`strategy: Recreate` in
+Kubernetes). Later upgrades can be rolled out one instance after the other.
 
 ### Database Session Storage
 
