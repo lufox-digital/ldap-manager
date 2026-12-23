@@ -60,6 +60,35 @@ func agreementGet(t *testing.T, app *App, cookies []*http.Cookie, target string)
 	return body
 }
 
+// graphsAgree checks that the graph of the group and the graphs of its members
+// draw the same memberships.
+func graphsAgree(t *testing.T, dir *ldap_cache.Manager) {
+	t.Helper()
+
+	fromGroup, err := dir.BuildGraph(agStaff, 1)
+	require.NoError(t, err)
+
+	for _, member := range []string{agAlice, agBob, agPC, agTeam} {
+		edge := ldap_cache.Edge{Source: member, Target: agStaff, Kind: ldap_cache.EdgeMemberOf}
+		assert.Contains(t, fromGroup.Edges, edge, "from the group")
+
+		fromMember, err := dir.BuildGraph(member, 1)
+		require.NoError(t, err)
+		assert.Contains(t, fromMember.Edges, edge, "from the member")
+	}
+
+	for _, node := range fromGroup.Nodes {
+		if node.DN == agStaff {
+			require.NotNil(t, node.MemberCount)
+			assert.Equal(t, 4, *node.MemberCount)
+		}
+	}
+
+	users, computers := groupsListGraphMembers(dir, dir.FindGroups())
+	assert.Len(t, users, 2)
+	assert.Len(t, computers, 1)
+}
+
 // Every page, filter, count and graph gives the same answer about a membership,
 // whichever of the two records holds it.
 func TestMembership_EveryViewAgrees(t *testing.T) {
@@ -115,32 +144,7 @@ func TestMembership_EveryViewAgrees(t *testing.T) {
 		}
 	})
 
-	t.Run("graph from both ends", func(t *testing.T) {
-		dir := app.ldapCache
-
-		fromGroup, err := dir.BuildGraph(agStaff, 1)
-		require.NoError(t, err)
-
-		for _, member := range []string{agAlice, agBob, agPC, agTeam} {
-			edge := ldap_cache.Edge{Source: member, Target: agStaff, Kind: ldap_cache.EdgeMemberOf}
-			assert.Contains(t, fromGroup.Edges, edge, "from the group")
-
-			fromMember, err := dir.BuildGraph(member, 1)
-			require.NoError(t, err)
-			assert.Contains(t, fromMember.Edges, edge, "from the member")
-		}
-
-		for _, node := range fromGroup.Nodes {
-			if node.DN == agStaff {
-				require.NotNil(t, node.MemberCount)
-				assert.Equal(t, 4, *node.MemberCount)
-			}
-		}
-
-		users, computers := groupsListGraphMembers(dir, dir.FindGroups())
-		assert.Len(t, users, 2)
-		assert.Len(t, computers, 1)
-	})
+	t.Run("graph from both ends", func(t *testing.T) { graphsAgree(t, app.ldapCache) })
 
 	t.Run("choices of the forms", func(t *testing.T) {
 		dir := app.ldapCache
