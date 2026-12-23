@@ -1,0 +1,133 @@
+package ldap_cache
+
+import (
+	ldap "github.com/netresearch/simple-ldap-go"
+)
+
+// The one rule for a direct membership: an entry is a member of a group when
+// the group's member list names the entry, or the entry's own memberOf names the
+// group. Both records count because each can miss what the other holds: OpenLDAP
+// fills memberOf only with the memberof overlay, and a member list can be hidden
+// from the reading bind. Nested groups are not followed.
+//
+// NewSnapshot applies the rule once, so every reader of a snapshot gets the same
+// answer from either record. The caches that Refresh fills keep the records as the
+// directory returned them, because decisions about access read those.
+
+// memberRecords gives access to the memberOf values of the entries of one kind.
+type memberRecords struct {
+	count int
+	entry func(i int) (dn string, memberOf *[]string)
+}
+
+// completeMemberships writes every membership that one of the two records
+// holds into the other one as well, each once, and names every entry by its own DN.
+// A DN that is no entry of the snapshot stays where it is. It takes time linear in the
+// number of entries and memberships.
+func completeMemberships(users []ldap.User, groups []ldap.Group, computers []ldap.Computer) {
+	kinds := []memberRecords{
+		{len(users), func(i int) (string, *[]string) { return users[i].DN(), &users[i].Groups }},
+		{len(computers), func(i int) (string, *[]string) { return computers[i].DN(), &computers[i].Groups }},
+		{len(groups), func(i int) (string, *[]string) { return groups[i].DN(), &groups[i].MemberOf }},
+	}
+
+	names := make(map[string]string, len(users)+len(groups)+len(computers))
+
+	for _, kind := range kinds {
+		for i := range kind.count {
+			dn, _ := kind.entry(i)
+			names[foldDN(dn)] = dn
+		}
+	}
+
+	groupByDN := make(map[string]*ldap.Group, len(groups))
+	for i := range groups {
+		groups[i].Members = ownDNs(groups[i].Members, names)
+		groupByDN[groups[i].DN()] = &groups[i]
+	}
+
+	// listed holds, for each member, the groups whose list names it.
+	listed := memberGroupIndex(groups)
+
+	for _, kind := range kinds {
+		for i := range kind.count {
+			dn, memberOf := kind.entry(i)
+			own := ownDNs(*memberOf, names)
+
+			// Active Directory returns a computer among the users too: the second
+			// entry of the same DN finds here what the first one added.
+			listed[dn] = addToLists(dn, own, listed[dn], groupByDN)
+			*memberOf = unionDNs(own, listed[dn])
+		}
+	}
+}
+
+// addToLists adds dn to the member list of each group of memberOf that does not
+// name it yet. listed holds the groups whose list does; it is returned with the
+// added ones. A group that is not in groupByDN has no list to add to.
+func addToLists(dn string, memberOf, listed []string, groupByDN map[string]*ldap.Group) []string {
+	inLists := make(map[string]struct{}, len(listed))
+	for _, groupDN := range listed {
+		inLists[groupDN] = struct{}{}
+	}
+
+	for _, groupDN := range memberOf {
+		group, visible := groupByDN[groupDN]
+		if _, known := inLists[groupDN]; known || !visible {
+			continue
+		}
+
+		group.Members = append(group.Members, dn)
+		listed = append(listed, groupDN)
+	}
+
+	return listed
+}
+
+// ownDNs returns list with each DN in the spelling that names holds for it, each
+// once and in the order of list. A DN that names does not hold keeps its spelling.
+// It builds a new slice: the directory client may keep the one it returned.
+func ownDNs(list []string, names map[string]string) []string {
+	if len(list) == 0 {
+		return nil
+	}
+
+	out := make([]string, 0, len(list))
+	seen := make(map[string]struct{}, len(list))
+
+	for _, dn := range list {
+		key := foldDN(dn)
+		if _, dup := seen[key]; dup {
+			continue
+		}
+
+		seen[key] = struct{}{}
+
+		if own, known := names[key]; known {
+			dn = own
+		}
+
+		out = append(out, dn)
+	}
+
+	return out
+}
+
+// foldDN is dn with its ASCII letters in lower case, as the admin check compares
+// DNs: a DN that is equal only under Unicode folding is another one.
+func foldDN(dn string) string {
+	for i := range len(dn) {
+		if 'A' <= dn[i] && dn[i] <= 'Z' {
+			folded := []byte(dn)
+			for ; i < len(folded); i++ {
+				if 'A' <= folded[i] && folded[i] <= 'Z' {
+					folded[i] += 'a' - 'A'
+				}
+			}
+
+			return string(folded)
+		}
+	}
+
+	return dn
+}

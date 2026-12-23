@@ -5,6 +5,10 @@ package ldap_cache
 // it serves a single request, which must not wait through a backoff.
 // Any failed search fails the whole snapshot.
 //
+// Each direct membership is on both sides, in the group's Members and in the
+// member's Groups or MemberOf, whichever of them the directory recorded; see
+// completeMemberships.
+//
 // The returned Manager runs no background refresh.
 func NewSnapshot(client LDAPClient) (*Manager, error) {
 	m := New(client)
@@ -23,6 +27,8 @@ func NewSnapshot(client LDAPClient) (*Manager, error) {
 	if err != nil {
 		return nil, err
 	}
+
+	completeMemberships(users, groups, computers)
 
 	m.Users.setAll(users)
 	m.Groups.setAll(groups)

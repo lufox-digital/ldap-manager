@@ -478,23 +478,26 @@ func (m *Manager) PopulateGroupsForComputer(computer *ldap.Computer) *FullLDAPCo
 	return PopulateGroupsForComputerFromData(computer, m.Groups.Get())
 }
 
-// OnAddUserToGroup updates cache when a user is added to a group.
-// Synchronizes both user and group cache entries to maintain consistency.
+// OnAddUserToGroup updates cache when a user, a computer or a group is added to
+// a group. Synchronizes the entries of the member and of the group to maintain
+// consistency.
 // Should be called after successful LDAP operations to keep cache current.
 func (m *Manager) OnAddUserToGroup(userDN, groupDN string) {
 	// The cache keeps its own copy: a DN from a form can lie in the memory of the
 	// request, which the next request overwrites.
 	userDN, groupDN = strings.Clone(userDN), strings.Clone(groupDN)
 
+	// A snapshot can be older than the directory and already hold the
+	// membership, so the change is added only once.
 	m.Users.update(func(user *ldap.User) {
-		if user.DN() != userDN {
-			return
-		}
-
-		// A snapshot can be older than the directory and already hold the
-		// membership, so the change is added only once.
-		if !slices.Contains(user.Groups, groupDN) {
+		if user.DN() == userDN && !slices.Contains(user.Groups, groupDN) {
 			user.Groups = append(user.Groups, groupDN)
+		}
+	})
+
+	m.Computers.update(func(computer *ldap.Computer) {
+		if computer.DN() == userDN && !slices.Contains(computer.Groups, groupDN) {
+			computer.Groups = append(computer.Groups, groupDN)
 		}
 	})
 
@@ -514,8 +517,9 @@ func (m *Manager) OnAddUserToGroup(userDN, groupDN string) {
 	})
 }
 
-// OnRemoveUserFromGroup updates cache when a user is removed from a group.
-// Synchronizes both user and group cache entries to maintain consistency.
+// OnRemoveUserFromGroup updates cache when a user, a computer or a group is
+// removed from a group. Synchronizes the entries of the member and of the group
+// to maintain consistency.
 // Should be called after successful LDAP operations to keep cache current.
 func (m *Manager) OnRemoveUserFromGroup(userDN, groupDN string) {
 	m.Users.update(func(user *ldap.User) {
@@ -524,6 +528,12 @@ func (m *Manager) OnRemoveUserFromGroup(userDN, groupDN string) {
 		}
 
 		user.Groups = withoutDN(user.Groups, groupDN)
+	})
+
+	m.Computers.update(func(computer *ldap.Computer) {
+		if computer.DN() == userDN {
+			computer.Groups = withoutDN(computer.Groups, groupDN)
+		}
 	})
 
 	m.Groups.update(func(group *ldap.Group) {
@@ -572,8 +582,8 @@ func (m *Manager) OnDeleteUser(userDN string) {
 	})
 }
 
-// OnDeleteGroup drops a group entry from the cache by DN and scrubs
-// memberOf references from every cached user and computer. See
+// OnDeleteGroup drops a group entry from the cache by DN and scrubs the
+// references to it from every cached user, computer and group. See
 // OnDeleteUser for the iteration-cost rationale.
 func (m *Manager) OnDeleteGroup(groupDN string) {
 	m.Groups.remove(groupDN)
@@ -584,6 +594,11 @@ func (m *Manager) OnDeleteGroup(groupDN string) {
 
 	m.Computers.update(func(computer *ldap.Computer) {
 		computer.Groups = withoutDN(computer.Groups, groupDN)
+	})
+
+	m.Groups.update(func(group *ldap.Group) {
+		group.Members = withoutDN(group.Members, groupDN)
+		group.MemberOf = withoutDN(group.MemberOf, groupDN)
 	})
 }
 
