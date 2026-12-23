@@ -8,6 +8,7 @@ package ldap_cache
 import (
 	"context"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -481,6 +482,10 @@ func (m *Manager) PopulateGroupsForComputer(computer *ldap.Computer) *FullLDAPCo
 // Synchronizes both user and group cache entries to maintain consistency.
 // Should be called after successful LDAP operations to keep cache current.
 func (m *Manager) OnAddUserToGroup(userDN, groupDN string) {
+	// The cache keeps its own copy: a DN from a form can lie in the memory of the
+	// request, which the next request overwrites.
+	userDN, groupDN = strings.Clone(userDN), strings.Clone(groupDN)
+
 	m.Users.update(func(user *ldap.User) {
 		if user.DN() != userDN {
 			return
