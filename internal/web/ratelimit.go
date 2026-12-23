@@ -1,6 +1,7 @@
 package web
 
 import (
+	"strings"
 	"sync"
 	"time"
 
@@ -85,7 +86,9 @@ func (rl *RateLimiter) RecordAttempt(ip string) bool {
 	entry, exists := rl.attempts[ip]
 
 	if !exists {
-		rl.attempts[ip] = &rateLimitEntry{
+		// The map keeps its own copy: c.IP() can lie in the memory of the
+		// request, which the next request overwrites.
+		rl.attempts[strings.Clone(ip)] = &rateLimitEntry{
 			count:     1,
 			firstSeen: now,
 		}
