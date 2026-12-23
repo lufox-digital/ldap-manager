@@ -79,8 +79,11 @@ func (a *App) handleGuestEntry(c fiber.Ctx) error {
 	if !found {
 		c.Status(fiber.StatusNotFound)
 
-		return a.renderGuestNotice(c, "Entry not found",
-			"There is no such entry, or it is not open to anonymous visitors. An address of an entry is valid until the server restarts.")
+		return a.renderGuestNotice(c, templates.GuestNoticeVM{
+			Title:   "Entry not found",
+			Text:    "There is no such entry, or it is not open to anonymous visitors. An address of an entry is valid until the server restarts.",
+			HasList: true,
+		})
 	}
 
 	vm := templates.GuestEntryVM{Label: entry.label()}
@@ -183,11 +186,11 @@ func (a *App) guestLabel(name string) string {
 func (a *App) guestUnavailable(c fiber.Ctx) error {
 	c.Status(fiber.StatusServiceUnavailable)
 
-	return a.renderGuestNotice(c, guestUnavailableTitle, guestUnavailableText)
+	return a.renderGuestNotice(c, templates.GuestNoticeVM{Title: guestUnavailableTitle, Text: guestUnavailableText})
 }
 
-func (a *App) renderGuestNotice(c fiber.Ctx, title, text string) error {
+func (a *App) renderGuestNotice(c fiber.Ctx, vm templates.GuestNoticeVM) error {
 	c.Set(fiber.HeaderContentType, fiber.MIMETextHTMLCharsetUTF8)
 
-	return templates.GuestNotice(title, text).Render(c.Context(), c.Response().BodyWriter())
+	return templates.GuestNotice(vm).Render(c.Context(), c.Response().BodyWriter())
 }

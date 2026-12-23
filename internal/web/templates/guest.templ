@@ -70,7 +70,7 @@ templ GuestList(vm GuestListVM) {
 			</div>
 		}
 		if vm.Incomplete {
-			<p class="dir-note">The directory did not deliver every entry, so the list may be incomplete.</p>
+			<p class="dir-note">Not every entry was read, so the list may be incomplete.</p>
 		}
 	}
 }
@@ -97,10 +97,13 @@ templ GuestEntry(vm GuestEntryVM) {
 }
 
 // GuestNotice says why there is nothing to show.
-templ GuestNotice(title, text string) {
-	@guestPage(title) {
-		<h1 class="list-table-page__title">{ title }</h1>
-		<p>{ text }</p>
+templ GuestNotice(vm GuestNoticeVM) {
+	@guestPage(vm.Title) {
+		<h1 class="list-table-page__title">{ vm.Title }</h1>
+		<p>{ vm.Text }</p>
+		if vm.HasList {
+			<p><a href="/guest" class="dir-view__link">Back to the directory</a></p>
+		}
 		<p><a href="/login" class="dir-view__link">Sign in</a></p>
 	}
 }

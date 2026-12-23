@@ -25,7 +25,7 @@ type GuestRow struct {
 }
 
 // GuestListVM is the guest list. Total counts the matches, of which Rows holds
-// the first; Incomplete is set when the directory did not deliver every entry.
+// the first; Incomplete is set when not every entry was read.
 type GuestListVM struct {
 	Query      string
 	Columns    []string
@@ -38,4 +38,12 @@ type GuestListVM struct {
 type GuestEntryVM struct {
 	Label      string
 	Attributes []DirectoryAttribute
+}
+
+// GuestNoticeVM says why there is nothing to show. HasList is set when the list
+// is available, so the page links to it.
+type GuestNoticeVM struct {
+	Title   string
+	Text    string
+	HasList bool
 }

@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"net"
@@ -199,6 +200,43 @@ func TestGuestDirectory_ConcurrentVisitorsShareOneReading(t *testing.T) {
 	assert.EqualValues(t, 1, reads.Load())
 }
 
+// An entry whose DN does not compare as below the base is dropped, and the log
+// names that cause when nothing else is left.
+func TestGuestDirectory_EntriesOutsideTheBaseAreNamedAsCause(t *testing.T) {
+	t.Parallel()
+
+	g := testGuests(t, "cn")
+	g.read = func(context.Context) (*guestSnapshot, error) {
+		snapshot := &guestSnapshot{}
+		g.collect(snapshot, []*goldap.Entry{goldap.NewEntry("cn=a,dc=other", map[string][]string{"cn": {"a"}})})
+
+		return snapshot, nil
+	}
+
+	_, err := g.load()
+	require.ErrorIs(t, err, errGuestOutside)
+}
+
+// The guest connection uses the TLS settings of the other LDAP connections.
+func TestNewGuests_TakesTheTLSSettings(t *testing.T) {
+	t.Parallel()
+
+	opts := &options.Opts{
+		LDAP:      ldap.Config{Server: "ldaps://x", BaseDN: accessBaseDN},
+		Anonymous: options.AnonymousBrowsing{Enabled: true, BaseDN: accessBaseDN, Attributes: []string{"cn"}},
+	}
+
+	g, err := newGuests(opts)
+	require.NoError(t, err)
+	assert.Nil(t, g.tlsConfig)
+
+	opts.TLSMinVersion = tls.VersionTLS13
+	g, err = newGuests(opts)
+	require.NoError(t, err)
+	require.NotNil(t, g.tlsConfig)
+	assert.Equal(t, uint16(tls.VersionTLS13), g.tlsConfig.MinVersion)
+}
+
 func TestGuestDirectory_NothingVisibleIsAFailure(t *testing.T) {
 	t.Parallel()
 
@@ -268,13 +306,17 @@ func TestGuest_TruncationIsStated(t *testing.T) {
 		return readBody(t, resp)
 	}
 
+	app.attributeLabels = map[string]string{"member": "People"}
+
 	list := get("/guest")
+	assert.Contains(t, list, ">People<")
 	assert.Equal(t, 2*guestCellCap, strings.Count(list, "value-"))
 	assert.Contains(t, list, "+295 more")
 	assert.Contains(t, list, "and more")
 	assert.Contains(t, list, "the list may be incomplete")
 
 	entry := get("/guest/entry/" + app.guests.idOf("cn=g,"+accessBaseDN))
+	assert.Contains(t, entry, ">People<")
 	assert.Equal(t, 2*directoryValueCap, strings.Count(entry, "value-"))
 	assert.Contains(t, entry, "+100 more")
 
@@ -305,4 +347,10 @@ func TestGuest_ListIsCappedAndEscaped(t *testing.T) {
 	assert.Equal(t, guestListCap, strings.Count(body, "/guest/entry/"))
 	assert.Contains(t, body, fmt.Sprintf("Showing the first %d of %d entries", guestListCap, guestListCap+5))
 	assert.NotContains(t, body, "<b>")
+
+	resp, err = app.fiber.Test(httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/guest.json", http.NoBody))
+	require.NoError(t, err)
+	body = readBody(t, resp)
+	assert.Equal(t, guestListCap, strings.Count(body, `"id":`))
+	assert.Contains(t, body, fmt.Sprintf(`"total":%d`, guestListCap+5))
 }

@@ -248,7 +248,8 @@ The template caching system provides:
 
 - **LDAP Authentication**: Direct validation against directory server
 - **Session Management**: HTTP-only, SameSite=Strict cookies
-- **User Context**: All operations performed with authenticated user's credentials
+- **User Context**: All operations performed with authenticated user's credentials, except the reads for
+  [anonymous browsing](../user-guide/configuration.md#anonymous-browsing), which use an anonymous bind
 - **Automatic Expiration**: Configurable session timeouts
 
 ### Security Headers

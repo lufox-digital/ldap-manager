@@ -50,6 +50,7 @@ type guestEntry struct {
 type guestSnapshot struct {
 	entries   []guestEntry
 	truncated bool
+	outside   int // entries dropped because their DN is not below the base
 }
 
 // guestDirectory reads the directory with an anonymous bind and keeps the
@@ -122,6 +123,9 @@ func (g *guestDirectory) load() (*guestSnapshot, error) {
 	g.snapshot, g.err = read(ctx)
 	if g.err == nil && len(g.snapshot.entries) == 0 {
 		g.err = errGuestEmpty
+		if g.snapshot.outside > 0 {
+			g.err = errGuestOutside
+		}
 	}
 
 	ttl := guestDirectoryTTL
@@ -204,6 +208,8 @@ func (g *guestDirectory) readAnonymously(ctx context.Context) (*guestSnapshot, e
 func (g *guestDirectory) collect(snapshot *guestSnapshot, entries []*goldap.Entry) {
 	for _, entry := range entries {
 		if !dnUnderBase(entry.DN, g.baseDN) {
+			snapshot.outside++
+
 			continue
 		}
 
@@ -323,3 +329,9 @@ func (s *guestSnapshot) search(text string) []guestEntry {
 
 // errGuestEmpty means that the anonymous bind was accepted and shows nothing.
 var errGuestEmpty = errors.New("anonymous browsing: the directory shows no entry to an anonymous bind")
+
+// errGuestOutside means that every entry came back with a DN that does not
+// compare as below the configured base. The server resolves spellings of the
+// base, such as another name of an attribute type, that the comparison does not.
+var errGuestOutside = errors.New("anonymous browsing: the directory names its entries outside the configured base DN; " +
+	"write the base DN as the directory returns it")

@@ -48,21 +48,22 @@ func seedGuestDirectory(t *testing.T, env *ldapIntegrationEnv) {
 		require.NoError(t, l.Add(add))
 	}
 
-	for dn, a := range map[string][2]string{
-		"cn=open-person," + guestStaffDN:                {"open-person", "4711"},
-		"uid=private-uid," + guestStaffDN:               {"uid-person", "4712"},
-		"cn=secret-person," + guestStaffDN:              {"secret-person", "4713"},
-		"cn=internal-person,ou=internal," + scopeBaseDN: {"internal-person", "4714"},
+	// Not in the order of the names, so a list in order was sorted.
+	for _, a := range [][3]string{
+		{"uid=private-uid," + guestStaffDN, "uid-person", "4712"},
+		{"cn=secret-person," + guestStaffDN, "secret-person", "4713"},
+		{"cn=open-person," + guestStaffDN, "open-person", "4711"},
+		{"cn=internal-person,ou=internal," + scopeBaseDN, "internal-person", "4714"},
 	} {
-		add := goldap.NewAddRequest(dn, nil)
+		add := goldap.NewAddRequest(a[0], nil)
 		add.Attribute("objectClass", []string{"inetOrgPerson", "organizationalPerson", "person", "top"})
-		add.Attribute("cn", []string{a[0]})
-		add.Attribute("sn", []string{"surname-" + a[0]})
-		add.Attribute("telephoneNumber", []string{a[1]})
-		add.Attribute("mail", []string{a[0] + "@hidden.test"})
+		add.Attribute("cn", []string{a[1]})
+		add.Attribute("sn", []string{"surname-" + a[1]})
+		add.Attribute("telephoneNumber", []string{a[2]})
+		add.Attribute("mail", []string{a[1] + "@hidden.test"})
 		add.Attribute("description", []string{"not-opened"})
 
-		if strings.HasPrefix(dn, "uid=") {
+		if strings.HasPrefix(a[0], "uid=") {
 			add.Attribute("uid", []string{"private-uid"})
 		}
 
@@ -228,7 +229,7 @@ func TestIntegration_AnonymousBrowsing(t *testing.T) {
 		status, body, _ := guestGet(t, app, "/guest", cookies...)
 		assert.Equal(t, http.StatusOK, status)
 		assert.Equal(t, list, body)
-		assert.Empty(t, app.loginAccess.sessions, "a guest page asks nothing about the session")
+		assert.Empty(t, app.loginAccess.sessions, "the restriction does not run on a guest page")
 
 		_, _, location := guestGet(t, app, "/users", cookies...)
 		assert.Equal(t, "/login", location, "the refused user gets the guest pages and nothing else")
