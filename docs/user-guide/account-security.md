@@ -186,7 +186,7 @@ The signed-in user needs read access to these attributes of the displayed entry.
 
 | Row | Active Directory | OpenLDAP with ppolicy |
 | --- | --- | --- |
-| Locked | `msDS-User-Account-Control-Computed` (lock bit), `lockoutTime` for the time | read and search access to `pwdAccountLockedTime`, `pwdAccountTmpLockoutEnd` and `pwdPolicySubentry`, the subschema named by the root DSE, `pwdStartTime`, `pwdEndTime`, `pwdLastSuccess`, `pwdChangedTime`, and `pwdLockout`, `pwdLockoutDuration`, `pwdMaxIdle`, `pwdAttribute` of the policy entry (read and search access to `pwdLockout` and `pwdLockoutDuration`) |
+| Locked | `msDS-User-Account-Control-Computed` (lock bit), `lockoutTime` for the time | read and search access to `pwdAccountLockedTime`, `pwdAccountTmpLockoutEnd`, `pwdPolicySubentry`, `pwdLastSuccess` and `pwdChangedTime`, the subschema named by the root DSE, `pwdStartTime`, `pwdEndTime`, and `pwdLockout`, `pwdLockoutDuration`, `pwdMaxIdle`, `pwdAttribute` of the policy entry (read and search access to the first three) |
 | Failed sign-in attempts | `badPwdCount`, `badPasswordTime` | `pwdFailureTime` |
 | Last password change | `pwdLastSet` | `pwdChangedTime` |
 | Password change required | `msDS-User-Account-Control-Computed` (password expired bit) | `pwdReset` of the entry and `pwdMustChange` of the policy entry |
@@ -236,9 +236,10 @@ The library reads an account as not locked only when every lock attribute withou
 search with the filter `(!(attribute=*))` matches the entry, which needs search access to the attribute, and for
 `pwdAccountLockedTime` the subschema must define it. The same holds for a `pwdLockout` or `pwdLockoutDuration` that
 the policy entry does not show. Where it cannot prove that, or cannot read the policy, the row reads "Unknown" and
-names the recorded stamp and the reason. An unreadable `pwdStartTime`, `pwdEndTime` or `pwdLastSuccess` reads as
-absent. The row also reads "Unknown" when the policy has a `pwdMaxIdle` this page cannot read, or has an idle limit
-and shows this page no `pwdLockout`.
+names the recorded stamp and the reason. The page proves the same for the idle limit: when the user may not read
+`pwdMaxIdle` of the policy, or the time the limit counts from (`pwdLastSuccess`, else `pwdChangedTime`), the row reads
+"Unknown". An entry that provably has neither time is not limited, as in slapd, and neither is one whose directory does
+not define `pwdMaxIdle`. An unreadable `pwdStartTime` or `pwdEndTime` reads as absent.
 
 OpenLDAP returns `pwdPolicySubentry` only when it is stored in the user entry. A user who gets the policy only from
 the overlay's `olcPPolicyDefault` has no policy this page can name, so the lock and expiry rows read "Unknown" for

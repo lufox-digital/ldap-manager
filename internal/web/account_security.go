@@ -6,6 +6,7 @@ import (
 	"iter"
 	"math"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -775,10 +776,12 @@ type ppolicyPolicy struct {
 	lockout bool
 	// mustChange is pwdMustChange: "TRUE", "FALSE", or "" when not readable.
 	mustChange string
-	// maxIdle is pwdMaxIdle, 0 when absent; maxIdleWhy says so when it has a
-	// value this page cannot read.
-	maxIdle    time.Duration
-	maxIdleWhy string
+	// maxIdle is pwdMaxIdle, 0 when absent; maxIdleShown is false when the
+	// policy shows none. maxIdleWhy says why the idle limit cannot be checked:
+	// a value this page cannot read, or see idleLimitHidden.
+	maxIdle      time.Duration
+	maxIdleShown bool
+	maxIdleWhy   string
 	// lockoutWhy is set when pwdLockout cannot be established, in words for
 	// the user. The rest of the policy stays usable.
 	lockoutWhy string
@@ -810,6 +813,8 @@ func readPpolicy(ctx context.Context, client securityClient, policyDN string) (p
 	policy.lockout, policy.lockoutWhy = lockoutFlag(entry)
 
 	if raw := entry.GetEqualFoldAttributeValue("pwdMaxIdle"); raw != "" {
+		policy.maxIdleShown = true
+
 		var ok bool
 		if policy.maxIdle, ok = policySeconds(raw); !ok {
 			policy.maxIdleWhy = "pwdMaxIdle of the password policy has a value this page cannot read."
@@ -870,6 +875,10 @@ func ppolicySecurity(
 	state, stateErr := client.AccountLockStateFor(ctx, userDN)
 	if stateErr != nil {
 		log.Warn().Err(stateErr).Str("dn", userDN).Msg("account security: reading the lock state failed")
+	}
+
+	if policy != nil && policy.maxIdleWhy == "" && state.Status == ldap.AccountNotLocked && !state.LockoutNotEnforced {
+		policy.maxIdleWhy = idleLimitHidden(ctx, client, entry, userDN, policy, policyDN)
 	}
 
 	expiry, expiryErr := ppolicyExpiry(ctx, client, entry, userDN)
@@ -948,6 +957,112 @@ func accountValidityRow(entry *goldap.Entry, now time.Time) (templates.AccountSe
 	}
 
 	return templates.AccountSecurityRow{}, false
+}
+
+// idleLimitHidden is why the idle limit cannot be checked: the policy may have
+// a pwdMaxIdle, or the entry a time that it counts from, which the signed-in
+// user may not read. It is empty when they are readable or provably absent, and
+// when the policy does not lock; slapd applies no limit to an entry without
+// either time.
+func idleLimitHidden(
+	ctx context.Context, client securityClient, entry *goldap.Entry, userDN string, policy *ppolicyPolicy, policyDN string,
+) string {
+	if policy.lockoutWhy == "" && !policy.lockout {
+		return ""
+	}
+
+	if !policy.maxIdleShown {
+		return hiddenWhy(ctx, client, policyDN, "pwdMaxIdle", "pwdMaxIdle of the password policy is not readable with your account.")
+	}
+
+	if policy.maxIdle <= 0 {
+		return ""
+	}
+
+	// In slapd's order: pwdChangedTime counts only without a pwdLastSuccess.
+	for _, attr := range []string{"pwdLastSuccess", "pwdChangedTime"} {
+		if entry.GetEqualFoldAttributeValue(attr) != "" {
+			return ""
+		}
+
+		why := hiddenWhy(ctx, client, userDN, attr,
+			attr+" of the entry is not readable with your account, so its idle limit (pwdMaxIdle) cannot be checked.")
+		if why != "" {
+			return why
+		}
+	}
+
+	return ""
+}
+
+// hiddenWhy is empty when the entry dn provably has no attr, else why, or the
+// reason when the directory could not be read.
+func hiddenWhy(ctx context.Context, client entrySearcher, dn, attr, why string) string {
+	absent, err := provablyAbsent(ctx, client, dn, attr)
+	if err != nil {
+		log.Warn().Err(err).Str("dn", dn).Str("attribute", attr).Msg("account security: checking for a hidden attribute failed")
+
+		return readFailureReason(err)
+	}
+
+	if absent {
+		return ""
+	}
+
+	return why
+}
+
+// provablyAbsent reports whether the entry dn holds no attr. A missing value
+// alone proves nothing: the answer looks the same when the bind may not read
+// it. The filter (!(attr=*)) matches only when the bind may search attr and
+// the entry has none. It never matches for an attribute that the server does
+// not define, which no entry can hold.
+func provablyAbsent(ctx context.Context, client entrySearcher, dn, attr string) (bool, error) {
+	matched, err := readBase(ctx, client, dn, "(!("+attr+"=*))", "1.1")
+	if err != nil || matched != nil {
+		return matched != nil, err
+	}
+
+	root, err := readBase(ctx, client, "", "(objectClass=*)", "subschemaSubentry")
+	if err != nil || root == nil {
+		return false, err
+	}
+
+	schemaDN := root.GetEqualFoldAttributeValue("subschemaSubentry")
+	if schemaDN == "" {
+		return false, nil
+	}
+
+	schema, err := readBase(ctx, client, schemaDN, "(objectClass=subschema)", "attributeTypes")
+	if err != nil || schema == nil {
+		return false, err
+	}
+
+	types := schema.GetEqualFoldAttributeValues("attributeTypes")
+	defined := slices.ContainsFunc(types, func(description string) bool {
+		return strings.Contains(strings.ToLower(description), "'"+strings.ToLower(attr)+"'")
+	})
+
+	return len(types) > 0 && !defined, nil
+}
+
+// readBase returns the entry dn with attr when it matches filter, or nil when
+// it does not or when the bind may not see it.
+func readBase(ctx context.Context, client entrySearcher, dn, filter, attr string) (*goldap.Entry, error) {
+	req := goldap.NewSearchRequest(
+		dn, goldap.ScopeBaseObject, goldap.NeverDerefAliases, 1, int(ownEntryReadTimeout/time.Second), false,
+		filter, []string{attr}, nil,
+	)
+
+	for entry, err := range client.SearchIter(ctx, req) {
+		if err != nil && hidden(err) {
+			return nil, nil //nolint:nilnil // no entry is an answer here
+		}
+
+		return entry, err
+	}
+
+	return nil, ctx.Err()
 }
 
 // idleLimitPassed reports whether the idle limit of the policy (pwdMaxIdle)

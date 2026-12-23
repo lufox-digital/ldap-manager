@@ -16,7 +16,7 @@ import (
 // wireEntry is one entry the in-process LDAP server returns.
 type wireEntry struct {
 	dn    string
-	attrs [][2]string // attribute name and one value, in the order sent
+	attrs [][2]string // attribute name and one value, in the order sent; equal names in a row are one attribute
 }
 
 // wireSearch is a search as the in-process LDAP server received it.
@@ -159,11 +159,16 @@ func writeLDAPEntry(conn net.Conn, id int64, e wireEntry) {
 	op.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, e.dn, "DN"))
 
 	attrs := ber.Encode(ber.ClassUniversal, ber.TypeConstructed, ber.TagSequence, nil, "Attributes")
-	for _, a := range e.attrs {
+	for i := 0; i < len(e.attrs); {
+		name := e.attrs[i][0]
 		attr := ber.Encode(ber.ClassUniversal, ber.TypeConstructed, ber.TagSequence, nil, "Attribute")
-		attr.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, a[0], "Type"))
+		attr.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, name, "Type"))
+
 		values := ber.Encode(ber.ClassUniversal, ber.TypeConstructed, ber.TagSet, nil, "Values")
-		values.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, a[1], "Value"))
+		for ; i < len(e.attrs) && e.attrs[i][0] == name; i++ {
+			values.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, e.attrs[i][1], "Value"))
+		}
+
 		attr.AppendChild(values)
 		attrs.AppendChild(attr)
 	}
