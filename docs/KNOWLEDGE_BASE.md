@@ -29,7 +29,7 @@ Use Ctrl+F or Command+F to search this document for:
 | **Architecture**      | [Architecture Overview](development/architecture.md)               | [Architecture Detailed](development/architecture-detailed.md)                            | [AGENTS.md](../AGENTS.md)                                    |
 | **Development Setup** | [Development Setup](development/setup.md)                          | [Docker Development](DOCKER_DEVELOPMENT.md), [Contributing](development/contributing.md) | [AGENTS.md](../AGENTS.md)                                    |
 | **Security**          | [Security Configuration](operations/security-configuration.md)     | [Architecture § Security](development/architecture.md#security-architecture)             | [AGENTS.md Security](../internal/AGENTS.md#security--safety) |
-| **Performance**       | [Performance Optimization](operations/performance-optimization.md) | [Monitoring](operations/monitoring.md)                                                   | [Benchmarks](INDEX.md#performance-benchmarks)                |
+| **Performance**       | [Performance Optimization](operations/performance-optimization.md) | [Monitoring](operations/monitoring.md)                                                   | [Benchmarks](INDEX.md#-performance-benchmarks)               |
 | **Troubleshooting**   | [Troubleshooting Guide](operations/troubleshooting.md)             | [Monitoring](operations/monitoring.md)                                                   | [Health Checks](user-guide/api.md#health-checks)             |
 
 ### By Persona
@@ -72,8 +72,8 @@ Use Ctrl+F or Command+F to search this document for:
 **Documentation:**
 
 - Implementation: [auth.go](INDEX.md#internalweb---http-server--handlers) in internal/web/
-- Configuration: [Configuration Reference](user-guide/configuration.md#session-configuration)
-- Security: [Security Configuration](operations/security-configuration.md#authentication)
+- Configuration: [Configuration Reference](user-guide/configuration.md#session-management)
+- Security: [Security Configuration](operations/security-configuration.md#ldap-authentication-security)
 - AGENTS.md: [Web Security Patterns](../internal/web/AGENTS.md#security--safety)
 
 **Key Functions:**
@@ -107,7 +107,6 @@ SESSION_DURATION=30m                  # Session timeout
 
 - Architecture: [LDAP Connection Pooling](../claudedocs/ldap-connection-pooling.md)
 - Configuration: [INDEX.md § Pool Configuration](INDEX.md#configuration-locations)
-- Analysis: [Project Context](../claudedocs/project-context-2025-09-30.md)
 
 **Key Configuration (PR #267 Updates):**
 
@@ -140,8 +139,7 @@ LDAP_POOL_HEALTH_CHECK_INTERVAL=30s   # Health check frequency
 **Documentation:**
 
 - Implementation: [cache.go](INDEX.md#internalldap_cache---ldap-entity-caching-90-coverage) and [manager.go](INDEX.md#internalldap_cache---ldap-entity-caching-90-coverage)
-- Performance: [Cache Optimization](../claudedocs/cache-optimization-summary.md)
-- Benchmarks: [INDEX.md § Performance](INDEX.md#performance-benchmarks)
+- Benchmarks: [INDEX.md § Performance](INDEX.md#-performance-benchmarks)
 
 **Performance (PR #267 Improvements):**
 
@@ -172,7 +170,6 @@ Refresh()                                  // Background update cycle
 **Documentation:**
 
 - Implementation: [template_cache.go](INDEX.md#internalweb---http-server--handlers)
-- Performance: [Template Caching Optimization](../claudedocs/template-caching-performance-optimization.md)
 
 **Performance:**
 
@@ -445,7 +442,6 @@ curl http://localhost:3000/debug/ldap-pool
 **[Architecture Overview](development/architecture.md)**
 
 - Deep Dive: [Architecture Detailed](development/architecture-detailed.md)
-- Analysis: [Comprehensive Analysis](../claudedocs/comprehensive-project-analysis.md)
 - Code: [AGENTS.md](../AGENTS.md)
 
 **[Development Setup](development/setup.md)**

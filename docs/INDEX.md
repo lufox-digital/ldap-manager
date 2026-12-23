@@ -28,8 +28,6 @@ Major improvements delivered:
 - ✅ **Security Hardening** - GitHub Actions SHA-256 pinning for supply chain security
 - ✅ **Upstream PR #45** - Multi-key indexed cache merged into simple-ldap-go v1.5.0
 
-📖 **Details:** See [Project Context](../claudedocs/project-context-2025-09-30.md) for complete analysis
-
 ---
 
 ## 📚 Documentation Structure
@@ -64,13 +62,13 @@ Contributing, architecture, and development practices:
 
 Deployment, monitoring, and production management:
 
-| Document                                                               | Purpose                          | Integration Points                                                                                           |
-| ---------------------------------------------------------------------- | -------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| **[Deployment Guide](operations/deployment.md)**                       | Production deployment strategies | → [Configuration](user-guide/configuration.md), [Docker](DOCKER_DEVELOPMENT.md)                              |
-| **[Monitoring & Troubleshooting](operations/monitoring.md)**           | Operational procedures           | → [Health Endpoints](user-guide/api.md#health-checks), [Performance](operations/performance-optimization.md) |
-| **[Performance Optimization](operations/performance-optimization.md)** | Tuning & optimization            | → [Architecture](development/architecture.md#performance), [Troubleshooting](operations/troubleshooting.md)  |
-| **[Security Configuration](operations/security-configuration.md)**     | Hardening & best practices       | → [Configuration](user-guide/configuration.md), [Architecture](development/architecture.md#security)         |
-| **[Troubleshooting Guide](operations/troubleshooting.md)**             | Problem resolution               | → [Monitoring](operations/monitoring.md), [Logs Analysis](operations/monitoring.md#logging)                  |
+| Document                                                               | Purpose                          | Integration Points                                                                                                       |
+| ---------------------------------------------------------------------- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| **[Deployment Guide](operations/deployment.md)**                       | Production deployment strategies | → [Configuration](user-guide/configuration.md), [Docker](DOCKER_DEVELOPMENT.md)                                          |
+| **[Monitoring & Troubleshooting](operations/monitoring.md)**           | Operational procedures           | → [Health Endpoints](user-guide/api.md#health-checks), [Performance](operations/performance-optimization.md)             |
+| **[Performance Optimization](operations/performance-optimization.md)** | Tuning & optimization            | → [Architecture](development/architecture.md#performance-architecture), [Troubleshooting](operations/troubleshooting.md) |
+| **[Security Configuration](operations/security-configuration.md)**     | Hardening & best practices       | → [Configuration](user-guide/configuration.md), [Architecture](development/architecture.md#security-architecture)        |
+| **[Troubleshooting Guide](operations/troubleshooting.md)**             | Problem resolution               | → [Monitoring](operations/monitoring.md), [Logs Analysis](operations/monitoring.md#log-monitoring)                       |
 
 ---
 
@@ -86,60 +84,6 @@ New! AI coding assistant guidelines with scoped context:
 | **[internal/web/AGENTS.md](../internal/web/AGENTS.md)** | HTTP handlers, Templ, Fiber      | Web development, templates    |
 
 **Precedence Rule:** Nearest AGENTS.md wins. Use the closest file to your work location.
-
----
-
-## 📊 claudedocs/ Analysis Reports
-
-Comprehensive technical analysis and session documentation (21 reports):
-
-### Architecture & Design
-
-| Report                                                                            | Focus                                                         | Last Updated |
-| --------------------------------------------------------------------------------- | ------------------------------------------------------------- | ------------ |
-| [**Project Context**](../claudedocs/project-context-2025-09-30.md)                | Complete project overview with architecture, metrics, quality | 2025-09-30   |
-| [**Comprehensive Analysis**](../claudedocs/comprehensive-project-analysis.md)     | Deep-dive technical analysis across all components            | 2025-09-30   |
-| [**Architecture Detailed**](../claudedocs/comprehensive-analysis-final-report.md) | Final architecture report with recommendations                | 2025-09-30   |
-| [**LDAP Connection Pooling**](../claudedocs/ldap-connection-pooling.md)           | Connection pool design and optimization                       | 2025-09-30   |
-
-### Security & Quality
-
-| Report                                                                        | Focus                                               | Last Updated |
-| ----------------------------------------------------------------------------- | --------------------------------------------------- | ------------ |
-| [**Security Analysis**](../claudedocs/security-analysis-report.md)            | Comprehensive security audit and recommendations    | 2025-09-30   |
-| [**Security Implementation**](../claudedocs/security-implementation.md)       | Security features and best practices applied        | 2025-09-30   |
-| [**Code Quality Analysis**](../claudedocs/code-quality-analysis.md)           | Quality metrics, linting, technical debt assessment | 2025-09-30   |
-| [**Test Coverage Report**](../claudedocs/test-coverage-improvement-report.md) | Coverage analysis and improvement strategies        | 2025-09-30   |
-
-### Performance & Optimization
-
-| Report                                                                             | Focus                                      | Last Updated |
-| ---------------------------------------------------------------------------------- | ------------------------------------------ | ------------ |
-| [**Template Caching**](../claudedocs/template-caching-performance-optimization.md) | Multi-level template cache optimization    | 2025-09-30   |
-| [**Cache Optimization**](../claudedocs/cache-optimization-summary.md)              | LDAP cache performance improvements        | 2025-09-30   |
-| [**Frontend Optimization**](../claudedocs/frontend-optimization-results.md)        | CSS, assets, and frontend performance      | 2025-09-30   |
-| [**CSS Build Guide**](../claudedocs/css-build-optimization-guide.md)               | TailwindCSS optimization and build process | 2025-09-30   |
-
-### Documentation & Implementation
-
-| Report                                                                              | Focus                                         | Last Updated |
-| ----------------------------------------------------------------------------------- | --------------------------------------------- | ------------ |
-| [**Documentation Index**](../claudedocs/documentation-index-report-2025-09-30.md)   | Complete documentation structure and coverage | 2025-09-30   |
-| [**Inline Documentation**](../claudedocs/inline-documentation-report-2025-09-30.md) | Code documentation quality and standards      | 2025-09-30   |
-| [**Implementation Summary**](../claudedocs/implementation-summary.md)               | Feature implementation details and decisions  | 2025-09-30   |
-| [**Frontend Fixes**](../claudedocs/frontend-fixes-implementation-summary.md)        | Frontend bug fixes and improvements           | 2025-09-30   |
-
-### Project Maintenance
-
-| Report                                                                    | Focus                                        | Last Updated |
-| ------------------------------------------------------------------------- | -------------------------------------------- | ------------ |
-| [**Cleanup Analysis**](../claudedocs/cleanup_analysis.md)                 | Code cleanup and refactoring opportunities   | 2025-09-30   |
-| [**Cleanup Report**](../claudedocs/cleanup_report.md)                     | Completed cleanup tasks                      | 2025-09-30   |
-| [**Frontend Analysis**](../claudedocs/comprehensive-frontend-analysis.md) | Complete frontend architecture review        | 2025-09-30   |
-| [**CSS Analysis**](../claudedocs/css-analysis.md)                         | CSS structure and optimization opportunities | 2025-09-30   |
-
-**Purpose:** These reports provide deep technical insights for developers, architects, and operations teams. Generated
-during development sessions for knowledge preservation and decision documentation.
 
 ---
 
@@ -208,14 +152,14 @@ during development sessions for knowledge preservation and decision documentatio
 
 ### Common Tasks
 
-| Task              | Command        | Documentation                                       |
-| ----------------- | -------------- | --------------------------------------------------- |
-| Setup development | `make setup`   | [Development Setup](development/setup.md)           |
-| Start dev server  | `make dev`     | [Docker Development](DOCKER_DEVELOPMENT.md)         |
-| Run tests         | `make test`    | [Contributing](development/contributing.md#testing) |
-| Run linter        | `make lint`    | [AGENTS.md](../AGENTS.md#minimal-pre-commit-checks) |
-| Build production  | `make build`   | [Deployment](operations/deployment.md)              |
-| Health check      | `curl /health` | [API Docs](user-guide/api.md#health-checks)         |
+| Task              | Command        | Documentation                                                    |
+| ----------------- | -------------- | ---------------------------------------------------------------- |
+| Setup development | `make setup`   | [Development Setup](development/setup.md)                        |
+| Start dev server  | `make dev`     | [Docker Development](DOCKER_DEVELOPMENT.md)                      |
+| Run tests         | `make test`    | [Contributing](development/contributing.md#testing-requirements) |
+| Run linter        | `make lint`    | [AGENTS.md](../AGENTS.md#minimal-pre-commit-checks)              |
+| Build production  | `make build`   | [Deployment](operations/deployment.md)                           |
+| Health check      | `curl /health` | [API Docs](user-guide/api.md#health-checks)                      |
 
 ### Key Endpoints
 
@@ -286,7 +230,7 @@ Critical security information and best practices:
 | Authentication            | [Architecture § Security](development/architecture.md#security-architecture) | 🔴 Critical  |
 | Session Management        | [Security Config](operations/security-configuration.md)                      | 🔴 Critical  |
 | LDAP Injection Prevention | [AGENTS.md § Security](../internal/AGENTS.md#security--safety)               | 🔴 Critical  |
-| Secrets Management        | [Configuration](user-guide/configuration.md#secrets)                         | 🔴 Critical  |
+| Secrets Management        | [Configuration](user-guide/configuration.md#service-account-security)        | 🔴 Critical  |
 | Input Validation          | [Web AGENTS.md](../internal/web/AGENTS.md#security--safety)                  | 🟡 Important |
 
 ---
@@ -298,10 +242,8 @@ Current project health indicators:
 - **Test Coverage:** 80% minimum (90% for ldap_cache, 50% for templates)
 - **Linting:** 20+ enabled linters via golangci-lint
 - **Technical Debt:** 0 TODO/FIXME markers
-- **Documentation Coverage:** ✅ Comprehensive (20 docs + 4 AGENTS.md + 21 claudedocs reports)
+- **Documentation Coverage:** ✅ Comprehensive (20 docs + 4 AGENTS.md)
 - **CI/CD:** 3 automated workflows (quality, check, docker)
-
-📖 **Details:** [Project Context Report](../claudedocs/project-context-2025-09-30.md)
 
 ---
 
@@ -456,6 +398,6 @@ Potential future enhancements (not committed):
 ---
 
 This index is maintained automatically and manually. Last comprehensive update: 2025-09-30 (Enhanced with PR #267
-details, claudedocs integration, and API module reference)
+details and API module reference)
 
 **📌 Bookmark this page** - it's your hub for all LDAP Manager documentation.
