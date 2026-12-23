@@ -1,6 +1,7 @@
 package web
 
 import (
+	"net/netip"
 	"strings"
 	"sync"
 	"time"
@@ -10,7 +11,8 @@ import (
 )
 
 // RateLimiter provides IP-based rate limiting for authentication endpoints.
-// It tracks failed login attempts and blocks IPs that exceed the threshold.
+// It tracks login attempts and blocks IPs that exceed the threshold. IPv6
+// addresses count per /64.
 type RateLimiter struct {
 	mu           sync.RWMutex
 	attempts     map[string]*rateLimitEntry
@@ -42,11 +44,34 @@ func (e *rateLimitEntry) failed() int {
 	return total
 }
 
+// ipv6ClientBits is the prefix that counts as one client: a network gives at
+// least a /64 to a client, which chooses its addresses from it.
+const ipv6ClientBits = 64
+
+// limiterKey is what the attempts from ip count for: the address, or for IPv6
+// its /64. An IPv4 address mapped in IPv6 is that IPv4 address. The key is a
+// copy, since c.IP() can lie in the memory of the request, which the next
+// request overwrites.
+func limiterKey(ip string) string {
+	addr, err := netip.ParseAddr(ip)
+	if err != nil {
+		return strings.Clone(ip)
+	}
+
+	addr = addr.Unmap()
+	if addr.Is4() {
+		return addr.String()
+	}
+
+	return netip.PrefixFrom(addr, ipv6ClientBits).Masked().String()
+}
+
 // signInAttempt is one attempt that Reserve admitted. It counts against the
 // limit until the first call of Fail, Succeed or Release settles it.
 type signInAttempt struct {
 	limiter *RateLimiter
-	ip      string
+	key     string // of the entry in the limiter
+	ip      string // for the log
 	name    string
 	entry   *rateLimitEntry
 	settled bool
@@ -110,13 +135,12 @@ func (rl *RateLimiter) Reserve(ip, username string) *signInAttempt {
 
 	now := time.Now()
 
-	entry, exists := rl.attempts[ip]
+	key := limiterKey(ip)
+
+	entry, exists := rl.attempts[key]
 	if !exists {
-		// The map keeps its own copy: c.IP() can lie in the memory of the
-		// request, which the next request overwrites.
-		ip = strings.Clone(ip)
 		entry = &rateLimitEntry{failures: map[string]int{}}
-		rl.attempts[ip] = entry
+		rl.attempts[key] = entry
 	}
 
 	entry.expire(now, rl.windowPeriod, rl.blockPeriod)
@@ -128,7 +152,7 @@ func (rl *RateLimiter) Reserve(ip, username string) *signInAttempt {
 	entry.pending++
 
 	return &signInAttempt{
-		limiter: rl, ip: strings.Clone(ip), name: strings.Clone(strings.ToLower(username)), entry: entry,
+		limiter: rl, key: key, ip: strings.Clone(ip), name: strings.Clone(strings.ToLower(username)), entry: entry,
 	}
 }
 
@@ -167,6 +191,7 @@ func (t *signInAttempt) Fail() bool {
 			t.entry.blockedAt = now
 			log.Warn().
 				Str("ip", t.ip).
+				Str("blocked", t.key).
 				Int("attempts", failed).
 				Msg("IP blocked due to too many failed login attempts")
 		}
@@ -201,7 +226,7 @@ func (t *signInAttempt) settle(record func(*RateLimiter)) bool {
 		record(rl)
 
 		if t.entry.idle() {
-			delete(rl.attempts, t.ip)
+			delete(rl.attempts, t.key)
 		}
 	}
 
@@ -215,7 +240,7 @@ func (rl *RateLimiter) IsBlocked(ip string) bool {
 	rl.mu.RLock()
 	defer rl.mu.RUnlock()
 
-	entry, exists := rl.attempts[ip]
+	entry, exists := rl.attempts[limiterKey(ip)]
 	if !exists {
 		return false
 	}
@@ -296,7 +321,7 @@ func (rl *RateLimiter) GetRemainingAttempts(ip string) int {
 	rl.mu.RLock()
 	defer rl.mu.RUnlock()
 
-	entry, exists := rl.attempts[ip]
+	entry, exists := rl.attempts[limiterKey(ip)]
 	if !exists {
 		return rl.maxAttempts
 	}
