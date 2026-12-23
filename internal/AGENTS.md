@@ -384,9 +384,8 @@ func skipIfNoLDAP(t *testing.T) *ldapIntegrationEnv {
 - **LDAP evaluation belongs in [simple-ldap-go](https://github.com/lufox-digital/simple-ldap-go)**: the library decides
   what directory attributes mean (lock state, password expiry, password policy); this repository calls it and renders
   the answer. If the library lacks a function, add and release it there first. `web/account_security.go` still
-  evaluates some attributes itself, for example the ppolicy idle limit, validity window and expiry. Fix bugs there in
-  place; put new evaluation into the library. Do not replace `ppolicyExpiryRow` with `PasswordExpiryFor` as it is: the
-  page reports an unreadable `pwdMaxAge` as unknown, and the library reports it as no expiry
+  evaluates some attributes itself, for example the ppolicy idle limit and validity window. Fix bugs in that
+  file in place; put new evaluation into the library
 - **No panics**: Production code must handle all errors gracefully
 - **Test coverage**: Minimum 80% enforced by `.testcoverage.yml`
 - **LDAP safety**: Always escape user input with `ldap.EscapeFilter()`
