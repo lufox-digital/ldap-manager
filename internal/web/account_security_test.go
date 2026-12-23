@@ -680,7 +680,9 @@ func TestAccountSecurityPpolicy_LockNeedsTheLockoutFlagAndAValidDuration(t *test
 		user["pwdChangedTime"] = []string{ldapTime(securityNow.Add(-time.Hour))}
 		f := policyClient(user, cases["pwdLockout hidden"].policy)
 
-		assert.Equal(t, "2027-03-18 11:00 UTC", rowOf(t, buildPpolicy(t, f), labelExpires).Value)
+		f.expiry = ldap.PasswordExpiry{Status: ldap.PasswordExpires, At: securityNow.Add(time.Hour)}
+
+		assert.Equal(t, "2026-12-18 13:00 UTC", rowOf(t, buildPpolicy(t, f), labelExpires).Value)
 	})
 }
 
@@ -746,54 +748,6 @@ func TestAccountSecurityPpolicy_PasswordRows(t *testing.T) {
 	vm = buildPpolicy(t, policyClient(map[string][]string{"pwdFailureTime": {ldapTime(changed)}}, lockingPolicy("3600")))
 	assert.Equal(t, "Unknown", rowOf(t, vm, labelChanged).Value)
 	assert.Equal(t, "No flag recorded", rowOf(t, vm, labelMustChange).Value)
-}
-
-func TestAccountSecurityPpolicy_Expiry(t *testing.T) {
-	changed := securityNow.Add(-24 * time.Hour)
-	user := func() map[string][]string { return map[string][]string{"pwdChangedTime": {ldapTime(changed)}} }
-
-	// The expiry is worked out from the pwdMaxAge this page read, with no
-	// further call to the directory.
-	t.Run("changed time plus the maximum age of the policy this page read", func(t *testing.T) {
-		f := policyClient(user(), lockingPolicy("3600"))
-
-		row := rowOf(t, buildPpolicy(t, f), labelExpires)
-		assert.Equal(t, "2027-03-17 12:00 UTC", row.Value)
-		assert.Zero(t, f.expiryRuns, "no call to the library's policy read")
-	})
-
-	t.Run("never expires only when the policy shows its maximum age as 0", func(t *testing.T) {
-		zero := lockingPolicy("3600")
-		zero["pwdMaxAge"] = []string{"0"}
-		assert.Equal(t, "Never", rowOf(t, buildPpolicy(t, policyClient(user(), zero)), labelExpires).Value)
-
-		hidden := lockingPolicy("3600")
-		delete(hidden, "pwdMaxAge")
-
-		row := rowOf(t, buildPpolicy(t, policyClient(user(), hidden)), labelExpires)
-		assert.Equal(t, "Unknown", row.Value, "a hidden pwdMaxAge is not 'never expires'")
-		assert.Contains(t, row.Detail, "shows no maximum age")
-
-		invalid := lockingPolicy("3600")
-		invalid["pwdMaxAge"] = []string{"soon"}
-
-		row = rowOf(t, buildPpolicy(t, policyClient(user(), invalid)), labelExpires)
-		assert.Equal(t, "Unknown", row.Value)
-		assert.Contains(t, row.Detail, "cannot read")
-	})
-
-	t.Run("an empty pwdMaxAge is no number and reads unknown", func(t *testing.T) {
-		empty := lockingPolicy("3600")
-		empty["pwdMaxAge"] = []string{""}
-
-		row := rowOf(t, buildPpolicy(t, policyClient(user(), empty)), labelExpires)
-		assert.Equal(t, "Unknown", row.Value)
-		assert.Contains(t, row.Detail, "pwdMaxAge")
-	})
-
-	t.Run("an unreadable policy reads unknown", func(t *testing.T) {
-		assert.Equal(t, "Unknown", rowOf(t, buildPpolicy(t, policyClient(user(), nil)), labelExpires).Value)
-	})
 }
 
 // Attribute descriptions are case-insensitive (RFC 4512, section 2.5), and a
@@ -921,49 +875,43 @@ func TestReadOwnEntry_AcceptsAnEscapedCommaBeforeTheSeparator(t *testing.T) {
 }
 
 // A number of seconds beyond the range of a duration would wrap to a negative
-// one and read a held lock as ended: the three policy values read Unknown there.
+// one and read a passed idle limit as not passed: the value reads Unknown there.
 func TestAccountSecurityPpolicy_SecondsAtTheBoundary(t *testing.T) {
 	const largest = "9223372036" // math.MaxInt64 / 1e9
-	// pwdLockoutDuration is read by the library, which decides the lock.
-	for _, attr := range []string{"pwdMaxIdle", "pwdMaxAge"} {
-		label := labelLocked
-		if attr == "pwdMaxAge" {
-			label = labelExpires
-		}
+	const attr = "pwdMaxIdle"
 
-		for name, tc := range map[string]struct {
-			value   string
-			unknown bool
-		}{
-			"largest duration":   {largest, false},
-			"one more":           {"9223372037", true},
-			"beyond int64":       {"99999999999999999999", true},
-			"huge but parseable": {"9223372036854775807", true},
-			"negative":           {"-1", true},
-		} {
-			t.Run(attr+"/"+name, func(t *testing.T) {
-				policy := lockingPolicy("3600")
-				policy[attr] = []string{tc.value}
+	for name, tc := range map[string]struct {
+		value   string
+		unknown bool
+	}{
+		"largest duration":   {largest, false},
+		"one more":           {"9223372037", true},
+		"beyond int64":       {"99999999999999999999", true},
+		"huge but parseable": {"9223372036854775807", true},
+		"negative":           {"-1", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			policy := lockingPolicy("3600")
+			policy[attr] = []string{tc.value}
 
-				user := map[string][]string{
-					"pwdAccountLockedTime": {ldapTime(securityNow.Add(-time.Hour))},
-					"pwdChangedTime":       {ldapTime(securityNow.Add(-time.Hour))},
-				}
+			user := map[string][]string{
+				"pwdAccountLockedTime": {ldapTime(securityNow.Add(-time.Hour))},
+				"pwdChangedTime":       {ldapTime(securityNow.Add(-time.Hour))},
+			}
 
-				f := policyClient(user, policy)
-				f.lock(secUserDN, ldap.AccountLockState{
-					Status: ldap.AccountNotLocked, LockedAt: securityNow.Add(-time.Hour), Until: securityNow,
-				})
-
-				row := rowOf(t, buildPpolicy(t, f), label)
-				if tc.unknown {
-					assert.Equal(t, "Unknown", row.Value)
-					assert.Contains(t, row.Detail, attr, "the reason names the value")
-				} else {
-					assert.NotEqual(t, "Unknown", row.Value)
-				}
+			f := policyClient(user, policy)
+			f.lock(secUserDN, ldap.AccountLockState{
+				Status: ldap.AccountNotLocked, LockedAt: securityNow.Add(-time.Hour), Until: securityNow,
 			})
-		}
+
+			row := rowOf(t, buildPpolicy(t, f), labelLocked)
+			if tc.unknown {
+				assert.Equal(t, "Unknown", row.Value)
+				assert.Contains(t, row.Detail, attr, "the reason names the value")
+			} else {
+				assert.NotEqual(t, "Unknown", row.Value)
+			}
+		})
 	}
 }
 

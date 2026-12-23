@@ -44,7 +44,7 @@ var (
 		"pwdAccountLockedTime", "pwdFailureTime", "pwdChangedTime", "pwdReset", "pwdPolicySubentry",
 		"pwdStartTime", "pwdEndTime", "pwdAccountTmpLockoutEnd", "pwdLastSuccess",
 	}
-	ppolicyPolicyAttrs = []string{"pwdAttribute", "pwdLockout", "pwdMaxAge", "pwdMaxIdle", "pwdMustChange"}
+	ppolicyPolicyAttrs = []string{"pwdAttribute", "pwdLockout", "pwdMaxIdle", "pwdMustChange"}
 )
 
 // Row labels of the section.
@@ -773,11 +773,6 @@ type ppolicyPolicy struct {
 	// only says whether the idle limit applies, which the library does not
 	// evaluate, and words the lock row.
 	lockout bool
-	// maxAge is pwdMaxAge; maxAgeVisible is false when it is absent or hidden,
-	// and maxAgeWhy says so when it has a value this page cannot read.
-	maxAge        time.Duration
-	maxAgeVisible bool
-	maxAgeWhy     string
 	// mustChange is pwdMustChange: "TRUE", "FALSE", or "" when not readable.
 	mustChange string
 	// maxIdle is pwdMaxIdle, 0 when absent; maxIdleWhy says so when it has a
@@ -810,19 +805,7 @@ func readPpolicy(ctx context.Context, client securityClient, policyDN string) (p
 		return nil, "The attributes of the password policy are not readable with your account."
 	}
 
-	policy = &ppolicyPolicy{
-		maxAgeVisible: hasValue(entry, "pwdMaxAge"),
-		mustChange:    strings.ToUpper(entry.GetEqualFoldAttributeValue("pwdMustChange")),
-	}
-
-	// An empty value is no integer (INTEGER syntax), so it is unreadable, not 0.
-	if raw := entry.GetEqualFoldAttributeValue("pwdMaxAge"); policy.maxAgeVisible {
-		var ok bool
-		if policy.maxAge, ok = policySeconds(raw); !ok {
-			policy.maxAgeVisible = false
-			policy.maxAgeWhy = "pwdMaxAge of the password policy has a value this page cannot read."
-		}
-	}
+	policy = &ppolicyPolicy{mustChange: strings.ToUpper(entry.GetEqualFoldAttributeValue("pwdMustChange"))}
 
 	policy.lockout, policy.lockoutWhy = lockoutFlag(entry)
 
@@ -889,6 +872,11 @@ func ppolicySecurity(
 		log.Warn().Err(stateErr).Str("dn", userDN).Msg("account security: reading the lock state failed")
 	}
 
+	expiry, expiryErr := ppolicyExpiry(ctx, client, entry, userDN)
+	if expiryErr != nil {
+		log.Warn().Err(expiryErr).Str("dn", userDN).Msg("account security: reading the password expiry failed")
+	}
+
 	if now.IsZero() {
 		now = time.Now()
 	}
@@ -896,7 +884,7 @@ func ppolicySecurity(
 	locked, kind := ppolicyLockedRow(entry, state, stateErr, policy, policyWhy, now)
 	vm := &templates.AccountSecurityVM{Rows: []templates.AccountSecurityRow{
 		locked, ppolicyFailedRow(entry), ppolicyChangedRow(entry), ppolicyMustChangeRow(entry, policy, policyWhy),
-		ppolicyExpiryRow(entry, policy, policyWhy, now),
+		ppolicyExpiryRow(expiry, expiryErr, now),
 	}}
 	vm.Locked = locked.Level == templates.SecurityAlert
 
@@ -1238,35 +1226,41 @@ func ppolicyMustChangeRow(entry *goldap.Entry, policy *ppolicyPolicy, policyWhy 
 	}
 }
 
-// ppolicyExpiryRow works the expiry out from the pwdMaxAge of the policy this
-// page has read: pwdChangedTime plus pwdMaxAge, and "never" for an explicit 0.
-// A policy without a readable pwdMaxAge reads Unknown, since slapd's absent
-// value (no expiry) cannot be told from one the bind may not read.
-func ppolicyExpiryRow(
-	entry *goldap.Entry, policy *ppolicyPolicy, policyWhy string, now time.Time,
-) templates.AccountSecurityRow {
-	if policy == nil {
-		return unknownRow(labelExpires, policyWhy)
+// ppolicyExpiry asks the library when the password expires, with what the
+// entry shows of the attributes that decide it.
+func ppolicyExpiry(ctx context.Context, client securityClient, entry *goldap.Entry, userDN string) (ldap.PasswordExpiry, error) {
+	user := &ldap.User{
+		Object:           ldap.NewObject("", userDN),
+		PasswordPolicyDN: entry.GetEqualFoldAttributeValue("pwdPolicySubentry"),
 	}
 
-	if !policy.maxAgeVisible {
-		why := policy.maxAgeWhy
-		if why == "" {
-			why = "The password policy shows no maximum age to your account."
-		}
-
-		return unknownRow(labelExpires, why)
+	if changed, permanent, ok := parsePpolicyTime(entry.GetEqualFoldAttributeValue("pwdChangedTime")); ok && !permanent {
+		user.PwdChangedAt = changed.Unix()
 	}
 
-	if policy.maxAge == 0 {
-		return templates.AccountSecurityRow{Label: labelExpires, Value: "Never"}
+	return client.PasswordExpiryFor(ctx, user)
+}
+
+// ppolicyExpiryRow words the library's answer and, when the expiry is unknown,
+// what the signed-in user may not read.
+func ppolicyExpiryRow(expiry ldap.PasswordExpiry, err error, now time.Time) templates.AccountSecurityRow {
+	if err != nil {
+		return unknownRow(labelExpires, readFailureReason(err))
 	}
 
-	changed, permanent, ok := parsePpolicyTime(entry.GetEqualFoldAttributeValue("pwdChangedTime"))
-	if !ok || permanent {
-		return unknownRow(labelExpires, "The time of the last password change is not readable.")
+	why := "No expiry is readable with your account."
+
+	switch expiry.Reason {
+	case ldap.PasswordExpiryNotReported:
+		why = "pwdChangedTime is absent or not readable with your account."
+	case ldap.PasswordExpiryNoPolicy:
+		why = msgNoPolicy
+	case ldap.PasswordExpiryPolicyNotReadable:
+		why = "The password policy or its maximum age (pwdMaxAge) is not readable with your account."
+	case ldap.PasswordExpiryPolicySubentryNotReadable:
+		why = "The policy reference of the entry (pwdPolicySubentry) is not readable with your account."
+	case ldap.PasswordExpiryReasonNone:
 	}
 
-	return expiryRow(ldap.PasswordExpiry{Status: ldap.PasswordExpires, At: changed.Add(policy.maxAge)}, now,
-		"No expiry is readable with your account.")
+	return expiryRow(expiry, now, why)
 }

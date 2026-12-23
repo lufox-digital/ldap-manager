@@ -190,7 +190,7 @@ The signed-in user needs read access to these attributes of the displayed entry.
 | Failed sign-in attempts | `badPwdCount`, `badPasswordTime` | `pwdFailureTime` |
 | Last password change | `pwdLastSet` | `pwdChangedTime` |
 | Password change required | `msDS-User-Account-Control-Computed` (password expired bit) | `pwdReset` of the entry and `pwdMustChange` of the policy entry |
-| Password expires | `msDS-UserPasswordExpiryTimeComputed` | `pwdChangedTime` and `pwdMaxAge` of the policy entry |
+| Password expires | `msDS-UserPasswordExpiryTimeComputed` | `pwdChangedTime`; read and search access to `pwdPolicySubentry` of the entry and to `pwdMaxAge` of the policy entry |
 
 Active Directory keeps `lockoutTime` after a lock ended, so the section reads the lock state from the computed
 attribute and not from `lockoutTime`. The failed attempt count is kept per domain controller. A count of 0 is also
@@ -203,6 +203,12 @@ expires (`DONT_EXPIRE_PASSWORD`); see [MS-ADTS 3.1.1.4.5.17][ms-adts-computed]. 
 row reads "Unknown". OpenLDAP (slapd 2.6.15, `ppolicy.c`) requires a change only when the policy has `pwdMustChange`
 TRUE and the entry has `pwdReset` TRUE. Without `pwdMustChange` in the policy the row reads "Unknown", because a
 missing attribute cannot be told from one the user may not read.
+
+The password expires row and the password expiry report (`/password-expiry`) both show what `PasswordExpiryFor` of
+[simple-ldap-go](https://github.com/netresearch/simple-ldap-go) answers. On OpenLDAP that is `pwdChangedTime` plus the
+`pwdMaxAge` of the policy. A `pwdMaxAge` of 0 or a policy that provably has none reads "Never". When the user may not
+read the policy, its `pwdMaxAge` or the reference to it, the row reads "Unknown" and names what is not readable. An
+attribute without a value is provably absent only for an account that may search it.
 
 [ms-adts-computed]: https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/b80798ae-1f8c-4d30-9d80-a1f3281e96e2
 
