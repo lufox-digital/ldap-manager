@@ -3437,6 +3437,10 @@ button.kv-edit__save {
 .dir-search__label { font-size: 0.85rem; color: var(--fg-muted); }
 .dir-search__row { display: flex; gap: 0.4rem; }
 .dir-search__input { flex: 1; min-width: 0; margin: 0; }
+/* Pico joins the controls of a [role=search] form: it rounds only the outer
+   corners. Here a gap separates field and button, so each has all four. */
+.dir-search .dir-search__row .dir-search__input[type="search"],
+.dir-search .dir-search__row .dir-search__button[type="submit"] { border-radius: var(--radius-md); }
 .dir-search .dir-search__button[type="submit"],
 .dir-saved .dir-search__button[type="submit"] {
   margin: 0;
@@ -3487,9 +3491,17 @@ button.kv-edit__save {
 .dir-view__link { color: var(--fg); text-decoration: underline; overflow-wrap: anywhere; }
 /* A table with many columns scrolls inside its container, not the page. */
 .dir-view-scroll { max-width: 100%; overflow-x: auto; }
-.guest-list th, .guest-list td { min-width: 8rem; overflow-wrap: break-word; }
+/* Wide enough for a phone number on one line, and for a surname without a
+   break inside the word; the table then scrolls on a narrow screen. */
+.guest-list th, .guest-list td { min-width: 11.5rem; }
 .dir-view th { overflow-wrap: anywhere; }
 .dir-note { list-style: none; margin: 0; padding: 0.25rem 0.4rem; color: var(--fg-muted); font-size: 0.9rem; }
+.guest-note { padding-inline: 0; }
+/* The values need the width more than the labels do. */
+@media (max-width: 40rem) {
+  .list-table.guest-entry th.dir-attrs__name { width: 40%; max-width: none; }
+  .list-table.guest-entry th, .list-table.guest-entry td { padding-inline: 0.4rem; }
+}
 .dir-entry__title { margin: 0; overflow-wrap: anywhere; }
 .dir-entry__dn { margin: 0.25rem 0 1rem; color: var(--fg-muted); font-family: var(--font-mono, monospace); font-size: 0.85rem; overflow-wrap: anywhere; }
 .dir-entry code { color: inherit; background: transparent; padding: 0; font-size: inherit; }

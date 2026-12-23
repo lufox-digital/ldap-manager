@@ -40,7 +40,7 @@ templ GuestList(vm GuestListVM) {
 				<button type="submit" class="dir-search__button">Search</button>
 			</div>
 		</form>
-		<p class="dir-note" role="status">{ guestSummary(vm) }</p>
+		<p class="dir-note guest-note" role="status">{ guestSummary(vm) }</p>
 		if len(vm.Rows) > 0 {
 			<div class="dir-view-scroll" role="region" tabindex="0" aria-label="Directory, table">
 				<table class="list-table dir-attrs dir-view guest-list">
@@ -70,7 +70,7 @@ templ GuestList(vm GuestListVM) {
 			</div>
 		}
 		if vm.Incomplete {
-			<p class="dir-note">Not every entry was read, so the list may be incomplete.</p>
+			<p class="dir-note guest-note">Not every entry was read, so the list may be incomplete.</p>
 		}
 	}
 }
@@ -80,7 +80,7 @@ templ GuestEntry(vm GuestEntryVM) {
 	@guestPage(vm.Label) {
 		<p><a href="/guest" class="dir-view__link">Back to the directory</a></p>
 		<h1 class="list-table-page__title">{ vm.Label }</h1>
-		<table class="list-table dir-attrs">
+		<table class="list-table dir-attrs guest-entry">
 			<caption class="sr-only">{ "Attributes of " + vm.Label }</caption>
 			<tbody>
 				for _, attr := range vm.Attributes {

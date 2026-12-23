@@ -125,6 +125,22 @@ func TestGuestDirectory_CollectAppliesTheScope(t *testing.T) {
 	assert.NotEqual(t, entry.id, testGuests(t, "cn").idOf("uid=a,"+accessBaseDN), "the key differs per process")
 }
 
+// A blank value names no entry: the link to it would have no text.
+func TestGuestEntry_LabelSkipsBlankValues(t *testing.T) {
+	t.Parallel()
+
+	g := testGuests(t, "displayName", "cn")
+	snapshot := &guestSnapshot{}
+	g.collect(snapshot, []*goldap.Entry{
+		goldap.NewEntry("uid=a,"+accessBaseDN, map[string][]string{"displayName": {" "}, "cn": {"Ada"}}),
+		goldap.NewEntry("uid=b,"+accessBaseDN, map[string][]string{"displayName": {" "}}),
+	})
+
+	require.Len(t, snapshot.entries, 2)
+	assert.Equal(t, "Ada", snapshot.entries[0].label())
+	assert.Equal(t, "Unnamed entry", snapshot.entries[1].label())
+}
+
 func TestGuestDirectory_CapsOneReading(t *testing.T) {
 	t.Parallel()
 

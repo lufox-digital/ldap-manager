@@ -271,11 +271,12 @@ func (g *guestDirectory) idOf(dn string) string {
 	return hex.EncodeToString(mac.Sum(nil)[:16])
 }
 
-// label is the first text value of the entry: the name in lists and titles.
+// label is the first text value of the entry that is not blank: the name in
+// lists and titles.
 func (e guestEntry) label() string {
 	for _, attr := range e.attributes {
 		for _, value := range attr.Values {
-			if value.Text != "" {
+			if strings.TrimSpace(value.Text) != "" {
 				return value.Text
 			}
 		}
