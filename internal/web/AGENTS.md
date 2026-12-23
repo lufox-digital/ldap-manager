@@ -57,7 +57,7 @@ go build ./internal/web
 
 # Test web handlers
 go test ./internal/web/
-go test -v ./internal/web/ -run TestAuthHandler
+go test -v ./internal/web/ -run TestLoginHandler
 
 # Test with coverage
 go test -coverprofile=coverage.out ./internal/web/
@@ -107,20 +107,21 @@ func BadHandler(c fiber.Ctx) error {
 
 ```go
 // Good: Logical route grouping in server.go
-func (s *Server) setupRoutes() {
+func (a *App) setupRoutes() {
+    f := a.fiber
+
     // Public routes
-    s.app.Get("/health", s.handleHealth)
-    s.app.Get("/ready", s.handleReady)
+    f.All("/login", a.rateLimiter.Middleware(), a.csrfHandler, a.loginHandler)
+    f.Get("/health", a.healthHandler)
+    f.Get("/health/ready", a.readinessHandler)
+    f.Get("/logout", a.logoutHandler)
 
-    // Auth routes
-    auth := s.app.Group("/auth")
-    auth.Post("/login", s.handleLogin)
-    auth.Post("/logout", s.handleLogout)
+    // Routes that need a session and the user's snapshot
+    protected := f.Group("/", a.RequireAuth(), a.csrfHandler)
+    protected.Get("/users/*", a.handleUserV2)
 
-    // Protected API routes
-    api := s.app.Group("/api", s.authMiddleware)
-    api.Get("/users", s.handleUsers)
-    api.Post("/users", s.handleCreateUser)
+    // Routes that write to the directory
+    protected.Post("/users/*", a.requireDirectoryWrites, a.userModifyHandler)
 }
 ```
 
@@ -150,21 +151,19 @@ templ UserList(users []User) {
 ### Middleware Conventions
 
 ```go
-// Good: Middleware with logging
-func AuthMiddleware(c fiber.Ctx) error {
-    session := c.Locals("session")
-    if session == nil {
-        log.Warn().
-            Str("path", c.Path()).
-            Msg("Unauthorized access attempt")
-        return c.Redirect().To("/auth/login") // v3 builder; defaults to 303 See Other
+// Good: Middleware that refuses or calls the next handler
+func (a *App) requireSomething(c fiber.Ctx) error {
+    if GetUserDN(c) == "" {
+        return c.Redirect().To("/login") // v3 builder; defaults to 303 See Other
     }
+
     return c.Next()
 }
 
-// Register early in chain
-app.Use(LoggingMiddleware)  // First: log all requests
-app.Use(AuthMiddleware)      // Then: check auth
+// Use the existing ones from middleware.go and admin.go:
+// a.RequireAuth()      session and the user's snapshot
+// a.requireSession()   session only, for a route that reads no snapshot
+// a.RequireAdmin()     behind RequireAuth, for administrators
 ```
 
 ### Error Handling
@@ -312,7 +311,7 @@ Templ files in `templates/` compile to `*_templ.go` (excluded from linting).
 
 - **CSRF**: All POST/PUT/DELETE endpoints require CSRF token validation
 - **Sessions**: Regenerate session ID after authentication
-- **Cookies**: Configure `COOKIE_SECURE=true` for HTTPS (see server.go:45-52)
+- **Cookies**: Configure `COOKIE_SECURE=true` for HTTPS (see `createSessionStore` and `createCSRFConfig` in `server.go`)
 - **Headers**: Set security headers (X-Content-Type-Options, X-Frame-Options, etc.)
 - **Input validation**: Validate all request data before processing
 - **Error handling**: Sanitize error messages to avoid leaking sensitive information
@@ -348,13 +347,8 @@ session.Config{
 ### ✅ Good: Clean handler
 
 ```go
-func (s *Server) handleListUsers(c fiber.Ctx) error {
-    filter := c.Query("filter", "")
-
-    users, err := s.ldap.SearchUsers(filter)
-    if err != nil {
-        return s.handleError(c, 500, err)
-    }
+func (a *App) handleListUsers(c fiber.Ctx) error {
+    users := filterUsersByOU(viewerDirectoryFor(c).FindUsers(true), c.Query("ou"))
 
     return c.JSON(fiber.Map{
         "users": users,
