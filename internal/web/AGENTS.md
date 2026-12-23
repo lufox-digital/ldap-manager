@@ -330,7 +330,7 @@ session.Config{
 
 ## PR & Commit Checklist
 
-- [ ] Handlers are thin, and pages read `viewerDirectoryFor(c)`, never `a.ldapCache` (see House Rules)
+- [ ] Handlers are thin; lists and detail pages read `viewerDirectoryFor(c)`, no page shows data from `a.ldapCache`
 - [ ] All inputs validated and sanitized
 - [ ] Error responses don't leak sensitive data
 - [ ] Tests cover happy path and error cases
@@ -515,9 +515,14 @@ Integration tests use a real OpenLDAP container (`osixia/openldap:2.6.15`):
 - **Thin handlers**: A handler parses the request, calls functions and renders the answer. The logic goes elsewhere:
   - What a directory attribute means (lock state, password expiry, password policy) belongs in simple-ldap-go. Exception:
     `account_security.go` still evaluates some attributes itself; fix bugs there in place (see `../AGENTS.md`, House Rules)
+  - Logic over the cached users, groups and computers goes into `../ldap_cache/`
   - All other logic goes into a function in its own file in this directory, such as `membership_cycle.go`
-- **Read as the signed-in user**: Every page, filter, export and graph reads users, groups and computers from
-  `viewerDirectoryFor(c)`, the snapshot that the user's own bind has read
+- **Read as the signed-in user**:
+  - Lists, detail pages, filters, exports and graphs read users, groups and computers from `viewerDirectoryFor(c)`, the
+    snapshot that the user's own bind has read
+  - Live reads (password expiry, directory browser and views, account security, checks before a write) use the user's own
+    bind
+  - Pages without a sign-in read the guest directory (`a.guests`)
 - **Never show data from `a.ldapCache`**: It holds what the service account can read, and the signed-in user may not be
   allowed to see that. Read it only for the admin check (`admin.go`), the unlock group (`unlock.go`) and the health
   answers (`health.go`). After a successful write, update it with `applyDirectoryChange` or `RefreshUsers`. The
