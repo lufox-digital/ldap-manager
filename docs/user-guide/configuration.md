@@ -44,7 +44,7 @@ LDAP Manager supports two operating modes based on whether a service account is 
 - No background cache (each user's directory read is reused for 30 seconds)
 - Health checks report simplified status
 - Nobody is an administrator, whatever `LDAP_ADMIN_GROUP` says, because the admin check needs the service account: the
-  password expiry overview is closed, and no privileged account can be unlocked
+  password expiry overview is closed, and an account that the application recognises as privileged cannot be unlocked
 - Requires Active Directory with UPN-based authentication (`user@domain`)
 - Users must have sufficient LDAP permissions to read directory data
 
