@@ -12,6 +12,10 @@ in the Phase 1 UI revamp (Slice 8). The remaining scripts are shell-only.
 
 - `vendor.sh` — Refreshes vendored third-party frontend files (Pico CSS,
   htmx, Alpine) from the versions pinned in `scripts/vendor.lock`.
+- `check-cognitive-complexity.sh` — Fails when the branch adds a function
+  with a cognitive complexity above 15 or raises one that is above it.
+  Needs `gocognit` (`make setup-tools` installs it). CI runs it on every
+  pull request to `main`.
 
 ## Setup & Environment
 
@@ -28,6 +32,9 @@ command -v curl sha256sum
 ```bash
 # Refresh /internal/web/static/vendor/*
 bash scripts/vendor.sh
+
+# Compare the branch with origin/main (or another base given as argument)
+bash scripts/check-cognitive-complexity.sh
 ```
 
 `vendor.sh` downloads the pinned versions, verifies checksums against

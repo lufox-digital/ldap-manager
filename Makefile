@@ -64,6 +64,7 @@ setup-tools:
 	@go install honnef.co/go/tools/cmd/staticcheck@latest
 	@go install github.com/securecodewarrior/govulncheck@latest || go install golang.org/x/vuln/cmd/govulncheck@latest
 	@go install github.com/fzipp/gocyclo/cmd/gocyclo@latest
+	@go install github.com/uudashr/gocognit/cmd/gocognit@latest
 	@go install golang.org/x/tools/cmd/goimports@latest
 	@go install mvdan.cc/gofumpt@latest
 	@go install github.com/kisielk/errcheck@latest
@@ -240,6 +241,7 @@ lint-format:
 lint-complexity:
 	@echo "$(BLUE)Checking code complexity...$(RESET)"
 	@find . -name "*.go" -not -path "./vendor/*" -not -name "*_templ.go" -exec gocyclo -over 10 {} \;
+	@scripts/check-cognitive-complexity.sh
 
 ## Fix: Auto-fix formatting and imports
 fix:
