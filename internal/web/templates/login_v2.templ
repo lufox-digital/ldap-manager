@@ -7,9 +7,9 @@ import "github.com/netresearch/ldap-manager/internal/web/static"
 // density toggles delegate to /static/js/v2-toggles.js (CSP-safe — no
 // inline handlers).
 // LoginV2 renders the sign-in form. username refills the field after a
-// failed attempt; when flashes is not empty both fields are marked invalid
-// and point at the message.
-templ LoginV2(flashes []Flash, version, csrfToken, username string) {
+// failed attempt; when flashes is not empty both fields point at the message,
+// and fieldsWrong marks them invalid.
+templ LoginV2(flashes []Flash, version, csrfToken, username string, fieldsWrong bool) {
 	@baseV2PageScroll("Login") {
 		if !isLufox(ctx) {
 			<link rel="stylesheet" href={ static.URL("companion/avatar.css") }/>
@@ -54,8 +54,10 @@ templ LoginV2(flashes []Flash, version, csrfToken, username string) {
 						value={ username }
 						required
 						autofocus?={ username == "" }
-						if len(flashes) > 0 {
+						if fieldsWrong {
 							aria-invalid="true"
+						}
+						if len(flashes) > 0 {
 							aria-describedby="login-error"
 						}
 					/>
@@ -70,8 +72,10 @@ templ LoginV2(flashes []Flash, version, csrfToken, username string) {
 						autocomplete="current-password"
 						required
 						autofocus?={ username != "" }
-						if len(flashes) > 0 {
+						if fieldsWrong {
 							aria-invalid="true"
+						}
+						if len(flashes) > 0 {
 							aria-describedby="login-error"
 						}
 					/>

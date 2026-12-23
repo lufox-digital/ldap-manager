@@ -97,7 +97,12 @@ func TestIntegration_LoginRestriction(t *testing.T) {
 			body, cookies, status := postLogin(t, app, tt.username, tt.password)
 
 			if tt.refusal != "" {
-				assert.Equal(t, http.StatusOK, status)
+				want := http.StatusOK
+				if tt.refusal == notChecked {
+					want = http.StatusServiceUnavailable
+				}
+
+				assert.Equal(t, want, status)
 				assert.Contains(t, body, tt.refusal)
 
 				_, location := getWith(t, app, "/users", cookies)

@@ -32,17 +32,29 @@ type wireSearch struct {
 type wireDirectory struct {
 	listener net.Listener
 	answer   func(wireSearch) []wireEntry
-	wg       sync.WaitGroup
-	done     chan struct{}
+	// bind is the result code of a bind; nil accepts every bind.
+	bind func(dn, password string) uint16
+	wg   sync.WaitGroup
+	done chan struct{}
 }
 
 func newWireDirectory(t *testing.T, answer func(wireSearch) []wireEntry) *wireDirectory {
 	t.Helper()
 
+	return newWireDirectoryWithBind(t, nil, answer)
+}
+
+// newWireDirectoryWithBind is newWireDirectory with a server that answers a
+// bind with the result code that bind returns.
+func newWireDirectoryWithBind(
+	t *testing.T, bind func(dn, password string) uint16, answer func(wireSearch) []wireEntry,
+) *wireDirectory {
+	t.Helper()
+
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 
-	d := &wireDirectory{listener: listener, answer: answer, done: make(chan struct{})}
+	d := &wireDirectory{listener: listener, answer: answer, bind: bind, done: make(chan struct{})}
 	d.wg.Add(1)
 
 	go d.serve()
@@ -93,7 +105,7 @@ func (d *wireDirectory) serveConn(conn net.Conn) {
 
 		switch op.Tag {
 		case goldap.ApplicationBindRequest:
-			writeLDAPDone(conn, id, goldap.ApplicationBindResponse)
+			writeLDAPResult(conn, id, goldap.ApplicationBindResponse, d.bindResult(op))
 		case goldap.ApplicationUnbindRequest:
 			return
 		case goldap.ApplicationSearchRequest:
@@ -115,6 +127,17 @@ func (d *wireDirectory) serveConn(conn net.Conn) {
 			// Abandon and the rest get no answer.
 		}
 	}
+}
+
+// bindResult is the result code of the simple bind request op.
+func (d *wireDirectory) bindResult(op *ber.Packet) uint16 {
+	if d.bind == nil || len(op.Children) < 3 {
+		return goldap.LDAPResultSuccess
+	}
+
+	dn, _ := op.Children[1].Value.(string)
+
+	return d.bind(dn, op.Children[2].Data.String())
 }
 
 func ldapEnvelope(id int64, op *ber.Packet) []byte {
@@ -144,8 +167,12 @@ func writeLDAPEntry(conn net.Conn, id int64, e wireEntry) {
 }
 
 func writeLDAPDone(conn net.Conn, id int64, tag ber.Tag) {
+	writeLDAPResult(conn, id, tag, goldap.LDAPResultSuccess)
+}
+
+func writeLDAPResult(conn net.Conn, id int64, tag ber.Tag, code uint16) {
 	op := ber.Encode(ber.ClassApplication, ber.TypeConstructed, tag, nil, "")
-	op.AppendChild(ber.NewInteger(ber.ClassUniversal, ber.TypePrimitive, ber.TagEnumerated, int64(goldap.LDAPResultSuccess), "resultCode"))
+	op.AppendChild(ber.NewInteger(ber.ClassUniversal, ber.TypePrimitive, ber.TagEnumerated, int64(code), "resultCode"))
 	op.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, "", "matchedDN"))
 	op.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, "", "diagnosticMessage"))
 	_, _ = conn.Write(ldapEnvelope(id, op))

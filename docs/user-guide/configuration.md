@@ -106,7 +106,7 @@ repeated after 5 seconds. After a directory that accepted a connection and never
 the session works again. The account security section shows every value as unknown in the meantime.
 
 A refused sign-in shows "Your account is not permitted to use LDAP Manager" and counts as a failed attempt for the login
-rate limiter. A sign-in whose permission could not be checked says so and is not counted. Both are logged as
+rate limiter. A sign-in whose permission could not be checked says so (HTTP 503) and is not counted. Both are logged as
 `login refused by the login restriction`.
 
 Whoever can change the members of a listed group, or the username of an entry, decides who may sign in.
@@ -858,6 +858,15 @@ ldapsearch -H ldaps://dc1.example.com:636 -D readonly -w password -b "DC=example
 - Verify certificate chain is complete
 
 ### Authentication Problems
+
+**"The sign-in is not available at the moment":**
+
+- The directory did not answer, or it refused the service account (`LDAP_READONLY_USER`). The log names the cause with
+  the message `sign-in not available`
+- The attempt says nothing about the password of the user and does not count for the login rate limiter
+- While the service account does not work, no password is checked. This also keeps out accounts without a user entry,
+  such as `cn=admin`, which otherwise sign in with a direct bind below the base DN
+- After a change of the service account's password, restart LDAP Manager with the new one
 
 **Invalid credentials:**
 

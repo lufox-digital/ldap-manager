@@ -78,11 +78,15 @@ Set-Cookie: session=abc123...; HttpOnly; SameSite=Strict; Path=/
 1. User submits credentials with the POST form
 2. Server validates against LDAP directory
 3. On success: Create session, set cookie, redirect to `/`
-4. On failure: Display login form with error message
-5. After five failed attempts with one username from one address, that username is refused from that address for 15
-   minutes. After 20 failed attempts with any usernames, the address is refused for 15 minutes. Attempts that still run
-   count, too. Failed attempts with one username add up for 15 minutes from the first of them, then they are forgotten.
-   A blocked name keeps them until its block ends
+4. When the directory refuses the username or the password: display the login form with "Invalid username or password."
+   (HTTP 200). The attempt counts for the login rate limiter
+5. After five such attempts with one username from one address, that username is refused from that address for 15
+   minutes. After 20 with any usernames, the address is refused for 15 minutes. Attempts that still run count, too.
+   Failed attempts with one username add up for 15 minutes from the first of them, then they are forgotten. A
+   blocked name keeps them until its block ends
+6. When the directory gives no answer about them, or refuses the service account: display the login form with "The
+   sign-in is not available at the moment. Please try again later." (HTTP 503). Nothing is counted; the log has the
+   cause
 
 ### Logout Endpoint
 

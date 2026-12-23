@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	goldap "github.com/go-ldap/ldap/v3"
 	"github.com/gofiber/fiber/v3"
 	ldap "github.com/netresearch/simple-ldap-go"
 	"github.com/rs/zerolog/log"
@@ -48,27 +49,11 @@ func (a *App) loginHandler(c fiber.Ctx) error {
 
 	username, password := postedCredentials(c)
 
-	// renderLogin shows the form again with a message, the username kept
-	// and the version in the footer, as on a fresh visit.
-	renderLogin := func(message string) error {
-		c.Set(fiber.HeaderContentType, fiber.MIMETextHTMLCharsetUTF8)
-
-		c.SetContext(templates.WithGuestBrowsing(c.Context(), a.guests != nil))
-
-		flashes := templates.Flashes()
-		if message != "" {
-			flashes = templates.Flashes(templates.ErrorFlash(message))
-		}
-
-		return templates.LoginV2(flashes, version.FormatVersion(), a.GetCSRFToken(c), username).
-			Render(c.Context(), c.Response().BodyWriter())
-	}
-
 	// A submitted form with an empty field gets a message. Browsers stop
 	// such a submit with the fields' required attribute; this covers
 	// clients that skip that check.
 	if c.Method() == fiber.MethodPost && (username == "" || password == "") {
-		return renderLogin("Enter your username and password.")
+		return a.renderLogin(c, username, loginAnswer{fiber.StatusOK, "Enter your username and password."})
 	}
 
 	if username != "" && password != "" {
@@ -78,8 +63,8 @@ func (a *App) loginHandler(c fiber.Ctx) error {
 		}
 
 		dn, refusal := a.checkSignIn(attempt, username, password)
-		if refusal != "" {
-			return renderLogin(refusal)
+		if refusal.message != "" {
+			return a.renderLogin(c, username, refusal)
 		}
 
 		// Regenerate session ID to prevent session fixation attacks
@@ -105,7 +90,55 @@ func (a *App) loginHandler(c fiber.Ctx) error {
 		return c.Redirect().To("/")
 	}
 
-	return renderLogin("")
+	return a.renderLogin(c, username, loginAnswer{status: fiber.StatusOK})
+}
+
+// loginAnswer is what the sign-in form says about an attempt, and its status.
+type loginAnswer struct {
+	status  int
+	message string
+}
+
+// renderLogin shows the form with the answer, the username kept and the version
+// in the footer, as on a fresh visit.
+func (a *App) renderLogin(c fiber.Ctx, username string, answer loginAnswer) error {
+	c.Status(answer.status)
+	c.Set(fiber.HeaderContentType, fiber.MIMETextHTMLCharsetUTF8)
+
+	c.SetContext(templates.WithGuestBrowsing(c.Context(), a.guests != nil))
+
+	flashes := templates.Flashes()
+	if answer.message != "" {
+		flashes = templates.Flashes(templates.ErrorFlash(answer.message))
+	}
+
+	// Without an answer of the directory the fields are not wrong.
+	fieldsWrong := answer.message != "" && answer.status != fiber.StatusServiceUnavailable
+
+	return templates.LoginV2(flashes, version.FormatVersion(), a.GetCSRFToken(c), username, fieldsWrong).
+		Render(c.Context(), c.Response().BodyWriter())
+}
+
+// answerFailedLogin is the answer to a sign-in that authenticateUser did not
+// admit. Only a refused user name or password counts for the limiter: without
+// an answer of the directory nobody has done anything wrong, and a block would
+// outlast the failure.
+func (a *App) answerFailedLogin(attempt *signInAttempt, username string, err error) loginAnswer {
+	if errors.Is(err, errPasswordRefused) {
+		return loginAnswer{fiber.StatusOK, a.recordFailedLogin(attempt, username, err)}
+	}
+
+	attempt.Release()
+
+	log.Error().
+		Err(err).
+		Str("username", username).
+		Str("ip", attempt.ip).
+		Msg("sign-in not available: the directory gave no answer about the credentials")
+
+	return loginAnswer{
+		fiber.StatusServiceUnavailable, "The sign-in is not available at the moment. Please try again later.",
+	}
 }
 
 // postedCredentials returns the user name and the password of a POST form, in
@@ -146,23 +179,22 @@ func (a *App) refuseTooManyAttempts(c fiber.Ctx, username string, reached limitR
 }
 
 // checkSignIn checks the credentials and the login restriction, and settles the
-// attempt. It returns the DN of an admitted account, or the message for a
-// refused one.
+// attempt. It returns the DN of an admitted account, or the answer for a refused
+// one.
 //
 // The check does not follow the request, so an attempt whose client has gone
-// is counted like any other. One that ends without an answer here counts as
-// failed.
-func (a *App) checkSignIn(attempt *signInAttempt, username, password string) (dn, refusal string) {
+// is counted like any other. One that a panic ends counts as failed.
+func (a *App) checkSignIn(attempt *signInAttempt, username, password string) (dn string, refusal loginAnswer) {
 	defer attempt.Fail()
 
 	dn, direct, err := a.authenticateUser(username, password)
 	if err != nil {
-		return "", a.recordFailedLogin(attempt, username, err)
+		return "", a.answerFailedLogin(attempt, username, err)
 	}
 
 	// The directory accepted the credentials; the login restriction decides
 	// before any session exists.
-	if refusal := a.refuseLogin(attempt, dn, username, password); refusal != "" {
+	if refusal := a.refuseLogin(attempt, dn, username, password); refusal.message != "" {
 		return "", refusal
 	}
 
@@ -174,7 +206,7 @@ func (a *App) checkSignIn(attempt *signInAttempt, username, password string) (dn
 		attempt.Succeed()
 	}
 
-	return dn, ""
+	return dn, loginAnswer{}
 }
 
 // recordFailedLogin counts a login that the directory rejected, logs it and
@@ -198,16 +230,17 @@ func (a *App) recordFailedLogin(attempt *signInAttempt, username string, err err
 }
 
 // refuseLogin applies the login restriction to an account whose credentials the
-// directory accepted. It returns the message for a refused account and "" for
-// an admitted one.
+// directory accepted. It returns the answer for a refused account and an empty
+// one for an admitted account.
 //
 // A refusal counts as a failed attempt; a check that could not be completed does
-// not, because the block would hit everyone behind this address for a fault of
-// the directory or the configuration. Neither forgets earlier failures.
-func (a *App) refuseLogin(attempt *signInAttempt, dn, username, password string) string {
+// not and gives 503, because the block would hit everyone behind this address
+// for a fault of the directory or the configuration. Neither forgets earlier
+// failures.
+func (a *App) refuseLogin(attempt *signInAttempt, dn, username, password string) loginAnswer {
 	err := a.checkLoginAccess(dn, username, password, nil)
 	if err == nil {
-		return ""
+		return loginAnswer{}
 	}
 
 	log.Warn().
@@ -220,65 +253,141 @@ func (a *App) refuseLogin(attempt *signInAttempt, dn, username, password string)
 	if errors.Is(err, errLoginNotPermitted) {
 		attempt.Fail()
 
-		return "Your account is not permitted to use LDAP Manager."
+		return loginAnswer{fiber.StatusOK, "Your account is not permitted to use LDAP Manager."}
 	}
 
 	attempt.Release()
 
-	return "Your permission to use LDAP Manager could not be checked. Please try again later."
+	return loginAnswer{
+		fiber.StatusServiceUnavailable,
+		"Your permission to use LDAP Manager could not be checked. Please try again later.",
+	}
 }
 
-// authenticateUser verifies credentials and returns the user's DN.
-// Tries service account lookup first, then UPN bind (AD), then direct bind
-// as fallback for non-person accounts (e.g. OpenLDAP admin). direct says that
-// the fallback signed the account in.
-func (a *App) authenticateUser(username, password string) (dn string, direct bool, err error) {
-	var primaryAuthErr error
+// errPasswordRefused marks a sign-in that failed because of the user name or
+// the password. Every other error of authenticateUser means that the directory
+// gave no answer about them.
+var errPasswordRefused = errors.New("user name or password refused")
 
-	if a.ldapReadonly != nil {
-		// Service account available: use it to look up user and verify password
-		user, err := a.ldapReadonly.CheckPasswordForSAMAccountName(username, password)
-		if err == nil {
-			return user.DN(), false, nil
-		}
-		primaryAuthErr = err
-	} else {
-		// No service account: authenticate via UPN bind (Active Directory)
-		user, err := a.authenticateViaUPNBind(username, password)
-		if err == nil {
-			return user.DN(), false, nil
-		}
-		primaryAuthErr = err
+// authenticateUser verifies credentials and returns the user's DN. The error
+// matches errPasswordRefused when the user name or the password is wrong. direct
+// says that the direct bind signed the account in.
+//
+// With a service account, that account finds the user and the password is
+// checked with a bind as the user. Only after a refusal does the direct bind
+// try accounts without a user entry (e.g. the OpenLDAP admin): while the
+// service account does not work nothing is counted, so no password is checked.
+func (a *App) authenticateUser(username, password string) (dn string, direct bool, err error) {
+	if a.ldapReadonly == nil {
+		return a.authenticateViaOwnBind(username, password)
 	}
 
-	// Primary auth failed — try direct bind as fallback for non-person accounts
-	// (e.g. OpenLDAP root admin cn=admin that isn't an inetOrgPerson entry).
-	dn, bindErr := a.authenticateViaDirectBind(username, password)
-	if bindErr == nil {
+	err = a.validateUsername(username)
+	if err == nil {
+		var user *ldap.User
+		if user, err = a.ldapReadonly.CheckPasswordForSAMAccountName(username, password); err == nil {
+			return user.DN(), false, nil
+		}
+
+		if !errors.Is(err, ldap.ErrUserNotFound) && !ldap.IsAuthenticationError(err) {
+			return "", false, err
+		}
+	}
+
+	if dn, bindErr := a.authenticateViaDirectBind(username, password); bindErr == nil {
 		return dn, true, nil
 	}
 
-	// Return the original error (more informative than direct bind error)
-	return "", false, primaryAuthErr
+	// The first error says more than that of the direct bind.
+	return "", false, fmt.Errorf("%w: %w", errPasswordRefused, err)
 }
 
-// authenticateViaDirectBind tries binding directly with common DN patterns.
-// This handles non-person accounts like the OpenLDAP root admin (cn=admin,dc=...).
-func (a *App) authenticateViaDirectBind(username, password string) (string, error) {
-	// Validate username to prevent LDAP injection
-	if strings.ContainsAny(username, `\@,=+"<>#;*()`) || strings.ContainsRune(username, 0) {
-		return "", fmt.Errorf("invalid characters in username")
+// validateUsername refuses a user name that no account of the directory can
+// have, as the library does before it asks the directory.
+func (a *App) validateUsername(username string) error {
+	if a.ldapConfig.IsActiveDirectory {
+		return ldap.ValidateSAMAccountName(username)
 	}
 
-	// Try common DN patterns
+	return ldap.ValidateUID(username)
+}
+
+// validateBindName refuses a user name that would change the meaning of the DN
+// or the user@domain name it is put into.
+func validateBindName(username string) error {
+	if strings.ContainsAny(username, `\@,=+"<>#;*()`) || strings.ContainsRune(username, 0) {
+		return fmt.Errorf("%w: invalid characters in username", errPasswordRefused)
+	}
+
+	return nil
+}
+
+// authenticateViaOwnBind signs in without a service account: as user@domain,
+// which Active Directory accepts, then as an account right below the base DN.
+func (a *App) authenticateViaOwnBind(username, password string) (dn string, direct bool, err error) {
+	dn, upnErr := a.authenticateViaUPNBind(username, password)
+	if upnErr == nil {
+		return dn, false, nil
+	}
+
+	if !errors.Is(upnErr, errPasswordRefused) && !errors.Is(upnErr, errNoSuchBindName) {
+		return "", false, upnErr
+	}
+
+	dn, err = a.authenticateViaDirectBind(username, password)
+	if err == nil {
+		return dn, true, nil
+	}
+
+	return "", false, errors.Join(upnErr, err)
+}
+
+// errNoSuchBindName means that the directory cannot sign in anybody with the
+// form of the name, which says nothing about the password.
+var errNoSuchBindName = errors.New("the directory takes no bind with this form of name")
+
+// bindAsUser opens a client with the credentials of a user. The error matches
+// errPasswordRefused when the directory refuses them, and errNoSuchBindName
+// when it answers with another refusal.
+func (a *App) bindAsUser(name, password string) (*ldap.LDAP, error) {
+	client, err := ldap.New(a.ldapConfig, name, password, a.ldapOpts...)
+
+	switch code := resultCode(err); {
+	case err == nil:
+		return client, nil
+	case isRejectedCredentials(err):
+		return nil, fmt.Errorf("bind as %q: %w: %w", name, errPasswordRefused, err)
+	case code > 0 && code < goldap.ErrorNetwork:
+		return nil, fmt.Errorf("bind as %q: %w: %w", name, errNoSuchBindName, err)
+	default:
+		return nil, fmt.Errorf("bind as %q: %w", name, err)
+	}
+}
+
+// authenticateViaDirectBind binds with common DN patterns right below the base
+// DN. This signs in accounts without a user entry, such as the OpenLDAP root
+// admin (cn=admin,dc=...). It stops when the directory gives no answer.
+func (a *App) authenticateViaDirectBind(username, password string) (string, error) {
+	if err := validateBindName(username); err != nil {
+		return "", err
+	}
+
 	candidates := []string{
 		fmt.Sprintf("cn=%s,%s", username, a.ldapConfig.BaseDN),
 		fmt.Sprintf("uid=%s,%s", username, a.ldapConfig.BaseDN),
 	}
 
+	var failed []error
+
 	for _, dn := range candidates {
-		client, err := ldap.New(a.ldapConfig, dn, password, a.ldapOpts...)
+		client, err := a.bindAsUser(dn, password)
 		if err != nil {
+			failed = append(failed, err)
+
+			if !errors.Is(err, errPasswordRefused) && !errors.Is(err, errNoSuchBindName) {
+				break
+			}
+
 			continue
 		}
 		_ = client.Close()
@@ -291,39 +400,39 @@ func (a *App) authenticateViaDirectBind(username, password string) (string, erro
 		return dn, nil
 	}
 
-	return "", fmt.Errorf("direct bind failed for %s", username)
+	return "", errors.Join(failed...)
 }
 
-// authenticateViaUPNBind authenticates by binding as user@domain directly.
+// authenticateViaUPNBind binds as user@domain and returns the DN of the user.
 // Used when no service account is configured.
-func (a *App) authenticateViaUPNBind(username, password string) (*ldap.User, error) {
-	// Validate username to prevent LDAP injection in UPN construction.
-	// Blocks LDAP DN special chars and filter metacharacters.
-	if strings.ContainsAny(username, `\@,=+"<>#;*()`) || strings.ContainsRune(username, 0) {
-		return nil, fmt.Errorf("invalid characters in username")
+func (a *App) authenticateViaUPNBind(username, password string) (string, error) {
+	if err := validateBindName(username); err != nil {
+		return "", err
 	}
 
 	domain := domainFromBaseDN(a.ldapConfig.BaseDN)
 	if domain == "" {
-		return nil, fmt.Errorf("cannot derive domain from BaseDN %q: no DC components found", a.ldapConfig.BaseDN)
+		return "", fmt.Errorf("%w: cannot derive domain from BaseDN %q: no DC components found",
+			errNoSuchBindName, a.ldapConfig.BaseDN)
 	}
 
-	upn := username + "@" + domain
-
-	// Bind as the user via UPN
-	userClient, err := ldap.New(a.ldapConfig, upn, password, a.ldapOpts...)
+	client, err := a.bindAsUser(username+"@"+domain, password)
 	if err != nil {
-		return nil, fmt.Errorf("UPN bind failed: %w", err)
+		return "", err
 	}
-	defer func() { _ = userClient.Close() }()
+	defer func() { _ = client.Close() }()
 
 	// Look up user details using the user's own connection
-	user, err := userClient.FindUserBySAMAccountName(username)
-	if err != nil {
-		return nil, fmt.Errorf("user lookup after UPN bind: %w", err)
+	user, err := client.FindUserBySAMAccountName(username)
+	if errors.Is(err, ldap.ErrUserNotFound) {
+		return "", fmt.Errorf("%w: user lookup after UPN bind: %w", errPasswordRefused, err)
 	}
 
-	return user, nil
+	if err != nil {
+		return "", fmt.Errorf("user lookup after UPN bind: %w", err)
+	}
+
+	return user.DN(), nil
 }
 
 // domainFromBaseDN derives a DNS domain from an LDAP BaseDN.
