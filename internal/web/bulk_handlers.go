@@ -322,15 +322,16 @@ func (a *App) bulkRemoveFromGroup(c fiber.Ctx) error {
 }
 
 // removalFailureText says how many of total users left the group and why the
-// first of the others did not.
+// first of the others did not. The rest can have failed for other reasons, which
+// the log holds.
 func removalFailureText(removed, total int, firstErr error) string {
+	result := fmt.Sprintf("Removed %d / %d", removed, total)
 	if removed == 0 {
-		return fmt.Sprintf("Failed to remove any of %d user%s from the group: %s",
-			total, pluralSuffix(total), humaniseLDAPError(firstErr))
+		result = fmt.Sprintf("Failed to remove any of %d", total)
 	}
 
-	return fmt.Sprintf("Removed %d / %d user%s from the group (%s)",
-		removed, total, pluralSuffix(total), humaniseLDAPError(firstErr))
+	return fmt.Sprintf("%s user%s from the group. First reason: %s",
+		result, pluralSuffix(total), humaniseLDAPError(firstErr))
 }
 
 // bulkDeleteUsers deletes each user in target_dn[]. Per-entry failures

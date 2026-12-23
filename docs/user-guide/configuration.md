@@ -185,7 +185,7 @@ directory also after the member was added and removed again, and the membership 
 the directory the next time. The value has to be corrected in the directory.
 
 The list of users filtered by a group shows these members too. When a removal of selected users fails for some of them,
-the next page says how many were removed and why.
+the next page says how many were removed and gives the reason of the first failure. The log names every failed user.
 
 The admin check uses the same rule. The restriction of the sign-in (`LDAP_ALLOWED_GROUPS`) reads the group's member list
 only; see [Restricting who may sign in](#restricting-who-may-sign-in).
