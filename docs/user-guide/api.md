@@ -19,7 +19,7 @@ and uses session-based authentication with HTML responses for browser interactio
 - **Session-based Authentication**: All protected endpoints require valid session
 - **HTML Responses**: Designed for browser interaction, not JSON API
 - **CSRF Protection**: SameSite=Strict cookie policy
-- **Caching**: Static assets cached with 24-hour max-age
+- **Caching**: Static assets cached for a year; their addresses carry a content hash ([details](#static-assets))
 - **Compression**: Gzip compression enabled
 
 ## Authentication API

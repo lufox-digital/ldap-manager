@@ -651,6 +651,16 @@ server {
 }
 ```
 
+### Upgrading Several Instances
+
+The pages name their stylesheet and scripts by an address with a content hash (`/static/v/<hash>/...`). An instance
+serves these addresses for its own hash and for the hash of another release.
+
+**v1.10.0 and older do not know these addresses** and answer them with a redirect to the sign-in page. When such an
+instance runs beside a newer one behind the same load balancer, pages can appear without style and scripts. For the
+upgrade from v1.10.0 or older, stop all old instances before the new ones take requests (`strategy: Recreate` in
+Kubernetes). Later upgrades can be rolled out one instance after the other.
+
 ### Database Session Storage
 
 For true stateless deployment, use external session storage:
