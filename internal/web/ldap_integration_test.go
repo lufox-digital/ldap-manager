@@ -223,9 +223,13 @@ func setupLDAPTestApp(t *testing.T, env *ldapIntegrationEnv) (*App, *session.Sto
 	require.NoError(t, err)
 
 	app := &App{
-		ldapConfig:    env.config,
-		ldapReadonly:  client,
-		ldapCache:     cache,
+		ldapConfig:   env.config,
+		ldapReadonly: client,
+		serviceDN:    env.adminDN,
+		ldapCache:    cache,
+
+		servicePassword: env.adminPass,
+
 		sessionStore:  store,
 		templateCache: templateCache,
 		fiber:         f,

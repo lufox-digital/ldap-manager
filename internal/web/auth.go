@@ -3,6 +3,7 @@ package web
 // HTTP handlers and middleware for authentication and session management.
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -72,24 +73,13 @@ func (a *App) loginHandler(c fiber.Ctx) error {
 	if username != "" && password != "" {
 		dn, authErr := a.authenticateUser(username, password)
 		if authErr != nil {
-			// Record failed attempt for rate limiting
-			ip := c.IP()
-			blocked := a.rateLimiter.RecordAttempt(ip)
+			return renderLogin(a.recordFailedLogin(c.IP(), username, authErr))
+		}
 
-			// Log username for security audit trail - intentional per OWASP logging guidelines
-			log.Warn().
-				Err(authErr).
-				Str("username", username).
-				Str("ip", ip).
-				Int("remaining_attempts", a.rateLimiter.GetRemainingAttempts(ip)).
-				Msg("failed login attempt")
-
-			// If blocked after this attempt, return rate limit error
-			if blocked {
-				return renderLogin("Too many failed login attempts. Please try again later.")
-			}
-
-			return renderLogin("Invalid username or password.")
+		// The directory accepted the credentials; the login restriction
+		// decides before any session exists.
+		if refusal := a.refuseLogin(c.IP(), dn, username, password); refusal != "" {
+			return renderLogin(refusal)
 		}
 
 		// Successful login - reset rate limit counter
@@ -119,6 +109,55 @@ func (a *App) loginHandler(c fiber.Ctx) error {
 	}
 
 	return renderLogin("")
+}
+
+// recordFailedLogin counts a login that the directory rejected, logs it and
+// returns the message for the form.
+func (a *App) recordFailedLogin(ip, username string, err error) string {
+	blocked := a.rateLimiter.RecordAttempt(ip)
+
+	// Log username for security audit trail - intentional per OWASP logging guidelines
+	log.Warn().
+		Err(err).
+		Str("username", username).
+		Str("ip", ip).
+		Int("remaining_attempts", a.rateLimiter.GetRemainingAttempts(ip)).
+		Msg("failed login attempt")
+
+	if blocked {
+		return "Too many failed login attempts. Please try again later."
+	}
+
+	return "Invalid username or password."
+}
+
+// refuseLogin applies the login restriction to an account whose credentials the
+// directory accepted. It returns the message for a refused account and "" for
+// an admitted one.
+//
+// A refusal counts as a failed attempt; a check that could not be completed does
+// not, because the block would hit everyone behind this address for a fault of
+// the directory or the configuration. Neither resets the counter.
+func (a *App) refuseLogin(ip, dn, username, password string) string {
+	err := a.checkLoginAccess(dn, username, password, nil)
+	if err == nil {
+		return ""
+	}
+
+	log.Warn().
+		Err(err).
+		Str("username", username).
+		Str("dn", dn).
+		Str("ip", ip).
+		Msg("login refused by the login restriction")
+
+	if errors.Is(err, errLoginNotPermitted) {
+		a.rateLimiter.RecordAttempt(ip)
+
+		return "Your account is not permitted to use LDAP Manager."
+	}
+
+	return "Your permission to use LDAP Manager could not be checked. Please try again later."
 }
 
 // authenticateUser verifies credentials and returns the user's DN.

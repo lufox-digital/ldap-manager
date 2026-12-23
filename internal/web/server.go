@@ -42,6 +42,9 @@ type App struct {
 	ldapOpts     []ldap.Option       // LDAP client options (TLS, logging)
 	ldapReadonly *ldap.LDAP          // Service account client (nil when not configured)
 	ldapCache    *ldap_cache.Manager // Background cache (nil when no service account)
+	// serviceDN and servicePassword bind the service account outside the pool
+	// of ldapReadonly; see openLoginDirectory.
+	serviceDN, servicePassword string
 
 	// viewerDirs holds the per-user directory snapshots every interactive
 	// page reads from; see viewer_directory.go. directoryLoader overrides how
@@ -57,6 +60,8 @@ type App struct {
 	// unlockGroupDN is the group whose members may unlock accounts; empty
 	// means the directory alone decides.
 	unlockGroupDN string
+	// loginAccess restricts who may use the application; nil restricts nothing.
+	loginAccess *loginAccess
 	// unlockClient overrides the signed-in user's own client for an unlock.
 	// Nil in production; tests inject a fake.
 	unlockClient unlockClient
@@ -224,6 +229,17 @@ func serviceAccountLDAPConfig(opts *options.Opts) ldap.Config {
 	return cfg
 }
 
+// warnPoolMaxLifetime logs a startup warning when the pool option that has no
+// effect is set.
+func warnPoolMaxLifetime(opts *options.Opts) {
+	if opts.PoolMaxLifetime != options.DefaultPoolMaxLifetime {
+		log.Warn().
+			Dur("pool_max_lifetime", opts.PoolMaxLifetime).
+			Msg("LDAP_POOL_MAX_LIFETIME / --pool-max-lifetime has no effect: the connection pool " +
+				"keeps no connection age and closes connections only after the idle time or a failed health check")
+	}
+}
+
 // warnLDAPTLSSettings logs a startup warning for each LDAP TLS setting that
 // weakens the connection or has no effect.
 func warnLDAPTLSSettings(opts *options.Opts, logger *slog.Logger) {
@@ -284,12 +300,7 @@ func NewApp(opts *options.Opts) (*App, error) {
 	var ldapCache *ldap_cache.Manager
 
 	if opts.ReadonlyUser != "" && opts.ReadonlyPassword != "" {
-		if opts.PoolMaxLifetime != options.DefaultPoolMaxLifetime {
-			log.Warn().
-				Dur("pool_max_lifetime", opts.PoolMaxLifetime).
-				Msg("LDAP_POOL_MAX_LIFETIME / --pool-max-lifetime has no effect: the connection pool " +
-					"keeps no connection age and closes connections only after the idle time or a failed health check")
-		}
+		warnPoolMaxLifetime(opts)
 
 		var err error
 		ldapReadonly, err = ldap.New(
@@ -363,10 +374,13 @@ func NewApp(opts *options.Opts) (*App, error) {
 		ldapConfig:      opts.LDAP,
 		ldapOpts:        ldapOpts,
 		ldapReadonly:    ldapReadonly,
+		serviceDN:       opts.ReadonlyUser,
+		servicePassword: opts.ReadonlyPassword,
 		ldapCache:       ldapCache,
 		viewerDirs:      newViewerDirectories(viewerDirectoryTTL),
 		adminGroupDN:    opts.AdminGroupDN,
 		unlockGroupDN:   opts.UnlockGroupDN,
+		loginAccess:     newLoginAccess(opts.AllowedUsers, opts.AllowedGroupDNs),
 		readOnlyMode:    opts.ReadOnlyMode,
 		exportDisabled:  opts.DisableExport,
 		exportMax:       opts.ExportMaxEntries,

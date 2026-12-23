@@ -40,6 +40,12 @@ type Opts struct {
 	// write. It is separate from AdminGroupDN on purpose.
 	UnlockGroupDN string
 
+	// AllowedUsers and AllowedGroupDNs restrict who may use the application:
+	// a user is admitted when either list names them. Both empty means every
+	// user the directory authenticates. LDAP permissions are unaffected.
+	AllowedUsers    []string
+	AllowedGroupDNs []string
+
 	PersistSessions bool
 	SessionPath     string
 	SessionDuration time.Duration
@@ -475,6 +481,13 @@ func Parse() (*Opts, error) {
 			"DN of the group whose members may unlock locked accounts. Empty means the directory alone "+
 				"decides. If set and the membership cannot be checked, the unlock is refused.")
 
+		fAllowedUsers = flag.String(allowedUsersFlag, envStringOrDefault("LDAP_ALLOWED_USERS", ""),
+			"Comma-separated usernames that may sign in. Combined with --allowed-groups as OR. "+
+				"Both empty means every user of the directory may.")
+		fAllowedGroups = flag.String(allowedGroupsFlag, envStringOrDefault("LDAP_ALLOWED_GROUPS", ""),
+			"Semicolon-separated DNs of groups whose direct members may sign in. Combined with --allowed-users as OR. "+
+				"If the membership cannot be checked, the sign-in is refused.")
+
 		fPersistSessions = flag.Bool("persist-sessions", persistSessions,
 			"Whether or not to persist sessions into a Bolt database. Useful for development.")
 		fSessionPath = flag.String("session-path", envStringOrDefault("SESSION_PATH", "db.bbolt"),
@@ -564,6 +577,15 @@ func Parse() (*Opts, error) {
 		return nil, err
 	}
 
+	allowedUsers, err := parseAllowedUsers(*fAllowedUsers)
+	if err != nil {
+		return nil, err
+	}
+	allowedGroups, err := parseAllowedGroups(*fAllowedGroups)
+	if err != nil {
+		return nil, err
+	}
+
 	uiBrand, err := parseUIBrand(*fUIBrand)
 	if err != nil {
 		return nil, err
@@ -616,6 +638,8 @@ func Parse() (*Opts, error) {
 		ExportMaxEntries: *fExportMaxEntries,
 		AdminGroupDN:     *fAdminGroup,
 		UnlockGroupDN:    *fUnlockGroup,
+		AllowedUsers:     allowedUsers,
+		AllowedGroupDNs:  allowedGroups,
 
 		PersistSessions: *fPersistSessions,
 		SessionPath:     *fSessionPath,

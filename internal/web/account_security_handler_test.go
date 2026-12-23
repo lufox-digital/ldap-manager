@@ -809,7 +809,7 @@ func TestAccountSecurityFor_WorkerKeepsACopyOfTheRequestStrings(t *testing.T) {
 
 	buf := []byte(fxAliceDN)
 	probe := fiber.New()
-	probe.Get("/aliased", func(c fiber.Ctx) error {
+	probe.Get("/aliased", app.requireSession(), func(c fiber.Ctx) error {
 		// a string that aliases a buffer, as c.Params does
 		vm := app.accountSecurityFor(c, unsafe.String(&buf[0], len(buf))) //nolint:gosec // simulates a request buffer
 
