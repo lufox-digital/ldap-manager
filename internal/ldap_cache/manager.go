@@ -490,27 +490,27 @@ func (m *Manager) OnAddUserToGroup(userDN, groupDN string) {
 	// A snapshot can be older than the directory and already hold the
 	// membership, so the change is added only once.
 	m.Users.update(func(user *ldap.User) {
-		if user.DN() == userDN && !slices.Contains(user.Groups, groupDN) {
+		if sameDN(user.DN(), userDN) && !hasDN(user.Groups, groupDN) {
 			user.Groups = append(user.Groups, groupDN)
 		}
 	})
 
 	m.Computers.update(func(computer *ldap.Computer) {
-		if computer.DN() == userDN && !slices.Contains(computer.Groups, groupDN) {
+		if sameDN(computer.DN(), userDN) && !hasDN(computer.Groups, groupDN) {
 			computer.Groups = append(computer.Groups, groupDN)
 		}
 	})
 
 	m.Groups.update(func(group *ldap.Group) {
-		switch group.DN() {
-		case groupDN:
-			if !slices.Contains(group.Members, userDN) {
+		switch {
+		case sameDN(group.DN(), groupDN):
+			if !hasDN(group.Members, userDN) {
 				group.Members = append(group.Members, userDN)
 			}
-		case userDN:
+		case sameDN(group.DN(), userDN):
 			// The member is a nested group; directories that fill memberOf
 			// list the new parent there.
-			if !slices.Contains(group.MemberOf, groupDN) {
+			if !hasDN(group.MemberOf, groupDN) {
 				group.MemberOf = append(group.MemberOf, groupDN)
 			}
 		}
@@ -523,7 +523,7 @@ func (m *Manager) OnAddUserToGroup(userDN, groupDN string) {
 // Should be called after successful LDAP operations to keep cache current.
 func (m *Manager) OnRemoveUserFromGroup(userDN, groupDN string) {
 	m.Users.update(func(user *ldap.User) {
-		if user.DN() != userDN {
+		if !sameDN(user.DN(), userDN) {
 			return
 		}
 
@@ -531,34 +531,36 @@ func (m *Manager) OnRemoveUserFromGroup(userDN, groupDN string) {
 	})
 
 	m.Computers.update(func(computer *ldap.Computer) {
-		if computer.DN() == userDN {
+		if sameDN(computer.DN(), userDN) {
 			computer.Groups = withoutDN(computer.Groups, groupDN)
 		}
 	})
 
 	m.Groups.update(func(group *ldap.Group) {
-		switch group.DN() {
-		case groupDN:
+		switch {
+		case sameDN(group.DN(), groupDN):
 			group.Members = withoutDN(group.Members, userDN)
-		case userDN:
+		case sameDN(group.DN(), userDN):
 			// The member is a nested group; drop the parent from its memberOf.
 			group.MemberOf = withoutDN(group.MemberOf, groupDN)
 		}
 	})
 }
 
-// withoutDN returns list without dn. It builds a new slice instead of
+// withoutDN returns list without dn, compared as in sameDN: the service
+// account's cache keeps the spelling of the directory, and a removed
+// administrator must not stay in it. It builds a new slice instead of
 // shifting list in place: entries handed out by Cache.Get and FindByDN
 // share their slices' backing arrays with the cache, and a reader still
 // holding one must keep seeing what it read.
 func withoutDN(list []string, dn string) []string {
-	if !slices.Contains(list, dn) {
+	if !hasDN(list, dn) {
 		return list
 	}
 
 	out := make([]string, 0, len(list)-1)
 	for _, v := range list {
-		if v != dn {
+		if !sameDN(v, dn) {
 			out = append(out, v)
 		}
 	}

@@ -146,3 +146,27 @@ func TestOnDeleteGroup_LeavesTheOtherGroups(t *testing.T) {
 	m.OnDeleteGroup(msParent)
 	assert.Empty(t, snapshotGroup(t, m, msStaff).MemberOf, "the child does not name it")
 }
+
+// The cache of the service account keeps the spelling of the directory, and a
+// form names an entry by its own DN: a change finds the record all the same.
+func TestMembershipHooks_CompareDNsWithoutCase(t *testing.T) {
+	const listSpelling, ownSpelling = "CN=Listed,OU=People,DC=x", "CN=Staff,OU=Groups,DC=x"
+
+	m := New(&mockLDAPClient{
+		users:     []ldap.User{newUserWithDN(msListed, "listed", "listed", true, []string{ownSpelling})},
+		groups:    []ldap.Group{newChildGroup(msStaff, "staff", []string{listSpelling, "CN=PC1,OU=Computers,DC=x"}, nil)},
+		computers: []ldap.Computer{newComputerWithDN(msPC, "pc1", "pc1$", true, []string{ownSpelling})},
+	})
+	m.Refresh()
+
+	m.OnAddUserToGroup(msListed, msStaff)
+	assert.Len(t, snapshotGroup(t, m, msStaff).Members, 2, "it is there already")
+	assert.Len(t, snapshotUserGroups(t, m, msListed), 1, "it is there already")
+
+	m.OnRemoveUserFromGroup(msListed, msStaff)
+	assert.Equal(t, []string{"CN=PC1,OU=Computers,DC=x"}, snapshotGroup(t, m, msStaff).Members)
+	assert.Empty(t, snapshotUserGroups(t, m, msListed))
+
+	m.OnDeleteComputer(msPC)
+	assert.Empty(t, snapshotGroup(t, m, msStaff).Members)
+}

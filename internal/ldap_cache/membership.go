@@ -1,6 +1,8 @@
 package ldap_cache
 
 import (
+	"slices"
+
 	ldap "github.com/netresearch/simple-ldap-go"
 )
 
@@ -113,6 +115,36 @@ func ownDNs(list []string, names map[string]string) []string {
 	return out
 }
 
+// sameDN reports whether a and b are equal when foldDN folds them. It does not
+// allocate, because a change compares every membership of the cache.
+func sameDN(a, b string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+
+	for i := range len(a) {
+		if foldByte(a[i]) != foldByte(b[i]) {
+			return false
+		}
+	}
+
+	return true
+}
+
+// foldByte is b in lower case when it is an ASCII letter.
+func foldByte(b byte) byte {
+	if 'A' <= b && b <= 'Z' {
+		return b + 'a' - 'A'
+	}
+
+	return b
+}
+
+// hasDN reports whether list names dn, compared as in sameDN.
+func hasDN(list []string, dn string) bool {
+	return slices.ContainsFunc(list, func(v string) bool { return sameDN(v, dn) })
+}
+
 // foldDN is dn with its ASCII letters in lower case, as the admin check compares
 // DNs: a DN that is equal only under Unicode folding is another one.
 func foldDN(dn string) string {
@@ -120,9 +152,7 @@ func foldDN(dn string) string {
 		if 'A' <= dn[i] && dn[i] <= 'Z' {
 			folded := []byte(dn)
 			for ; i < len(folded); i++ {
-				if 'A' <= folded[i] && folded[i] <= 'Z' {
-					folded[i] += 'a' - 'A'
-				}
+				folded[i] = foldByte(folded[i])
 			}
 
 			return string(folded)
