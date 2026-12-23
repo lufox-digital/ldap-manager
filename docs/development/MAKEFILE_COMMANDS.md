@@ -133,7 +133,7 @@ make lint          # Run all linting and static analysis
 make lint-go       # Run Go linting (golangci-lint)
 make lint-security # Run security vulnerability checks
 make lint-format   # Check code formatting
-make lint-complexity  # Check code complexity
+make lint-complexity  # Check code complexity (cognitive: limit 15 for functions the branch adds or raises)
 ```
 
 ### Quality Gates
