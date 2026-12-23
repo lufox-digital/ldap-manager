@@ -45,7 +45,8 @@ func agreementApp(t *testing.T) (*App, []*http.Cookie) {
 
 	app, store := setupFullTestApp(t)
 	app.ldapCache = snapshot
-	serveCacheAsViewerDirectory(app)
+	app.viewerDirs = nil
+	app.directoryLoader = func(string, string) (*ldap_cache.Manager, error) { return snapshot, nil }
 
 	return app, createAuthSession(t, app, store)
 }
@@ -115,7 +116,7 @@ func TestMembership_EveryViewAgrees(t *testing.T) {
 	})
 
 	t.Run("graph from both ends", func(t *testing.T) {
-		dir := copyOfCache(app.ldapCache)
+		dir := app.ldapCache
 
 		fromGroup, err := dir.BuildGraph(agStaff, 1)
 		require.NoError(t, err)
@@ -142,16 +143,54 @@ func TestMembership_EveryViewAgrees(t *testing.T) {
 	})
 
 	t.Run("choices of the forms", func(t *testing.T) {
-		dir := copyOfCache(app.ldapCache)
+		dir := app.ldapCache
 		staff, ok := app.buildGroupDrawerVM(dir, agStaff, "")
 		require.True(t, ok)
-		assert.Empty(t, staff.UnassignedUsers)
+		require.Len(t, staff.UnassignedUsers, 1, "the member that the list does not name can be added to it")
+		assert.Equal(t, agBob, staff.UnassignedUsers[0].DN())
 		assert.Equal(t, []string{agTeam}, groupDNs(staff.ChildGroups))
-		assert.NotContains(t, groupDNs(staff.AddableChildren), agTeam, "it is a child already")
+		assert.Contains(t, groupDNs(staff.AddableChildren), agTeam, "the same for a child group")
 		assert.NotContains(t, groupDNs(staff.AddableParents), agTeam, "that would close a cycle")
 
 		team, ok := app.buildGroupDrawerVM(dir, agTeam, "")
 		require.True(t, ok)
 		assert.NotContains(t, groupDNs(team.AddableChildren), agStaff, "that would close a cycle")
+		assert.Contains(t, groupDNs(team.AddableParents), agStaff)
+
+		alice, ok := app.buildUserDrawerVM(dir, agAlice, "")
+		require.True(t, ok)
+		assert.NotContains(t, groupDNs(alice.UnassignedGroups), agStaff)
+
+		bob, ok := app.buildUserDrawerVM(dir, agBob, "")
+		require.True(t, ok)
+		assert.Contains(t, groupDNs(bob.UnassignedGroups), agStaff)
+	})
+
+	// The directory refuses to remove a value that the member list does not
+	// hold, so the pages offer no button for it and say why.
+	t.Run("memberships that only memberOf records", func(t *testing.T) {
+		const mark, note = "memberOf only</span>", "memberOf only: "
+
+		group := get("/groups/" + url.PathEscape(agStaff))
+		has(t, group, `name="removeuser" value="`+agAlice+`"`)
+		lacks(t, group, `name="removeuser" value="`+agBob+`"`)
+		lacks(t, group, `name="removechild" value="`+agTeam+`"`)
+		assert.Equal(t, 2, strings.Count(group, mark), "bob and team")
+		assert.Equal(t, 2, strings.Count(group, note), "one note for each list")
+
+		bob := get("/users/" + url.PathEscape(agBob))
+		has(t, bob, `name="removegroup" value="`+agSmall+`"`)
+		lacks(t, bob, `name="removegroup" value="`+agStaff+`"`)
+		assert.Equal(t, 1, strings.Count(bob, mark))
+
+		alice := get("/users/" + url.PathEscape(agAlice))
+		has(t, alice, `name="removegroup" value="`+agStaff+`"`)
+		lacks(t, alice, note)
+
+		team := get("/groups/" + url.PathEscape(agTeam))
+		lacks(t, team, `name="removeparent" value="`+agStaff+`"`)
+		assert.Equal(t, 1, strings.Count(team, mark))
+
+		has(t, get("/computers/"+url.PathEscape(agPC)), mark)
 	})
 }

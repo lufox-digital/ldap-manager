@@ -1,0 +1,18 @@
+package templates
+
+// unlistedMark marks a membership that only the member's own memberOf records.
+templ unlistedMark() {
+	<span class="drawer__tag-note">memberOf only</span>
+}
+
+// unlistedNote explains the mark below a list that has one. It says only what
+// holds for every directory: the reason, for example a memberof overlay that was
+// switched off or a hidden member list, cannot be told from here.
+templ unlistedNote(changeable bool) {
+	<p class="drawer__empty-inline">
+		memberOf only: the member's own memberOf names the group, but the member list you can read does not name the member.
+		if changeable {
+			So this page offers no removal. The form above can add it to the list.
+		}
+	</p>
+}

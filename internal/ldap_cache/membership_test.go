@@ -147,6 +147,35 @@ func TestOnDeleteGroup_LeavesTheOtherGroups(t *testing.T) {
 	assert.Empty(t, snapshotGroup(t, m, msStaff).MemberOf, "the child does not name it")
 }
 
+// A snapshot knows which memberships only the memberOf of the member records: a
+// removal cannot work for them, and an addition writes them to the list.
+func TestOnlyInMemberOf(t *testing.T) {
+	m := membershipSnapshot(t)
+
+	assert.True(t, m.OnlyInMemberOf(msClaims, msStaff))
+	assert.True(t, m.OnlyInMemberOf(msPC, msStaff), "the computer, also when the user search returns it too")
+	assert.True(t, m.OnlyInMemberOf(msStaff, msParent), "a nested group")
+	assert.False(t, m.OnlyInMemberOf(msListed, msStaff), "only the list names it")
+	assert.False(t, m.OnlyInMemberOf(msBoth, msStaff))
+	assert.False(t, m.OnlyInMemberOf(msListed, msParent), "no member")
+
+	m.OnAddUserToGroup(msClaims, msStaff)
+	assert.False(t, m.OnlyInMemberOf(msClaims, msStaff), "the addition put it on the list")
+	assert.Equal(t, 1, countOf(snapshotGroup(t, m, msStaff).Members, msClaims))
+}
+
+func countOf(list []string, dn string) int {
+	count := 0
+
+	for _, v := range list {
+		if v == dn {
+			count++
+		}
+	}
+
+	return count
+}
+
 // The cache of the service account keeps the spelling of the directory, and a
 // form names an entry by its own DN: a change finds the record all the same.
 func TestMembershipHooks_CompareDNsWithoutCase(t *testing.T) {

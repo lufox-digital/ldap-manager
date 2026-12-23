@@ -24,7 +24,8 @@ type UserDrawerVM struct {
 	OUName           string       // plain-text OU name, e.g. "ou=Users" (for display)
 	OUPivotHref      string       // URL-encoded pivot link, e.g. "/users?ou=ou%3DUsers"
 	CSRFToken        string       // current-session CSRF token used by embedded POST forms
-	UnassignedGroups []ldap.Group // groups the user is NOT a member of (datalist for add-to-group)
+	UnassignedGroups []ldap.Group // groups whose member list does not name the user (datalist for add-to-group)
+	Unlisted         map[string]bool // DNs of the groups whose membership only the user's memberOf records
 	FlashError       string       // set by modify handlers when an LDAP op fails; shown inline
 	Security         *AccountSecurityVM // live account security read with the viewer's own bind; nil renders the placeholder
 	// SecurityFragmentURL is where the placeholder loads the section from;
@@ -463,6 +464,9 @@ templ userDrawerContentsCtx(vm UserDrawerVM, inDrawer bool) {
 			<p class="drawer__empty-inline">None.</p>
 		} else {
 			@userGroupList(vm)
+			if len(vm.Unlisted) > 0 {
+				@unlistedNote(directoryWritesAllowed(ctx))
+			}
 		}
 	</section>
 	if directoryWritesAllowed(ctx) {
@@ -556,7 +560,9 @@ templ userGroupList(vm UserDrawerVM) {
 		for _, group := range vm.User.Groups {
 			<li class="drawer__tag-row">
 				<a class="drawer__tag" href={ groupDetailHref(group) } title={ group.DN() }>{ group.CN() }</a>
-				if directoryWritesAllowed(ctx) {
+				if vm.Unlisted[group.DN()] {
+					@unlistedMark()
+				} else if directoryWritesAllowed(ctx) {
 					<form
 						class="drawer__tag-remove-form"
 						method="post"

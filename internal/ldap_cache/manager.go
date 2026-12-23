@@ -51,6 +51,11 @@ type Manager struct {
 	Users     Cache[ldap.User]     // Cached user entries with O(1) indexed lookups
 	Groups    Cache[ldap.Group]    // Cached group entries with O(1) indexed lookups
 	Computers Cache[ldap.Computer] // Cached computer entries with O(1) indexed lookups
+
+	// unlisted holds the memberships of a snapshot that no member list names;
+	// see OnlyInMemberOf. nil in a cache that is refreshed.
+	unlistedMu sync.RWMutex
+	unlisted   map[membership]struct{}
 }
 
 // FullLDAPUser represents a user with populated group memberships.
@@ -487,6 +492,8 @@ func (m *Manager) OnAddUserToGroup(userDN, groupDN string) {
 	// request, which the next request overwrites.
 	userDN, groupDN = strings.Clone(userDN), strings.Clone(groupDN)
 
+	m.forgetUnlisted(userDN, groupDN)
+
 	// A snapshot can be older than the directory and already hold the
 	// membership, so the change is added only once.
 	m.Users.update(func(user *ldap.User) {
@@ -522,6 +529,8 @@ func (m *Manager) OnAddUserToGroup(userDN, groupDN string) {
 // to maintain consistency.
 // Should be called after successful LDAP operations to keep cache current.
 func (m *Manager) OnRemoveUserFromGroup(userDN, groupDN string) {
+	m.forgetUnlisted(userDN, groupDN)
+
 	m.Users.update(func(user *ldap.User) {
 		if !sameDN(user.DN(), userDN) {
 			return

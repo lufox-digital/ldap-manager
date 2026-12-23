@@ -25,6 +25,8 @@ type GroupDrawerVM struct {
 	CSRFToken       string       // current-session CSRF token used by embedded POST forms
 	UnassignedUsers []ldap.User  // users NOT in this group, for the "add user" datalist
 	ChildGroups     []ldap.Group // groups that are direct members of this group
+	Unlisted        map[string]bool // DNs of the members and child groups that only their own memberOf records
+	UnlistedParents map[string]bool // DNs of the parent groups that only this group's memberOf records
 	Computers       int          // number of computers that are direct members of this group
 	AddableChildren []ldap.Group // groups eligible to become children (not self, not current children, not ancestors)
 	AddableParents  []ldap.Group // groups eligible to become parents (not self, not current parents, not descendants)
@@ -256,7 +258,9 @@ templ groupDrawerContentsCtx(vm GroupDrawerVM, inDrawer bool) {
 					for _, pg := range vm.Group.ParentGroups {
 						<li class="drawer__tag-row">
 							<a class="drawer__tag" href={ groupDetailHref(pg) } title={ pg.DN() }>{ pg.CN() }</a>
-							if directoryWritesAllowed(ctx) {
+							if vm.UnlistedParents[pg.DN()] {
+								@unlistedMark()
+							} else if directoryWritesAllowed(ctx) {
 								<form
 									class="drawer__tag-remove-form"
 									method="post"
@@ -278,6 +282,9 @@ templ groupDrawerContentsCtx(vm GroupDrawerVM, inDrawer bool) {
 						</li>
 					}
 				</ul>
+				if len(vm.UnlistedParents) > 0 {
+					@unlistedNote(directoryWritesAllowed(ctx))
+				}
 			}
 		</section>
 	}
@@ -296,7 +303,9 @@ templ groupDrawerContentsCtx(vm GroupDrawerVM, inDrawer bool) {
 					for _, cg := range vm.ChildGroups {
 						<li class="drawer__tag-row">
 							<a class="drawer__tag" href={ groupDetailHref(cg) } title={ cg.DN() }>{ cg.CN() }</a>
-							if directoryWritesAllowed(ctx) {
+							if vm.Unlisted[cg.DN()] {
+								@unlistedMark()
+							} else if directoryWritesAllowed(ctx) {
 								<form
 									class="drawer__tag-remove-form"
 									method="post"
@@ -318,6 +327,9 @@ templ groupDrawerContentsCtx(vm GroupDrawerVM, inDrawer bool) {
 						</li>
 					}
 				</ul>
+				if anyUnlistedGroup(vm.ChildGroups, vm.Unlisted) {
+					@unlistedNote(directoryWritesAllowed(ctx))
+				}
 			}
 		</section>
 	}
@@ -335,7 +347,9 @@ templ groupDrawerContentsCtx(vm GroupDrawerVM, inDrawer bool) {
 				for _, u := range limitMembers(vm.Group.Members, 20) {
 					<li class="drawer__tag-row">
 						<a class="drawer__tag" href={ userDetailHref(u) } title={ u.DN() }>{ u.CN() }</a>
-						if directoryWritesAllowed(ctx) {
+						if vm.Unlisted[u.DN()] {
+							@unlistedMark()
+						} else if directoryWritesAllowed(ctx) {
 							<form
 								class="drawer__tag-remove-form"
 								method="post"
@@ -359,6 +373,9 @@ templ groupDrawerContentsCtx(vm GroupDrawerVM, inDrawer bool) {
 					</li>
 				}
 			</ul>
+			if anyUnlistedUser(limitMembers(vm.Group.Members, 20), vm.Unlisted) {
+				@unlistedNote(directoryWritesAllowed(ctx))
+			}
 			if len(vm.Group.Members) > 20 {
 				<p class="drawer__empty-inline">
 					<a class="drawer__pivot-inline" href={ membersListHref(asLdapGroup(vm.Group)) }>

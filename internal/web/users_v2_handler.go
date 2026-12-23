@@ -3,6 +3,7 @@ package web
 
 import (
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -19,8 +20,8 @@ import (
 // Returns (vm, found). The result is safe to render in both drawer-fragment
 // and full-page contexts — the caller chooses the wrapper.
 //
-// Groups are the groups in the viewer's directory snapshot dir whose member
-// list names the user, so the template can render them as tags with proper
+// Groups are the groups in the viewer's directory snapshot dir that the user is
+// a direct member of, so the template can render them as tags with proper
 // CN/DN. Groups the viewer may not read are left out.
 func (a *App) buildUserDrawerVM(dir *ldap_cache.Manager, userDN, viewerDN string) (templates.UserDrawerVM, bool) {
 	user, ok := lookupUserByDN(dir, userDN)
@@ -38,7 +39,14 @@ func (a *App) buildUserDrawerVM(dir *ldap_cache.Manager, userDN, viewerDN string
 
 	ouFilter := immediateOU(userDN)
 
-	unassigned := filterUnassignedGroups(dir.FindGroups(), fullUser)
+	// The form also offers the groups whose member list does not name the user:
+	// adding the user writes the name there.
+	unlisted, listed := map[string]bool{}, *fullUser
+	listed.Groups = slices.DeleteFunc(slices.Clone(fullUser.Groups), func(g ldap.Group) bool {
+		return markUnlisted(unlisted, g.DN(), dir.OnlyInMemberOf(userDN, g.DN()))
+	})
+
+	unassigned := filterUnassignedGroups(dir.FindGroups(), &listed)
 	sortGroupsByCN(unassigned)
 
 	return templates.UserDrawerVM{
@@ -47,11 +55,12 @@ func (a *App) buildUserDrawerVM(dir *ldap_cache.Manager, userDN, viewerDN string
 		OUName:           ouFilter,
 		OUPivotHref:      buildOUPivotHref(ouFilter),
 		UnassignedGroups: unassigned,
+		Unlisted:         unlisted,
 		IsAD:             a.ldapConfig.IsActiveDirectory,
 	}, true
 }
 
-// populateGroupsForUser collects the groups whose member list names the user
+// populateGroupsForUser collects the groups that the user is a direct member of
 // into a FullLDAPUser with []ldap.Group from the viewer's directory snapshot.
 func populateGroupsForUser(dir *ldap_cache.Manager, user *ldap.User) *ldap_cache.FullLDAPUser {
 	return ldap_cache.PopulateGroupsForUserFromData(user, dir.FindGroups())

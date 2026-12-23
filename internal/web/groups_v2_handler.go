@@ -3,6 +3,7 @@ package web
 
 import (
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 
@@ -35,17 +36,31 @@ func (a *App) buildGroupDrawerVM(dir *ldap_cache.Manager, groupDN, viewerDN stri
 	fullGroup := populateMembersForGroup(dir, &group)
 	ouName := immediateOU(groupDN)
 
-	unassigned := filterUnassignedUsers(dir.FindUsers(true), fullGroup)
+	// The forms also offer the members and groups whose membership only a
+	// memberOf records: adding them writes them to the member list.
+	unlisted, listedUsers := map[string]bool{}, *fullGroup
+	listedUsers.Members = slices.DeleteFunc(slices.Clone(fullGroup.Members), func(u ldap.User) bool {
+		return markUnlisted(unlisted, u.DN(), dir.OnlyInMemberOf(u.DN(), groupDN))
+	})
+
+	unassigned := filterUnassignedUsers(dir.FindUsers(true), &listedUsers)
 	sortUsersByCN(unassigned)
 
 	allGroups := dir.FindGroups()
 	childGroups := resolveChildGroups(&fullGroup.Group, allGroups)
 	sortGroupsByCN(childGroups)
 
-	addableChildren := filterAddableChildGroups(allGroups, &fullGroup.Group, childGroups)
+	listedChildren := slices.DeleteFunc(slices.Clone(childGroups), func(g ldap.Group) bool {
+		return markUnlisted(unlisted, g.DN(), dir.OnlyInMemberOf(g.DN(), groupDN))
+	})
+	addableChildren := filterAddableChildGroups(allGroups, &fullGroup.Group, listedChildren)
 	sortGroupsByCN(addableChildren)
 
-	addableParents := filterAddableParentGroups(allGroups, &fullGroup.Group, fullGroup.ParentGroups)
+	unlistedParents := map[string]bool{}
+	listedParents := slices.DeleteFunc(slices.Clone(fullGroup.ParentGroups), func(g ldap.Group) bool {
+		return markUnlisted(unlistedParents, g.DN(), dir.OnlyInMemberOf(groupDN, g.DN()))
+	})
+	addableParents := filterAddableParentGroups(allGroups, &fullGroup.Group, listedParents)
 	sortGroupsByCN(addableParents)
 
 	return templates.GroupDrawerVM{
@@ -56,9 +71,20 @@ func (a *App) buildGroupDrawerVM(dir *ldap_cache.Manager, groupDN, viewerDN stri
 		UnassignedUsers: unassigned,
 		ChildGroups:     childGroups,
 		Computers:       countComputers(dir, group.Members),
+		Unlisted:        unlisted,
+		UnlistedParents: unlistedParents,
 		AddableChildren: addableChildren,
 		AddableParents:  addableParents,
 	}, true
+}
+
+// markUnlisted adds dn to set when unlisted is true, and returns unlisted.
+func markUnlisted(set map[string]bool, dn string, unlisted bool) bool {
+	if unlisted {
+		set[dn] = true
+	}
+
+	return unlisted
 }
 
 // countComputers returns how many of the member DNs are computers.

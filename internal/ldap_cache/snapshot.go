@@ -28,7 +28,7 @@ func NewSnapshot(client LDAPClient) (*Manager, error) {
 		return nil, err
 	}
 
-	completeMemberships(users, groups, computers)
+	m.unlisted = completeMemberships(users, groups, computers)
 
 	m.Users.setAll(users)
 	m.Groups.setAll(groups)

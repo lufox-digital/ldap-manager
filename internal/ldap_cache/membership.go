@@ -26,7 +26,10 @@ type memberRecords struct {
 // holds into the other one as well, each once, and names every entry by its own DN.
 // A DN that is no entry of the snapshot stays where it is. It takes time linear in the
 // number of entries and memberships.
-func completeMemberships(users []ldap.User, groups []ldap.Group, computers []ldap.Computer) {
+//
+// It returns the memberships that no member list named, because the directory
+// refuses to remove those: see Manager.OnlyInMemberOf.
+func completeMemberships(users []ldap.User, groups []ldap.Group, computers []ldap.Computer) map[membership]struct{} {
 	kinds := []memberRecords{
 		{len(users), func(i int) (string, *[]string) { return users[i].DN(), &users[i].Groups }},
 		{len(computers), func(i int) (string, *[]string) { return computers[i].DN(), &computers[i].Groups }},
@@ -50,6 +53,7 @@ func completeMemberships(users []ldap.User, groups []ldap.Group, computers []lda
 
 	// listed holds, for each member, the groups whose list names it.
 	listed := memberGroupIndex(groups)
+	unlisted := make(map[membership]struct{})
 
 	for _, kind := range kinds {
 		for i := range kind.count {
@@ -58,10 +62,49 @@ func completeMemberships(users []ldap.User, groups []ldap.Group, computers []lda
 
 			// Active Directory returns a computer among the users too: the second
 			// entry of the same DN finds here what the first one added.
+			before := len(listed[dn])
 			listed[dn] = addToLists(dn, own, listed[dn], groupByDN)
+
+			for _, groupDN := range listed[dn][before:] {
+				unlisted[membershipOf(dn, groupDN)] = struct{}{}
+			}
+
 			*memberOf = unionDNs(own, listed[dn])
 		}
 	}
+
+	return unlisted
+}
+
+// membership is one direct membership, by the folded DNs of its two entries.
+type membership struct{ member, group string }
+
+func membershipOf(memberDN, groupDN string) membership {
+	return membership{member: foldDN(memberDN), group: foldDN(groupDN)}
+}
+
+// OnlyInMemberOf reports whether only the member's own memberOf records the
+// membership, while the group's member list, as far as the reading bind sees it,
+// does not name the member. That is the case when the memberof overlay of OpenLDAP
+// was switched off and left old values behind, and when the list is hidden. A
+// removal changes the list and has nothing to remove there; an addition writes the
+// member to it. Only a snapshot knows this: it is false in every other cache.
+func (m *Manager) OnlyInMemberOf(memberDN, groupDN string) bool {
+	m.unlistedMu.RLock()
+	defer m.unlistedMu.RUnlock()
+
+	_, unlisted := m.unlisted[membershipOf(memberDN, groupDN)]
+
+	return unlisted
+}
+
+// forgetUnlisted notes that the member list of the group names the member now,
+// or that the membership is gone.
+func (m *Manager) forgetUnlisted(memberDN, groupDN string) {
+	m.unlistedMu.Lock()
+	defer m.unlistedMu.Unlock()
+
+	delete(m.unlisted, membershipOf(memberDN, groupDN))
 }
 
 // addToLists adds dn to the member list of each group of memberOf that does not
