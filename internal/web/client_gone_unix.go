@@ -10,6 +10,11 @@ import (
 // peerClosed reports whether the other side has closed the connection. It
 // peeks: bytes that wait there, such as a pipelined request, stay unread and
 // mean that the connection is open.
+//
+// Two cases cannot be told apart this way. A client that closes only its
+// sending side and still reads counts as gone, so it gets no result. A client
+// that leaves after a pipelined request counts as there, so its read runs to the
+// deadline. Browsers and nginx do neither.
 func peerClosed(conn syscall.RawConn) bool {
 	closed := false
 

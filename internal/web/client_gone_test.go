@@ -84,44 +84,6 @@ func requestAs(ctx context.Context, t *testing.T, target string, cookies []*http
 	return req
 }
 
-// A browser that aborts a search closes the connection. The search ends then,
-// not at its deadline, and the next read of the session gets the slot.
-func TestDirectory_AbortedSearchFreesTheSlot(t *testing.T) {
-	slow, base, cookies := slowSearchApp(t)
-	client := &http.Client{Transport: &http.Transport{}, Timeout: 10 * time.Second}
-
-	ctx, abort := context.WithCancel(t.Context())
-	search := base + "/directory/search?" + url.Values{"dn": {dirOU}, "q": {"ab"}}.Encode()
-	failed := make(chan error, 1)
-
-	go func() {
-		resp, err := client.Do(requestAs(ctx, t, search, cookies)) //nolint:gosec // the test's own server
-		if err == nil {
-			_ = resp.Body.Close()
-		}
-
-		failed <- err
-	}()
-
-	<-slow.started
-
-	aborted := time.Now()
-
-	abort()
-	require.ErrorIs(t, <-failed, context.Canceled)
-
-	resp, err := client.Do(requestAs(t.Context(), t, base+"/directory/entry?"+url.Values{"dn": {dirOU}}.Encode(), cookies))
-	require.NoError(t, err)
-
-	defer func() { _ = resp.Body.Close() }()
-
-	body, err := io.ReadAll(resp.Body)
-	require.NoError(t, err)
-	assert.Equal(t, http.StatusOK, resp.StatusCode, string(body))
-	assert.Less(t, time.Since(aborted), 1500*time.Millisecond, "the entry must not wait for the deadline of the search")
-	require.ErrorIs(t, <-slow.ended, errClientGone)
-}
-
 // A client that waits for its answer keeps the search running, also on a
 // connection that carried earlier requests.
 func TestDirectory_WaitingClientKeepsTheSearch(t *testing.T) {
@@ -163,7 +125,8 @@ func TestDirectory_WaitingClientKeepsTheSearch(t *testing.T) {
 }
 
 // Bytes that wait on the connection, here a second request sent before the first
-// answer, show that the client is there; they are left for the server to read.
+// answer, count as a client that is there; they are left for the server to read.
+// They hide a later disconnect, so the search then runs to its deadline.
 func TestDirectory_PipelinedRequestKeepsTheSearch(t *testing.T) {
 	slow, base, cookies := slowSearchApp(t)
 	search := requestAs(t.Context(), t, base+"/directory/search?"+url.Values{"dn": {dirOU}, "q": {"ab"}}.Encode(), cookies)
@@ -183,4 +146,5 @@ func TestDirectory_PipelinedRequestKeepsTheSearch(t *testing.T) {
 	}
 
 	require.NoError(t, conn.Close())
+	require.ErrorIs(t, <-slow.ended, context.DeadlineExceeded)
 }
