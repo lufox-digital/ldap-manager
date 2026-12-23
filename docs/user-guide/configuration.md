@@ -70,9 +70,12 @@ The flags are `--allowed-users` and `--allowed-groups`. A user is admitted when 
 the administrators, put the DN of `LDAP_ADMIN_GROUP` into `LDAP_ALLOWED_GROUPS`; being an administrator does not admit
 anyone by itself.
 
-- **Usernames** are compared without regard to ASCII case. The name counts for the directory user that owns it: another
-  entry that signs in with the same name, such as `cn=ab` directly below the base DN, is not admitted by it. This needs
-  an account that can read the user's entry (see "Who reads" below).
+- **Usernames** are compared without regard to ASCII case. A name counts only when the directory has a user with that
+  username (`sAMAccountName`, or `uid` in other directories) and this user is the one who signs in. Another entry that
+  signs in with the same name, such as `cn=ab` directly below the base DN, is not admitted by it. The account that
+  looks up the name must be able to read the user's entry (see "Who reads" below); otherwise the user is refused.
+- **Accounts without a user entry**, such as the root account `cn=admin` of OpenLDAP, cannot be admitted by name. Make
+  the DN of the account a member of a group in `LDAP_ALLOWED_GROUPS`.
 - **Groups** are read from the group entry (`member` or `uniqueMember`), not from the user's `memberOf`. Only direct
   members count: nested groups are not followed, and neither are `memberUid` lists or the primary group of an Active
   Directory user.

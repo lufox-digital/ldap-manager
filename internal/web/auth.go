@@ -201,7 +201,13 @@ func (a *App) authenticateViaDirectBind(username, password string) (string, erro
 		return "", fmt.Errorf("invalid characters in username")
 	}
 
-	for _, dn := range directBindDNs(username, a.ldapConfig.BaseDN) {
+	// Try common DN patterns
+	candidates := []string{
+		fmt.Sprintf("cn=%s,%s", username, a.ldapConfig.BaseDN),
+		fmt.Sprintf("uid=%s,%s", username, a.ldapConfig.BaseDN),
+	}
+
+	for _, dn := range candidates {
 		client, err := ldap.New(a.ldapConfig, dn, password, a.ldapOpts...)
 		if err != nil {
 			continue

@@ -129,8 +129,19 @@ func TestLoginAccess_Admits(t *testing.T) {
 			unchecked: true,
 		},
 		{
-			name: "direct bind of a listed account without a user entry", users: []string{"admin"},
-			dn: "cn=admin," + accessBaseDN, username: "admin", admitted: true,
+			name: "a listed name without a user entry admits nobody", users: []string{"admin"},
+			dn: "cn=admin," + accessBaseDN, username: "admin",
+		},
+		{
+			name: "an account without a user entry is admitted by its group", groups: []string{accessGroupDN},
+			change:   func(f *fakeLoginDirectory) { f.members[accessGroupDN] = []string{"cn=admin," + accessBaseDN} },
+			dn:       "cn=admin," + accessBaseDN,
+			username: "admin", admitted: true,
+		},
+		{
+			name: "an entry renamed to a listed name whose user the lookup does not find", users: []string{"alice"},
+			change: func(f *fakeLoginDirectory) { delete(f.users, "alice") },
+			dn:     "cn=alice," + accessBaseDN, username: "alice",
 		},
 		{
 			name: "direct bind of another entry that carries a listed user's name", users: []string{"alice"},
@@ -151,7 +162,7 @@ func TestLoginAccess_Admits(t *testing.T) {
 				tt.change(f)
 			}
 
-			err := newLoginAccess(tt.users, tt.groups).admits(t.Context(), f, accessBaseDN, tt.dn, tt.username)
+			err := newLoginAccess(tt.users, tt.groups).admits(t.Context(), f, tt.dn, tt.username)
 
 			switch {
 			case tt.admitted:
@@ -339,6 +350,37 @@ func TestLoginAccess_RecallIsPerSession(t *testing.T) {
 	l.sessions["one"].expires = time.Now().Add(-time.Second)
 	require.NoError(t, l.recall("three", func(*atomic.Int32) error { return nil }))
 	assert.NotContains(t, l.sessions, "one", "expired answers are dropped")
+}
+
+// A request that has looked up its verdict and not locked it yet keeps it in the
+// map, so the requests behind it share its check instead of starting another.
+func TestLoginAccess_SweepKeepsAVerdictInUse(t *testing.T) {
+	t.Parallel()
+
+	l := newLoginAccess([]string{"alice"}, nil)
+	pending := func() int {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+
+		return l.sessions["one"].pending
+	}
+
+	require.NoError(t, l.recall("one", func(*atomic.Int32) error {
+		assert.Equal(t, 1, pending(), "the running request is counted")
+
+		return nil
+	}))
+	require.Zero(t, pending(), "and counted off at its end")
+
+	verdict := l.sessions["one"]
+	verdict.expires = time.Now().Add(-time.Second)
+	verdict.pending = 1
+	require.NoError(t, l.recall("two", func(*atomic.Int32) error { return nil }))
+	assert.Same(t, verdict, l.sessions["one"])
+
+	verdict.pending = 0
+	require.NoError(t, l.recall("three", func(*atomic.Int32) error { return nil }))
+	assert.NotContains(t, l.sessions, "one")
 }
 
 // Without a service account the check uses the user's own bind; a directory

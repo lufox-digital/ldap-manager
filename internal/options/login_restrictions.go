@@ -3,6 +3,8 @@ package options
 import (
 	"fmt"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	goldap "github.com/go-ldap/ldap/v3"
 )
@@ -84,7 +86,7 @@ func parseAllowedGroups(raw string) ([]string, error) {
 	var groups []string
 
 	for _, entry := range splitUnescaped(raw, ';') {
-		group := strings.TrimSpace(entry)
+		group := trimDN(entry)
 		if group == "" {
 			continue
 		}
@@ -115,13 +117,13 @@ func parseAllowedGroups(raw string) ([]string, error) {
 
 // refuseQuotes refuses a value or an entry that starts with a quoted part. A
 // shell and a .env file remove the quotes, docker run --env-file does not, and
-// the quoted name would then match nobody. A single apostrophe can belong to a
-// username, so there one without a counterpart is accepted.
+// the quoted name would then match nobody. An apostrophe can belong to a
+// username, so there a single quote counts only when another one closes it.
 func refuseQuotes(field, value string) error {
 	value = strings.TrimSpace(value)
 
 	quoted := strings.HasPrefix(value, "\"") || strings.HasPrefix(value, "'") &&
-		(field == allowedGroupsFlag || strings.Count(value, "'") > 1)
+		(field == allowedGroupsFlag || hasClosingQuote(value[1:]))
 	if !quoted {
 		return nil
 	}
@@ -130,6 +132,34 @@ func refuseQuotes(field, value string) error {
 		Field:   field,
 		Message: fmt.Sprintf("%s starts with a quote; docker run --env-file keeps quotes, so leave them out there", value),
 	}
+}
+
+// hasClosingQuote reports whether a single quote in s ends a name: at the end of
+// s, or before a space, a separator or a comment. The one in "o'neil" does not.
+func hasClosingQuote(s string) bool {
+	for i := range len(s) {
+		if s[i] == '\'' && (i+1 == len(s) || strings.IndexByte(" \t\r\n,;#", s[i+1]) >= 0) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// trimDN trims the space around a DN. A trailing space that a backslash escapes
+// belongs to the DN and stays.
+func trimDN(s string) string {
+	s = strings.TrimLeftFunc(s, unicode.IsSpace)
+	trimmed := strings.TrimRightFunc(s, unicode.IsSpace)
+	backslashes := len(trimmed) - len(strings.TrimRight(trimmed, "\\"))
+
+	if backslashes%2 == 0 || len(trimmed) == len(s) {
+		return trimmed
+	}
+
+	_, size := utf8.DecodeRuneInString(s[len(trimmed):])
+
+	return s[:len(trimmed)+size]
 }
 
 // splitUnescaped splits s at every sep that no backslash escapes. The parts

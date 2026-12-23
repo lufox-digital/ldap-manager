@@ -31,6 +31,10 @@ func TestParseAllowedUsers(t *testing.T) {
 		{name: "quotes around one name", raw: `ab,"ks"`, wantErr: "starts with a quote"},
 		{name: "a name that starts with an apostrophe", raw: "'t-hooft,ks", want: []string{"'t-hooft", "ks"}},
 		{name: "apostrophe inside a name", raw: "o'neil,ks", want: []string{"o'neil", "ks"}},
+		{name: "apostrophes of separate names", raw: "'t-hooft,o'neil", want: []string{"'t-hooft", "o'neil"}},
+		{name: "two apostrophes inside a quoted list", raw: "'o'neil,ks'", wantErr: "starts with a quote"},
+		{name: "single quotes around one name", raw: "ab, 'ks'", wantErr: "starts with a quote"},
+		{name: "single quotes around each name", raw: "'ab','ks'", wantErr: "starts with a quote"},
 	}
 
 	for _, tt := range tests {
@@ -75,6 +79,11 @@ func TestParseAllowedGroups(t *testing.T) {
 			name: "escaped semicolon and escaped backslash belong to the DN",
 			raw:  `cn=a\;b,dc=x;cn=c\\,dc=x;cn=d\3Be,dc=x`,
 			want: []string{`cn=a\;b,dc=x`, `cn=c\\,dc=x`, `cn=d\3Be,dc=x`},
+		},
+		{
+			name: "an escaped space at the end belongs to the DN",
+			raw:  `cn=x,ou=a\ ; cn=x,ou=b\\ ;cn=x,ou=c\   `,
+			want: []string{`cn=x,ou=a\ `, `cn=x,ou=b\\`, `cn=x,ou=c\ `},
 		},
 		{name: "quotes kept by the environment", raw: "'cn=a,dc=x;cn=b,dc=x'", wantErr: "starts with a quote"},
 		{name: "quotes and a comment kept by the environment", raw: "'cn=a,dc=x;cn=b,dc=x' # c", wantErr: "starts with a quote"},

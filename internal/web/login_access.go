@@ -12,7 +12,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	goldap "github.com/go-ldap/ldap/v3"
 	"github.com/gofiber/fiber/v3"
 	ldap "github.com/netresearch/simple-ldap-go"
 	"github.com/rs/zerolog/log"
@@ -68,6 +67,7 @@ type loginAccess struct {
 // requests of the session share one check.
 type loginVerdict struct {
 	mu      sync.Mutex
+	pending int // requests that use the verdict; guarded by loginAccess.mu
 	err     error
 	expires time.Time
 	// running counts the checks whose lookups still run, also those that gave
@@ -147,7 +147,7 @@ func (a *App) checkLoginAccess(dn, username, password string, running *atomic.In
 		}
 		defer closeClient()
 
-		done <- a.loginAccess.admits(ctx, client, a.ldapConfig.BaseDN, dn, username)
+		done <- a.loginAccess.admits(ctx, client, dn, username)
 	}()
 
 	select {
@@ -181,11 +181,11 @@ func (a *App) openLoginDirectory(dn, password string) (loginDirectory, func(), e
 // admits reports whether a configured user or group names the account. One
 // positive answer is enough; a lookup that failed never counts as one, and its
 // error is returned when nothing else admits the account.
-func (l *loginAccess) admits(ctx context.Context, client loginDirectory, baseDN, dn, username string) error {
+func (l *loginAccess) admits(ctx context.Context, client loginDirectory, dn, username string) error {
 	var failed []error
 
 	if l.listsUser(username) {
-		owns, err := ownsUsername(ctx, client, baseDN, dn, username)
+		owns, err := ownsUsername(ctx, client, dn, username)
 		if owns {
 			return nil
 		}
@@ -227,36 +227,22 @@ func (l *loginAccess) listsUser(username string) bool {
 	return false
 }
 
-// ownsUsername reports whether username belongs to the entry dn. A direct bind
-// signs in cn=<username> or uid=<username> right below the base DN, which can
-// be another entry than the user with that name; the name then belongs to the
-// user, and to the bound entry only when client finds no such user. A client
-// that may not read the user's entry cannot find it either.
-func ownsUsername(ctx context.Context, client loginDirectory, baseDN, dn, username string) (bool, error) {
+// ownsUsername reports whether username belongs to the entry dn: the lookup
+// finds the user, and it is that entry. The name in dn is no proof. A direct
+// bind signs in cn=<username> right below the base DN, and some directories let
+// users rename their own entry. A name that the lookup does not find therefore
+// admits nobody; an account without a user entry needs a group.
+func ownsUsername(ctx context.Context, client loginDirectory, dn, username string) (bool, error) {
 	user, err := client.FindUserBySAMAccountNameContext(ctx, username)
-	if err == nil {
-		return sameDN(user.DN(), dn), nil
+	if errors.Is(err, ldap.ErrUserNotFound) {
+		return false, nil
 	}
 
-	if !errors.Is(err, ldap.ErrUserNotFound) {
+	if err != nil {
 		return false, fmt.Errorf("user %q: %w", username, err)
 	}
 
-	for _, candidate := range directBindDNs(username, baseDN) {
-		if sameDN(candidate, dn) {
-			return true, nil
-		}
-	}
-
-	return false, nil
-}
-
-// directBindDNs are the entries a direct bind of username tries.
-func directBindDNs(username, baseDN string) []string {
-	return []string{
-		fmt.Sprintf("cn=%s,%s", goldap.EscapeDN(username), baseDN),
-		fmt.Sprintf("uid=%s,%s", goldap.EscapeDN(username), baseDN),
-	}
+	return sameDN(user.DN(), dn), nil
 }
 
 // checkSessionAccess is checkLoginAccess for a request of an existing session,
@@ -302,7 +288,14 @@ func (l *loginAccess) recall(sessionID string, check func(running *atomic.Int32)
 		verdict = &loginVerdict{}
 		l.sessions[sessionID] = verdict
 	}
+	verdict.pending++
 	l.mu.Unlock()
+
+	defer func() {
+		l.mu.Lock()
+		verdict.pending--
+		l.mu.Unlock()
+	}()
 
 	verdict.mu.Lock()
 	defer verdict.mu.Unlock()
@@ -329,12 +322,12 @@ func (l *loginAccess) recall(sessionID string, check func(running *atomic.Int32)
 }
 
 // sweepLocked drops expired answers. The caller holds l.mu. A verdict that a
-// check holds, or whose lookups still run, is kept.
+// request uses, or whose lookups still run, is kept.
 func (l *loginAccess) sweepLocked() {
 	now := time.Now()
 
 	for id, verdict := range l.sessions {
-		if !verdict.mu.TryLock() {
+		if verdict.pending > 0 || !verdict.mu.TryLock() {
 			continue
 		}
 
