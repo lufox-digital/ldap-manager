@@ -56,11 +56,11 @@ func TestDirectory_SearchBelowTheSelectedEntry(t *testing.T) {
 	require.NoError(t, err, "the form names the selected entry")
 }
 
-// TestDirectory_SearchCountsCodePointsAndDropsAnAnswerForAnOldBase checks the
+// TestDirectory_SearchCountsCodePointsAndAbortsTheOneForAnOldBase checks the
 // two script rules of the form: the length is counted in code points, as the
-// server does, and a late answer for a base the user has left neither replaces
-// the results nor takes focus.
-func TestDirectory_SearchCountsCodePointsAndDropsAnAnswerForAnOldBase(t *testing.T) {
+// server does, and a search for a base the user has left is aborted and neither
+// replaces the results nor takes focus.
+func TestDirectory_SearchCountsCodePointsAndAbortsTheOneForAnOldBase(t *testing.T) {
 	cfg := DefaultTestConfig()
 	tb := NewTestBrowser(t, cfg)
 	defer tb.Close()
@@ -101,15 +101,15 @@ func TestDirectory_SearchCountsCodePointsAndDropsAnAnswerForAnOldBase(t *testing
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, searches.Load(), "65 code points are not sent")
 
-	// A slow answer for the old base is dropped once another entry is selected.
+	// A slow search for the old base is aborted once another entry is selected.
 	require.NoError(t, input.Fill("printer-01"))
 	release := make(chan struct{})
-	finished := make(chan struct{}, 1)
+	aborted := make(chan struct{}, 1)
 
-	page.OnRequestFinished(func(r playwright.Request) {
+	page.OnRequestFailed(func(r playwright.Request) {
 		if strings.Contains(r.URL(), "/directory/search") {
 			select {
-			case finished <- struct{}{}:
+			case aborted <- struct{}{}:
 			default:
 			}
 		}
@@ -136,13 +136,13 @@ func TestDirectory_SearchCountsCodePointsAndDropsAnAnswerForAnOldBase(t *testing
 	_, err = page.WaitForFunction("(dn) => document.querySelector('[data-directory-search-base]').textContent.endsWith(dn)", dirE2EPrinters)
 	require.NoError(t, err)
 
-	close(release)
-
 	select {
-	case <-finished:
+	case <-aborted:
 	case <-time.After(10 * time.Second):
-		t.Fatal("the held search never finished")
+		t.Fatal("the browser did not abort the search")
 	}
+
+	close(release)
 
 	// Let the page's own handlers run on the answer.
 	_, err = page.Evaluate("() => new Promise((resolve) => setTimeout(resolve, 300))")

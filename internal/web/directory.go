@@ -41,6 +41,8 @@ const (
 	// directoryTimeout bounds one request of the directory browser, dial and
 	// bind included.
 	directoryTimeout = 8 * time.Second
+	// statusClientClosedRequest answers a request whose client has left.
+	statusClientClosedRequest = 499
 
 	directoryKindContainer = "container"
 	directoryKindUser      = "user"
@@ -219,13 +221,18 @@ func readDirectory[T any](a *App, c fiber.Ctx, work func(ctx context.Context, r 
 	ctx, cancel := context.WithTimeout(c.Context(), timeout)
 	defer cancel()
 
+	// A browser that aborts the request, for example because the user searched
+	// for something else, needs no answer: the read ends and frees its slot.
+	ctx, stopWatching := withClient(ctx, c.RequestCtx().Conn())
+	defer stopWatching()
+
 	// One read per session is in flight, as for the account security section:
 	// the library's dial and bind do not follow ctx, so a read that gave up may
 	// still hold its connection attempt, and further reads must not pile up.
 	// The slot has its own key, so it does not hold up that section.
 	releaseSlot, ok := a.acquireSecuritySlot(ctx, directorySlotKey(sessionID))
 	if !ok {
-		return zero, errDirectoryBusy
+		return zero, endedEarly(ctx, errDirectoryBusy)
 	}
 
 	done := make(chan directoryOutcome[T], 1)
@@ -253,13 +260,13 @@ func readDirectory[T any](a *App, c fiber.Ctx, work func(ctx context.Context, r 
 
 		// Deadline and answer can become ready together, and the client has its
 		// own timeout set to the time left: both read as a timeout.
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) || isTimeout(got.err) {
-			return zero, errDirectoryTimeout
+		if ctx.Err() != nil || isTimeout(got.err) {
+			return zero, endedEarly(ctx, errDirectoryTimeout)
 		}
 
 		return got.value, got.err
 	case <-ctx.Done():
-		return zero, errDirectoryTimeout
+		return zero, endedEarly(ctx, errDirectoryTimeout)
 	}
 }
 
@@ -347,6 +354,13 @@ func directoryFailure(c fiber.Ctx, err error) error {
 	var fiberErr *fiber.Error
 	if errors.As(err, &fiberErr) {
 		return handle500(c, err)
+	}
+
+	// Nobody reads this answer; the status is the one nginx logs for it.
+	if errors.Is(err, errClientGone) {
+		log.Debug().Msg("directory browser: the client left before the answer")
+
+		return c.SendStatus(statusClientClosedRequest)
 	}
 
 	log.Warn().Err(err).Msg("directory browser: read failed")
