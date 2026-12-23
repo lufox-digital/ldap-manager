@@ -260,6 +260,12 @@ func isRejectedCredentials(err error) bool {
 		goldap.IsErrorWithCode(err, goldap.LDAPResultInvalidCredentials)
 }
 
+// connectWithin ends opening a connection after limit: the dial, the TLS
+// handshake and the sign-in (bind).
+func connectWithin(limit time.Duration) ldap.Option {
+	return ldap.WithTimeout(limit, limit)
+}
+
 // effectiveDirectoryLoader returns the injected loader in tests, otherwise the
 // loader that binds with the user's credentials.
 func (a *App) effectiveDirectoryLoader() directoryLoader {

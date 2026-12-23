@@ -14,10 +14,8 @@ page then waits for the directory.
 
 The values are read with the signed-in user's own directory sign-in and never with the service account. At most one
 read per session runs at a time: a second request of the same session waits for the first. The page waits at most
-6 seconds for the whole read; after that every row reads "Unknown". Connecting (including the TLS handshake) and
-every search end with that deadline, too. One step has no limit of its own: the sign-in (bind) to a server that
-accepts the connection and never answers it. Neither the library nor the connection it opens allows a timeout
-there. Such a read stays pending and the session's next section requests read "Unknown" until it ends. Inline
+6 seconds for the whole read; after that every row reads "Unknown". Connecting (including the TLS handshake), the
+sign-in on the connection (the bind) and every search end with that deadline, too. Inline
 edits and group changes do not read the section; the drawer they return loads it again. If
 the session has ended, the placeholder's request sends the browser to the sign-in page (`HX-Redirect`); any other
 failure of the request shows the section with "Unknown" rows. If the directory rejects the session's password in any
@@ -155,10 +153,7 @@ The signed-in user needs these rights in the directory, in addition to reading t
   deadline, and the connection is opened within it. The request stops waiting for the write at that deadline, and the
   write ends by itself later. The page then shows the state read once more, which may take up to 2 seconds beyond the
   limit when the unlock used all of it, so that a request can take about 12 seconds in the worst case. The sign-in on
-  that connection (the bind) has no limit of its own, as in the section read: a directory that accepts the connection
-  and then does not answer the bind can keep that one request longer. The library binds every new connection it
-  opens, also those of the reads before the write (the privilege read of the target and the lock state), and checks
-  the deadline only before the dial and before the bind, so each of these has the same limit.
+  each connection (the bind) ends with the limit, too.
 - A form post without JavaScript is answered with a redirect (303) to the user page, with the section read in the same
   request, and the outcome is shown once, kept in the session like a flash message. A reload of that page asks for the
   page again, shows no outcome and does not send the unlock again.

@@ -408,8 +408,7 @@ func TestCheckLoginAccess_UnreachableDirectoryRefuses(t *testing.T) {
 	require.NotErrorIs(t, err, errLoginNotPermitted)
 }
 
-// A bind has no deadline of its own: a directory that accepts the connection
-// and stays silent must not hold the requests of the session.
+// A directory that accepts the connection and stays silent must not hold the requests of the session.
 func TestCheckLoginAccess_SilentDirectoryEndsAtTheDeadline(t *testing.T) {
 	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)

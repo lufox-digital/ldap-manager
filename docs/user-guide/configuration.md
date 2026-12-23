@@ -102,8 +102,7 @@ every page and JSON route behind the sign-in. It is checked at the sign-in and a
 reused for 30 seconds. A user who is removed from the group, or a session kept by `PERSIST_SESSIONS` across a restart with
 a new restriction, therefore loses access at the next request after that time and goes back to the sign-in page. If the
 check cannot be completed during a session, the request is refused with HTTP 503, the session stays, and the check is
-repeated after 5 seconds. After a directory that accepted a connection and never answered, it can take 30 seconds until
-the session works again. The account security section shows every value as unknown in the meantime.
+repeated after 5 seconds. The account security section shows every value as unknown in the meantime.
 
 A refused sign-in shows "Your account is not permitted to use LDAP Manager" and counts as a failed attempt for the login
 rate limiter. A sign-in whose permission could not be checked says so (HTTP 503) and is not counted. Both are logged as

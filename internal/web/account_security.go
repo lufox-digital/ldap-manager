@@ -84,10 +84,9 @@ type securityClient interface {
 // bind or the read fails, every row reads Unknown and says why.
 //
 // The whole read (dial, bind, entry, policy, expiry) runs in one goroutine and
-// the request waits for it once, until the deadline: the steps open connections
-// of their own that ignore a context. A directory that does not answer gives
-// Unknown rows and the rest of the page renders; the goroutine closes its
-// client when it ends.
+// the request waits for it once, until the deadline. A directory that does not
+// answer gives Unknown rows and the rest of the page renders; the goroutine
+// closes its client when it ends.
 func (a *App) accountSecurityFor(c fiber.Ctx, userDN string) *templates.AccountSecurityVM {
 	return a.accountSecurityWithin(c, userDN, 0)
 }
@@ -354,9 +353,8 @@ func (a *App) readAccountSecurity(ctx context.Context, sessionID, dn, password, 
 		dial := a.securityDial
 		if dial == nil {
 			dial = func(dn, password string) (securityClient, func(), error) {
-				// The dial (connect and TLS handshake) ends with the read's deadline.
 				deadline, _ := ctx.Deadline()
-				opts := append(slices.Clone(a.ldapOpts), ldap.WithTimeout(max(time.Until(deadline), time.Millisecond), 0))
+				opts := append(slices.Clone(a.ldapOpts), connectWithin(timeLeft(deadline)))
 
 				c, err := ldap.New(a.ldapConfig, dn, password, opts...)
 				if err != nil {

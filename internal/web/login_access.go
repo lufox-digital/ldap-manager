@@ -105,9 +105,9 @@ func newLoginAccess(users, groupDNs []string) *loginAccess {
 // username, may use the application. nil means yes; any error means no.
 //
 // The lookups run in a goroutine that the caller stops waiting for at the
-// deadline: a bind takes no context, so a directory that accepts the connection
-// and never answers would hold the caller. The goroutine closes its client when
-// it ends, and then takes itself off running, which may be nil.
+// deadline: opening the client takes no context and has a limit of its own.
+// The goroutine closes its client when it ends, and then takes itself off
+// running, which may be nil.
 func (a *App) checkLoginAccess(dn, username, password string, running *atomic.Int32) error {
 	if a.loginAccess == nil {
 		return nil
@@ -170,7 +170,7 @@ func (a *App) openLoginDirectory(dn, password string) (loginDirectory, func(), e
 
 	opts := append([]ldap.Option{}, a.ldapOpts...)
 
-	client, err := ldap.New(a.ldapConfig, dn, password, append(opts, ldap.WithTimeout(loginAccessTimeout, 0))...)
+	client, err := ldap.New(a.ldapConfig, dn, password, append(opts, connectWithin(loginAccessTimeout))...)
 	if err != nil {
 		return nil, nil, err
 	}
