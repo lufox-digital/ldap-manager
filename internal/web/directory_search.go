@@ -196,9 +196,9 @@ func directorySearchFailure(c fiber.Ctx, err error) error {
 }
 
 // searchLimitKey is the key of a user in the search limit: all sessions of the
-// user share it. The key is a copy, because Fiber reuses the memory of c.
+// user share it.
 func searchLimitKey(userDN string) string {
-	return strings.ToLower(strings.Clone(userDN))
+	return strings.ToLower(userDN)
 }
 
 func (a *App) handleDirectorySearch(c fiber.Ctx) error {

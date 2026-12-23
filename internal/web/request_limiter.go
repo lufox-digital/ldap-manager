@@ -3,6 +3,7 @@ package web
 import (
 	"fmt"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -56,7 +57,9 @@ func (l *requestLimiter) Allow(key string) (retryAfter time.Duration, allowed bo
 		return wait, false
 	}
 
-	l.full[key] = full
+	// The map keeps its own copy: what Fiber returns, such as c.IP(), can lie in
+	// the memory of the request, which the next request overwrites.
+	l.full[strings.Clone(key)] = full
 
 	return 0, true
 }
