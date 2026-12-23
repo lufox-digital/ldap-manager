@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	ber "github.com/go-asn1-ber/asn1-ber"
@@ -34,8 +35,10 @@ type wireDirectory struct {
 	answer   func(wireSearch) []wireEntry
 	// bind is the result code of a bind; nil accepts every bind.
 	bind func(dn, password string) uint16
-	wg   sync.WaitGroup
-	done chan struct{}
+	// failSearch is the result code of every search; 0 lets answer decide.
+	failSearch atomic.Uint32
+	wg         sync.WaitGroup
+	done       chan struct{}
 }
 
 func newWireDirectory(t *testing.T, answer func(wireSearch) []wireEntry) *wireDirectory {
@@ -118,11 +121,14 @@ func (d *wireDirectory) serveConn(conn net.Conn) {
 				req.attributes = append(req.attributes, name)
 			}
 
-			for _, e := range d.answer(req) {
-				writeLDAPEntry(conn, id, e)
+			code := uint16(d.failSearch.Load())
+			if code == goldap.LDAPResultSuccess {
+				for _, e := range d.answer(req) {
+					writeLDAPEntry(conn, id, e)
+				}
 			}
 
-			writeLDAPDone(conn, id, goldap.ApplicationSearchResultDone)
+			writeLDAPResult(conn, id, goldap.ApplicationSearchResultDone, code)
 		default:
 			// Abandon and the rest get no answer.
 		}
@@ -164,10 +170,6 @@ func writeLDAPEntry(conn net.Conn, id int64, e wireEntry) {
 
 	op.AppendChild(attrs)
 	_, _ = conn.Write(ldapEnvelope(id, op))
-}
-
-func writeLDAPDone(conn net.Conn, id int64, tag ber.Tag) {
-	writeLDAPResult(conn, id, tag, goldap.LDAPResultSuccess)
 }
 
 func writeLDAPResult(conn net.Conn, id int64, tag ber.Tag, code uint16) {

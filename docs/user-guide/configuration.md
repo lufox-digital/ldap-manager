@@ -858,6 +858,11 @@ ldapsearch -H ldaps://dc1.example.com:636 -D readonly -w password -b "DC=example
 
 ### Authentication Problems
 
+**"Invalid username or password" with the right password:**
+
+- When two entries below the base DN have the same user name, nobody can sign in with it. The page does not say so; the
+  log has `several entries have this user name` as an error
+
 **"The sign-in is not available at the moment":**
 
 - The directory did not answer, or it refused the service account (`LDAP_READONLY_USER`). The log names the cause with

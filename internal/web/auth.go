@@ -124,6 +124,13 @@ func (a *App) renderLogin(c fiber.Ctx, username string, answer loginAnswer) erro
 // an answer of the directory nobody has done anything wrong, and a block would
 // outlast the failure.
 func (a *App) answerFailedLogin(attempt *signInAttempt, username string, err error) loginAnswer {
+	if errors.Is(err, ldap.ErrSAMAccountNameDuplicated) {
+		log.Error().
+			Err(err).
+			Str("username", username).
+			Msg("nobody can sign in with this name: several entries have this user name")
+	}
+
 	if errors.Is(err, errPasswordRefused) {
 		return loginAnswer{fiber.StatusOK, a.recordFailedLogin(attempt, username, err)}
 	}
@@ -287,7 +294,7 @@ func (a *App) authenticateUser(username, password string) (dn string, direct boo
 	switch {
 	case err == nil:
 		return user.DN(), false, nil
-	case errors.Is(err, ldap.ErrInvalidAccountName), errors.Is(err, ldap.ErrUserNotFound), ldap.IsAuthenticationError(err):
+	case errors.Is(err, ldap.ErrInvalidAccountName), namesNoSingleUser(err), ldap.IsAuthenticationError(err):
 	default:
 		return "", false, err
 	}
@@ -298,6 +305,13 @@ func (a *App) authenticateUser(username, password string) (dn string, direct boo
 
 	// The first error says more than that of the direct bind.
 	return "", false, fmt.Errorf("%w: %w", errPasswordRefused, err)
+}
+
+// namesNoSingleUser reports whether a lookup failed because no entry has the
+// user name, or several do. Both read like a wrong password: another answer for
+// several entries would show that the name exists.
+func namesNoSingleUser(err error) bool {
+	return errors.Is(err, ldap.ErrUserNotFound) || errors.Is(err, ldap.ErrSAMAccountNameDuplicated)
 }
 
 // validateBindName refuses a user name that would change the meaning of the DN
@@ -412,7 +426,7 @@ func (a *App) authenticateViaUPNBind(username, password string) (string, error) 
 
 	// Look up user details using the user's own connection
 	user, err := client.FindUserBySAMAccountName(username)
-	if errors.Is(err, ldap.ErrUserNotFound) {
+	if namesNoSingleUser(err) {
 		return "", fmt.Errorf("%w: user lookup after UPN bind: %w", errPasswordRefused, err)
 	}
 

@@ -292,12 +292,10 @@ func TestSignIn_RestrictionNotChecked(t *testing.T) {
 // is no wrong password, whatever a second bind would answer.
 func TestSignIn_OwnBindAcceptedButLookupFails(t *testing.T) {
 	dir := &signInDirectory{}
-	app := signInApp(t, newWireDirectoryWithBind(t, dir.bind, func(req wireSearch) []wireEntry {
-		// Two entries with one user name: the lookup gives an error.
-		return append(dir.search(req), wireEntry{dn: "uid=alice,ou=old,dc=test,dc=local", attrs: [][2]string{
-			{"objectClass", "inetOrgPerson"}, {"uid", "alice"}, {"cn", "alice"},
-		}})
-	}).url(), false)
+	wire := newWireDirectoryWithBind(t, dir.bind, dir.search)
+	wire.failSearch.Store(uint32(goldap.LDAPResultBusy))
+
+	app := signInApp(t, wire.url(), false)
 
 	status, body := signIn(t, app, "alice", "right")
 	assert.Equal(t, http.StatusServiceUnavailable, status)
@@ -306,5 +304,38 @@ func TestSignIn_OwnBindAcceptedButLookupFails(t *testing.T) {
 
 	for _, dn := range dir.bound() {
 		assert.Equal(t, "alice@test.local", dn, "no bind under another name")
+	}
+}
+
+// Two entries with one user name let nobody sign in. The page must not show
+// that the name exists, so it reads like a wrong password and counts; the
+// operator finds the cause in the log.
+func TestSignIn_AmbiguousUserNameReadsLikeAWrongPassword(t *testing.T) {
+	for name, withService := range map[string]bool{"service account": true, "own bind": false} {
+		t.Run(name, func(t *testing.T) {
+			dir := &signInDirectory{}
+			app := signInApp(t, newWireDirectoryWithBind(t, dir.bind, func(req wireSearch) []wireEntry {
+				if !strings.Contains(req.filter, "=alice)") {
+					return nil
+				}
+
+				return append(dir.search(req), wireEntry{dn: "uid=alice,ou=old,dc=test,dc=local", attrs: [][2]string{
+					{"objectClass", "inetOrgPerson"}, {"uid", "alice"}, {"cn", "alice"},
+				}})
+			}).url(), withService)
+
+			buf := captureLog(t)
+			status, ambiguous := signIn(t, app, "alice", "right")
+			logged := buf.String()
+
+			assert.Equal(t, http.StatusOK, status)
+			assert.Equal(t, 1, counted(app))
+			assert.Contains(t, logged, `"level":"error"`)
+			assert.Contains(t, logged, "several entries have this user name")
+			assert.Contains(t, logged, `"username":"alice"`)
+
+			_, unknown := signIn(t, app, "ghost", "wrong")
+			assert.Equal(t, strings.ReplaceAll(unknown, "ghost", "NAME"), strings.ReplaceAll(ambiguous, "alice", "NAME"))
+		})
 	}
 }
