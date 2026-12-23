@@ -109,10 +109,13 @@ type App struct {
 	templateCache   *TemplateCache
 	csrfHandler     fiber.Handler
 	fiber           *fiber.App
-	rateLimiter     *RateLimiter  // Rate limiter for authentication endpoints
-	stopCacheLog    chan struct{} // Stops periodicCacheLogging goroutine
-	pinnedStore     *PinnedStore  // Per-user pinned-items store (spec §6.5)
-	pinnedDB        *bolt.DB      // Underlying bbolt handle for pinnedStore (nil when in-memory)
+	rateLimiter     *RateLimiter // Rate limiter for authentication endpoints
+	// searchLimiter limits the directory searches of each user; nil limits
+	// nothing.
+	searchLimiter *requestLimiter
+	stopCacheLog  chan struct{} // Stops periodicCacheLogging goroutine
+	pinnedStore   *PinnedStore  // Per-user pinned-items store (spec §6.5)
+	pinnedDB      *bolt.DB      // Underlying bbolt handle for pinnedStore (nil when in-memory)
 	// savedSearchStore keeps the directory browser's saved searches in the
 	// same bbolt file as the pins. Nil when that file is off.
 	savedSearchStore *SavedSearchStore
@@ -399,6 +402,7 @@ func NewApp(opts *options.Opts) (*App, error) {
 		csrfHandler:     csrfHandler,
 		fiber:           f,
 		rateLimiter:     NewRateLimiter(DefaultRateLimiterConfig()),
+		searchLimiter:   newRequestLimiter(directorySearchBurst, directorySearchInterval),
 		stopCacheLog:    make(chan struct{}),
 		pinnedStore:     pinnedStore,
 		pinnedDB:        pinnedDB,

@@ -21,12 +21,18 @@ the entry you choose. It only reads. It is also available in [read-only mode](co
   each text value puts that text on the clipboard. The button then says "Copied" for two seconds and the status line
   names what was copied. Hidden and binary values have no button. Without clipboard access the buttons are not shown.
 - **One read at a time.** A session reads the directory one request at a time: a second request waits for the first
-  and answers "busy" (503) if the first has not ended within 8 seconds.
+  and answers "busy" (503) if the first has not ended within 8 seconds. A read ends early when the browser closes the
+  connection before the answer, for example because you left the page. Behind a reverse proxy this needs a proxy that
+  closes its own connection to LDAP Manager then, and LDAP Manager on Windows does not notice it.
 - **Search.** The search box (shown with JavaScript on) looks below the selected entry, or below the base when none is
   selected. The text must be 2 to 64 characters and is matched as a substring against `cn`, `uid`,
   `sAMAccountName`, `displayName`, `mail` and `ou`; characters such as `*` and `(` are plain characters, not
   filter syntax. It lists the first 100 matches as links to their entry view and says when more exist. A search is a
-  read like any other: with your own sign-in, one at a time, within 8 seconds.
+  read like any other: with your own sign-in, one at a time, within 8 seconds. A new search, or selecting another entry,
+  ends a search that is still running.
+- **Search limit.** Each user may run five searches in quick succession, then one every 5 seconds; all sessions of the user
+  count together. A search above the limit does not reach the directory. The page says when to try again, and the answer
+  is 429 with a `Retry-After` header.
 - **Saved searches.** Under the search box you can save the current search (its base entry and text) under a name,
   run it again with one click and delete it. Each user keeps up to 25, each name up to 64 characters; saving under an
   existing name replaces it. They are stored per user in the same file as the pinned items (`--pinned-path`), hold the
