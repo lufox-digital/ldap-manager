@@ -85,12 +85,8 @@ func HandleUsers(c fiber.Ctx) error {
         return c.Status(400).JSON(fiber.Map{"error": "invalid request"})
     }
 
-    // 2. Call business logic (from internal/ldap)
-    users, err := ldapClient.SearchUsers(req.Filter)
-    if err != nil {
-        log.Error().Err(err).Msg("Failed to search users")
-        return c.Status(500).JSON(fiber.Map{"error": "search failed"})
-    }
+    // 2. Read what the signed-in user may read (see House Rules)
+    users := filterUsersByOU(viewerDirectoryFor(c).FindUsers(true), req.OU)
 
     // 3. Return response
     return c.JSON(users)
@@ -296,7 +292,7 @@ Templ files in `templates/` compile to `*_templ.go` (excluded from linting).
 ### Web Layer Standards
 
 - Run `make format-all` before commit (Go only)
-- Handlers must be thin - business logic belongs in `internal/ldap/`
+- Handlers must be thin: "Thin handlers" under House Rules says where the logic goes and which cache a page may read
 - All inputs must be validated and sanitized
 - Use `zerolog` for logging, never `console.log` or `fmt.Println()`
 - Templates use Templ syntax (`.templ` files compile to `*_templ.go`)
@@ -335,7 +331,7 @@ session.Config{
 
 ## PR & Commit Checklist
 
-- [ ] Handlers are thin (business logic in `internal/ldap`)
+- [ ] Handlers are thin, and pages read `viewerDirectoryFor(c)`, never `a.ldapCache` (see House Rules)
 - [ ] All inputs validated and sanitized
 - [ ] Error responses don't leak sensitive data
 - [ ] Tests cover happy path and error cases
@@ -522,7 +518,16 @@ Integration tests use a real OpenLDAP container (`osixia/openldap:2.6.15`):
 
 ## House Rules
 
-- **Thin handlers**: All business logic belongs in `internal/ldap/`, not in handlers
+- **Thin handlers**: A handler parses the request, calls functions and renders the answer. The logic goes elsewhere:
+  - What a directory attribute means (lock state, password expiry, password policy) belongs in simple-ldap-go. Exception:
+    `account_security.go` still evaluates some attributes itself; fix bugs there in place (see `../AGENTS.md`, House Rules)
+  - All other logic goes into a function in its own file in this directory, such as `membership_cycle.go`
+- **Read as the signed-in user**: Every page, filter, export and graph reads users, groups and computers from
+  `viewerDirectoryFor(c)`, the snapshot that the user's own bind has read
+- **Never show data from `a.ldapCache`**: It holds what the service account can read, and the signed-in user may not be
+  allowed to see that. Read it only for the admin check (`admin.go`), the unlock group (`unlock.go`) and the health
+  answers (`health.go`). After a successful write, update it with `applyDirectoryChange` or `RefreshUsers`. The
+  sign-in does not use it: it looks the user up with `a.ldapReadonly`
 - **Security first**: CSRF on POST/PUT/DELETE, session regeneration after auth
 - **Templ templates**: Never manually construct HTML - use `.templ` components
 - **Pico + app.css**: Add styles to `static/app.css`; no preprocessors

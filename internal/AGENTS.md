@@ -9,7 +9,6 @@ Core application logic for LDAP Manager. The LDAP client and the evaluation of d
 
 **Packages:**
 
-- `ldap/` — Package comment only (`doc.go`)
 - `ldap_cache/` — Caching layer for LDAP queries
 - `options/` — Configuration parsing and validation
 - `version/` — Build version info (injected via ldflags)

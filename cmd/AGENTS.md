@@ -141,7 +141,7 @@ func main() {
     conn, err := ldap.Dial("tcp", cfg.Server)
     // ... complex LDAP logic ...
 
-    // This belongs in internal/ldap/ package
+    // LDAP code belongs in simple-ldap-go; internal/web and internal/ldap_cache call it
 }
 ```
 
