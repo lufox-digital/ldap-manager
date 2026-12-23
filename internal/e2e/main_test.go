@@ -39,7 +39,8 @@ const (
 )
 
 // aclLDIF loosens the osixia/openldap default access control so any
-// authenticated user can read the directory. Without this, simple-ldap-go's
+// authenticated user can read the directory, and visitors without a sign-in can
+// read the branch ou=printers. Without this, simple-ldap-go's
 // FindUsers/FindGroups calls from a per-user bind fail with "No Such Object"
 // because the default ACL hides the DIT root from non-admin users. The app
 // renders the home page via per-user LDAP, so /users and /groups would
@@ -51,7 +52,10 @@ olcAccess: {0}to attrs=userPassword
   by self write
   by anonymous auth
   by * none
-olcAccess: {1}to *
+olcAccess: {1}to dn.subtree="ou=printers,dc=example,dc=com"
+  by dn="cn=admin-user,ou=users,dc=example,dc=com" write
+  by * read
+olcAccess: {2}to *
   by dn="cn=admin-user,ou=users,dc=example,dc=com" write
   by users read
   by * none
@@ -233,6 +237,10 @@ func TestMain(m *testing.M) {
 			Server:            ldapURI,
 			BaseDN:            bootstrapBaseDN,
 			IsActiveDirectory: false,
+		},
+		// serialNumber is readable for an anonymous bind and not opened here.
+		Anonymous: options.AnonymousBrowsing{
+			Enabled: true, BaseDN: "ou=printers," + bootstrapBaseDN, Attributes: []string{"cn", "description"},
 		},
 		ReadonlyUser:            bootstrapAdminDN,
 		ReadonlyPassword:        bootstrapAdminPass,

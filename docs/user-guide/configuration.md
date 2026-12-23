@@ -108,6 +108,51 @@ rate limiter. A sign-in whose permission could not be checked says so and is not
 
 Whoever can change the members of a listed group, or the username of an entry, decides who may sign in.
 
+### Anonymous browsing
+
+An operator can open a part of the directory to visitors who do not sign in, for example a staff directory with names,
+departments and extensions. It is off by default. Three options turn it on, and none of them has a default scope:
+
+```bash
+LDAP_ANONYMOUS_BROWSING=true
+# Only entries at or below this DN; it must lie at or below LDAP_BASE_DN
+LDAP_ANONYMOUS_BASE_DN='ou=Staff,dc=example,dc=com'
+# Only these attributes, in the order of the columns; no wildcards
+LDAP_ANONYMOUS_ATTRIBUTES='cn,departmentNumber,telephoneNumber'
+```
+
+`docker run --env-file` keeps quotes as part of a value, so leave them out there.
+
+The flags are `--anonymous-browsing`, `--anonymous-base-dn` and `--anonymous-attributes`. The sign-in page then offers
+**Browse anonymously**. Visitors get the list with a search (`/guest`), a page per entry (`/guest/entry/<id>`) and the
+list as JSON (`/api/guest.json`). Every other page with directory data, all changes, pins and the administration still
+need a sign-in.
+
+- **Own connection.** LDAP Manager reads this part with an anonymous LDAP bind, without a name and a password. The access
+  rules of the directory apply on top of the two lists. It never uses the service account or a signed-in user's data
+  for it, and keeps the result in a cache of its own, for 30 seconds. A rule of the directory that depends on the
+  address of the client, such as `by peername.ip=… read` in OpenLDAP, sees the address of LDAP Manager and not that of
+  the visitor.
+- **Unavailable.** When the directory refuses the anonymous bind or the search, or shows no entry, the pages say that
+  anonymous browsing is unavailable (HTTP 503). The log names the cause. Active Directory refuses anonymous searches
+  unless they are enabled in the forest.
+- **No DNs.** A DN spells out attribute values, so the pages show none and name an entry by a random-looking id. The id
+  changes when LDAP Manager restarts, so a bookmark of an entry does not outlive a restart. The first column holds the
+  name of the entry: its value of the first listed attribute, or of the next one that it has. The value of an attribute
+  such as `member` or `manager` is a DN, and visitors see it when you list that attribute.
+- **Search** looks only at the values that visitors may see.
+- **Names.** Write each attribute as the directory returns it. A directory may answer an alias such as `streetAddress`
+  with its main name `street`, and the column of the alias then stays empty. Write the base DN the same way. The pages
+  show the labels of [`attribute_labels`](directory-browser.md#attribute-labels); the JSON answer keeps the names.
+- **Secrets.** A known password or key attribute, for example `userPassword`, stops the start. The list of these names
+  is fixed and does not know the attributes of your own schema.
+- **Limits.** One reading keeps at most 10,000 entries and 200 values per attribute. A list shows the first 200 matches
+  with 5 values per cell, and a size limit of the directory for anonymous binds can cut the list. The page says so in
+  each case. Only the first column gives no such note: it shows one value; the page of the entry shows the others.
+- **Beside a sign-in restriction.** With `LDAP_ALLOWED_USERS` or `LDAP_ALLOWED_GROUPS`, anonymous browsing would show
+  directory data to people whom the restriction keeps out. The start stops unless
+  `LDAP_ANONYMOUS_WITH_LOGIN_RESTRICTION=true` (`--anonymous-with-login-restriction`) permits both.
+
 ### Unlocking accounts
 
 A locked account can be unlocked from the "Account security" section of the user page, outside read-only mode. The

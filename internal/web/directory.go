@@ -143,6 +143,8 @@ var directorySensitive = map[string]bool{
 	"mspkidpapimasterkeys":                true,
 	"mspkiaccountcredentials":             true,
 	"ipanthash":                           true,
+	"ipatokenotpkey":                      true,
+	"krbmkey":                             true,
 }
 
 // isSensitiveAttribute compares the name without its options, so that

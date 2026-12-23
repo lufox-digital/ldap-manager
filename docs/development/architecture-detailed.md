@@ -422,7 +422,8 @@ User Credentials
 
 **User Context Operations**:
 
-- All LDAP operations use authenticated user's credentials
+- All LDAP operations use authenticated user's credentials, except the reads for
+  [anonymous browsing](../user-guide/configuration.md#anonymous-browsing), which use an anonymous bind
 - No privilege escalation or service account operations
 - User can only modify what they have LDAP permissions for
 - Read operations use a per-user snapshot read with the user's own credentials, reused for 30 seconds, so they respect

@@ -44,7 +44,8 @@ LDAP Manager implements a **defense-in-depth security model** with multiple laye
 ### Core Security Principles
 
 1. **Authentication via LDAP**: No local user accounts, all authentication through directory
-2. **User Context Operations**: All LDAP operations use authenticated user's credentials
+2. **User Context Operations**: All LDAP operations use authenticated user's credentials, except the reads for
+   [anonymous browsing](../user-guide/configuration.md#anonymous-browsing), which use an anonymous bind
 3. **Minimal Privileges**: Service account has only read access to directory
 4. **Defense in Depth**: Multiple security controls at each layer
 5. **Security by Default**: Secure configuration out of the box
@@ -874,7 +875,8 @@ For SOC 2 compliance, ensure:
 
 #### Access Controls
 
-- **Authentication**: All access requires LDAP authentication
+- **Authentication**: All access requires LDAP authentication, except the guest pages of
+  [anonymous browsing](../user-guide/configuration.md#anonymous-browsing), which are off by default
 - **Authorization**: Users can only access data they have permissions for
 - **Session Management**: Automatic session timeout and secure cookies
 - **Audit Trail**: Comprehensive logging of all access and changes

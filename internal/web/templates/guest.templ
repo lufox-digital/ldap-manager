@@ -1,0 +1,144 @@
+package templates
+
+import "strconv"
+
+// The pages for visitors without a sign-in. They link to nothing that needs
+// one except the sign-in itself, and have no command palette, whose index is
+// the signed-in user's.
+templ guestPage(title string) {
+	@baseV2PageScroll(title) {
+		<a class="skip-link" href="#main-content">Skip to main content</a>
+		<header class="topnav">
+			<a class="topnav__logo" href="/guest">
+				if isLufox(ctx) {
+					@lufoxLogo("topnav__brand-logo")
+				}
+				LDAP Manager
+			</a>
+			<span class="topnav__spacer"></span>
+			@themeToggleV2()
+			@densityToggleV2()
+			<a class="topnav-secondary__link" href="/login">Sign in</a>
+		</header>
+		<main id="main-content" class="list-table-page directory-page">
+			{ children... }
+		</main>
+	}
+}
+
+// GuestList renders the entries open to visitors as a table, with a search.
+templ GuestList(vm GuestListVM) {
+	@guestPage("Directory") {
+		<header class="list-table-page__head">
+			<h1 class="list-table-page__title">Directory</h1>
+			<p class="list-table-page__count">You are browsing without a sign-in and see a part of the directory.</p>
+		</header>
+		<form class="dir-search" role="search" action="/guest" method="get">
+			<label for="guest-q" class="dir-search__label">Search the entries shown to visitors</label>
+			<div class="dir-search__row">
+				<input id="guest-q" class="dir-search__input" type="search" name="q" value={ vm.Query } autocomplete="off"/>
+				<button type="submit" class="dir-search__button">Search</button>
+			</div>
+		</form>
+		<p class="dir-note guest-note" role="status">{ guestSummary(vm) }</p>
+		if len(vm.Rows) > 0 {
+			<div class="dir-view-scroll" role="region" tabindex="0" aria-label="Directory, table">
+				<table class="list-table dir-attrs dir-view guest-list">
+					<caption class="sr-only">Directory</caption>
+					<thead>
+						<tr>
+							for _, column := range vm.Columns {
+								<th scope="col">{ column }</th>
+							}
+						</tr>
+					</thead>
+					<tbody>
+						for _, row := range vm.Rows {
+							<tr>
+								<th scope="row" class="dir-attrs__name">
+									<a href={ templ.SafeURL(row.URL) } class="dir-view__link">{ row.Label }</a>
+								</th>
+								for _, cell := range row.Cells {
+									<td>
+										@guestValues(cell)
+									</td>
+								}
+							</tr>
+						}
+					</tbody>
+				</table>
+			</div>
+		}
+		if vm.Incomplete {
+			<p class="dir-note guest-note">Not every entry was read, so the list may be incomplete.</p>
+		}
+	}
+}
+
+// GuestEntry renders one entry.
+templ GuestEntry(vm GuestEntryVM) {
+	@guestPage(vm.Label) {
+		<p><a href="/guest" class="dir-view__link">Back to the directory</a></p>
+		<h1 class="list-table-page__title">{ vm.Label }</h1>
+		<table class="list-table dir-attrs guest-entry">
+			<caption class="sr-only">{ "Attributes of " + vm.Label }</caption>
+			<tbody>
+				for _, attr := range vm.Attributes {
+					<tr>
+						<th scope="row" class="dir-attrs__name">{ attr.Label }</th>
+						<td>
+							@guestValues(attr)
+						</td>
+					</tr>
+				}
+			</tbody>
+		</table>
+	}
+}
+
+// GuestNotice says why there is nothing to show.
+templ GuestNotice(vm GuestNoticeVM) {
+	@guestPage(vm.Title) {
+		<h1 class="list-table-page__title">{ vm.Title }</h1>
+		<p>{ vm.Text }</p>
+		if vm.HasList {
+			<p><a href="/guest" class="dir-view__link">Back to the directory</a></p>
+		}
+		<p><a href="/login" class="dir-view__link">Sign in</a></p>
+	}
+}
+
+templ guestValues(attr DirectoryAttribute) {
+	for _, value := range attr.Values {
+		<div class="dir-value">
+			if value.Binary {
+				<em class="dir-value__note">{ "binary, " + strconv.Itoa(value.Size) + " bytes" }</em>
+			} else {
+				<span class="dir-value__text">{ value.Text }</span>
+			}
+		</div>
+	}
+	if attr.MoreUnknown {
+		<div class="dir-value"><em class="dir-value__note">and more</em></div>
+	} else if attr.More > 0 {
+		<div class="dir-value"><em class="dir-value__note">{ "+" + strconv.Itoa(attr.More) + " more" }</em></div>
+	}
+}
+
+func guestSummary(vm GuestListVM) string {
+	suffix := "."
+	if vm.Query != "" {
+		suffix = " for “" + vm.Query + "”."
+	}
+
+	switch {
+	case vm.Total == 0:
+		return "No entries" + suffix
+	case vm.Total > len(vm.Rows):
+		return "Showing the first " + strconv.Itoa(len(vm.Rows)) + " of " + strconv.Itoa(vm.Total) + " entries" + suffix + " Search for a longer text to see the rest."
+	case vm.Total == 1:
+		return "1 entry" + suffix
+	default:
+		return strconv.Itoa(vm.Total) + " entries" + suffix
+	}
+}

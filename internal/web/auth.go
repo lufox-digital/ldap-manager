@@ -54,6 +54,8 @@ func (a *App) loginHandler(c fiber.Ctx) error {
 	renderLogin := func(message string) error {
 		c.Set(fiber.HeaderContentType, fiber.MIMETextHTMLCharsetUTF8)
 
+		c.SetContext(templates.WithGuestBrowsing(c.Context(), a.guests != nil))
+
 		flashes := templates.Flashes()
 		if message != "" {
 			flashes = templates.Flashes(templates.ErrorFlash(message))

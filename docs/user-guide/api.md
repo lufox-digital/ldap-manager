@@ -98,6 +98,19 @@ Location: /login
 Set-Cookie: session=; HttpOnly; SameSite=Strict; Path=/; Expires=Thu, 01 Jan 1970 00:00:01 GMT
 ```
 
+## Guest Endpoints
+
+These endpoints exist only with [anonymous browsing](configuration.md#anonymous-browsing) and need no session. Without it
+they redirect to `/login`. When the directory does not serve anonymous visitors, they answer with 503.
+
+- `GET /guest?q=<text>`: the list of the open entries, or of those that contain the text
+- `GET /guest/entry/:id`: one entry; the id comes from the list and is valid until the server restarts
+- `GET /api/guest.json?q=<text>`: the list as JSON
+  - `total` counts all matches, and `entries` holds at most the first 200 of them
+  - `incomplete` is true when not every entry was read, because the directory or the limit of 10,000 cut the reading
+  - each entry has `id`, `attributes` and, when values were left out, `truncated` with the names of the attributes; binary
+    values are always left out
+
 ## Protected Endpoints
 
 All endpoints in this section require valid session authentication. Requests without valid sessions are redirected to `/login`.
@@ -396,7 +409,8 @@ such as 413 for a request body that is too large, gets the same page titled "Req
 
 - **Session-based Authentication**: HTTP-only, secure cookies
 - **LDAP Credential Validation**: Direct validation against directory
-- **User Context Operations**: All LDAP operations use authenticated user's credentials
+- **User Context Operations**: All LDAP operations use authenticated user's credentials, except the reads for the
+  [guest endpoints](#guest-endpoints), which use an anonymous bind
 - **Automatic Session Expiration**: Configurable timeout periods
 
 ### Request Security
