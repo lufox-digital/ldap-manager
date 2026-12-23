@@ -369,7 +369,7 @@ func TestAccountSecurity_PpolicyIntegration(t *testing.T) {
 	t.Run("unreadable policy reads unknown", func(t *testing.T) {
 		text := section("secretpolicy")
 		assert.Contains(t, text, "Locked Unknown")
-		assert.Contains(t, text, "Password expires Unknown The password policy or its maximum age (pwdMaxAge) is not readable")
+		assert.Contains(t, text, "Password expires Unknown The password policy could not be read with your account.")
 		assert.Contains(t, text, "The password policy could not be read with your account.")
 		assert.NotContains(t, text, "Locked Yes")
 	})

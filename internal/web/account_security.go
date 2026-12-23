@@ -66,6 +66,7 @@ const (
 	msgDependsOnPolicy  = "Whether the account is locked depends on the password policy. "
 	msgNoLockRecorded   = "No lock recorded"
 	msgNotEnforced      = "The password policy does not enforce lockout."
+	msgPolicyRefHidden  = "The policy reference of the entry (pwdPolicySubentry) is not readable with your account."
 	msgNoPolicy         = "The entry names no password policy. " +
 		"A default policy that only the server configuration names is not visible to this page."
 )
@@ -872,6 +873,13 @@ func ppolicySecurity(
 	policyDN := entry.GetEqualFoldAttributeValue("pwdPolicySubentry")
 	policy, policyWhy := readPpolicy(ctx, client, policyDN)
 
+	if policyDN == "" {
+		// The entry shows no reference, which is not the same as having none.
+		if why := hiddenWhy(ctx, client, userDN, "pwdPolicySubentry", msgPolicyRefHidden); why != "" {
+			policyWhy = why
+		}
+	}
+
 	state, stateErr := client.AccountLockStateFor(ctx, userDN)
 	if stateErr != nil {
 		log.Warn().Err(stateErr).Str("dn", userDN).Msg("account security: reading the lock state failed")
@@ -893,7 +901,7 @@ func ppolicySecurity(
 	locked, kind := ppolicyLockedRow(entry, state, stateErr, policy, policyWhy, now)
 	vm := &templates.AccountSecurityVM{Rows: []templates.AccountSecurityRow{
 		locked, ppolicyFailedRow(entry), ppolicyChangedRow(entry), ppolicyMustChangeRow(entry, policy, policyWhy),
-		ppolicyExpiryRow(expiry, expiryErr, now),
+		ppolicyExpiryRow(expiry, expiryErr, policyWhy, now),
 	}}
 	vm.Locked = locked.Level == templates.SecurityAlert
 
@@ -1246,6 +1254,10 @@ func ppolicyUnknownWhy(state ldap.AccountLockState, policy *ppolicyPolicy, polic
 	case ldap.AccountLockEntryNotReadable:
 		return msgEntryNotReadable
 	case ldap.AccountLockAttributeNotReadable:
+		if policyWhy == msgPolicyRefHidden {
+			return msgDependsOnPolicy + policyWhy
+		}
+
 		return "A lock attribute (pwdAccountLockedTime, pwdAccountTmpLockoutEnd) or the policy reference " +
 			"(pwdPolicySubentry) is not readable with your account."
 	case ldap.AccountLockAttributeNotDefined:
@@ -1358,7 +1370,12 @@ func ppolicyExpiry(ctx context.Context, client securityClient, entry *goldap.Ent
 
 // ppolicyExpiryRow words the library's answer and, when the expiry is unknown,
 // what the signed-in user may not read.
-func ppolicyExpiryRow(expiry ldap.PasswordExpiry, err error, now time.Time) templates.AccountSecurityRow {
+//
+// policyWhy is why this page could not read the policy either; the other rows
+// say it in these words.
+func ppolicyExpiryRow(
+	expiry ldap.PasswordExpiry, err error, policyWhy string, now time.Time,
+) templates.AccountSecurityRow {
 	if err != nil {
 		return unknownRow(labelExpires, readFailureReason(err))
 	}
@@ -1371,9 +1388,12 @@ func ppolicyExpiryRow(expiry ldap.PasswordExpiry, err error, now time.Time) temp
 	case ldap.PasswordExpiryNoPolicy:
 		why = msgNoPolicy
 	case ldap.PasswordExpiryPolicyNotReadable:
-		why = "The password policy or its maximum age (pwdMaxAge) is not readable with your account."
+		why = policyWhy
+		if why == "" {
+			why = "The maximum age of the password policy (pwdMaxAge) is not readable with your account."
+		}
 	case ldap.PasswordExpiryPolicySubentryNotReadable:
-		why = "The policy reference of the entry (pwdPolicySubentry) is not readable with your account."
+		why = msgPolicyRefHidden
 	case ldap.PasswordExpiryReasonNone:
 	}
 

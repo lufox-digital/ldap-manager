@@ -5,6 +5,8 @@ import (
 	"html"
 	"io"
 	"net/http"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -71,6 +73,44 @@ func TestPasswordExpiry_UserPageAndReportAgree(t *testing.T) {
 			assert.Equal(t, tc.wantReport == "expires", len(due) == 1)
 			assert.Equal(t, tc.wantCount, unknown.unreadable)
 			assert.Equal(t, tc.wantReport == "unknown", unknown.accounts == 1)
+		})
+	}
+}
+
+// "Locked" and "Password expires" depend on one policy and say in the same words
+// why it is not known.
+func TestAccountSecurityPpolicy_RowsNameOneReason(t *testing.T) {
+	reference := secUserDN + " pwdpolicysubentry"
+	user := [][2]string{{"pwdChangedTime", ldapTime(time.Now().Add(-time.Hour))}}
+	locked := append([][2]string{{"pwdAccountLockedTime", ldapTime(time.Now().Add(-time.Hour))}}, user...)
+	policy := [][2]string{{"pwdMaxAge", "86400"}}
+
+	withoutPolicy := policyDirectory(user, nil)
+	withoutPolicy.entries[secUserDN] = slices.DeleteFunc(withoutPolicy.entries[secUserDN],
+		func(a [2]string) bool { return a[0] == "pwdPolicySubentry" })
+
+	hiddenEntry := policyDirectory(user, policy, secPolicyDN+" pwdattribute", secPolicyDN+" pwdmaxage",
+		secPolicyDN+" pwdlockout", secPolicyDN+" pwdlockoutduration")
+
+	for name, tc := range map[string]struct {
+		directory *partlyHiddenDirectory
+		want      string
+	}{
+		"reference hidden, no lock recorded": {policyDirectory(user, policy, reference), msgPolicyRefHidden},
+		"reference hidden, lock recorded":    {policyDirectory(locked, policy, reference), msgPolicyRefHidden},
+		"no reference":                       {withoutPolicy, msgNoPolicy},
+		"policy hidden":                      {hiddenEntry, "The attributes of the password policy are not readable with your account."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			vm := buildAccountSecurity(t.Context(), tc.directory.client(t), false, secUserDN, time.Time{})
+
+			row := rowOf(t, vm, labelExpires)
+			assert.Equal(t, "Unknown", row.Value)
+			assert.Equal(t, tc.want, row.Detail)
+
+			row = rowOf(t, vm, labelLocked)
+			assert.Equal(t, "Unknown", row.Value)
+			assert.True(t, strings.HasSuffix(row.Detail, msgDependsOnPolicy+tc.want), row.Detail)
 		})
 	}
 }
