@@ -2,8 +2,10 @@ package web
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -173,7 +175,7 @@ func TestMembership_EveryViewAgrees(t *testing.T) {
 	// The directory refuses to remove a value that the member list does not
 	// hold, so the pages offer no button for it and say why.
 	t.Run("memberships that only memberOf records", func(t *testing.T) {
-		const mark, note = "memberOf only</span>", "memberOf only: "
+		const mark, note = "not on the member list</span>", "Not on the member list: "
 
 		group := get("/groups/" + url.PathEscape(agStaff))
 		has(t, group, `name="removeuser" value="`+agAlice+`"`)
@@ -195,6 +197,73 @@ func TestMembership_EveryViewAgrees(t *testing.T) {
 		lacks(t, team, `name="removeparent" value="`+agStaff+`"`)
 		assert.Equal(t, 1, strings.Count(team, mark))
 
-		has(t, get("/computers/"+url.PathEscape(agPC)), mark)
+		computer := get("/computers/" + url.PathEscape(agPC))
+		has(t, computer, mark)
+
+		// Each page says what holds there: who the member is, and what its own
+		// forms can do. The computer page has none.
+		has(t, group, "recorded only on the user&#39;s own entry (memberOf), not on the member list of this group")
+		has(t, group, "recorded only on the child group&#39;s own entry (memberOf), not on the member list of this group")
+		has(t, team, "recorded only on this group&#39;s own entry (memberOf), not on the member list of the parent group")
+		has(t, bob, "recorded only on this user&#39;s own entry (memberOf), not on the member list of the group")
+		has(t, computer, "recorded only on this computer&#39;s own entry (memberOf), not on the member list of the group")
+
+		for _, page := range []string{group, team, bob} {
+			has(t, page, "It cannot be removed here.")
+			has(t, page, "add it with the form above")
+			has(t, page, "can come back after adding and removing it")
+		}
+
+		lacks(t, computer, "removed here")
+		lacks(t, computer, "form above")
+		has(t, computer, "stays until it is corrected in the directory")
+
+		// Every mark describes the link beside it.
+		for _, page := range []string{group, team, bob, computer} {
+			described := regexp.MustCompile(`aria-describedby="(unlisted-[a-z]+-\d+)"`).FindAllStringSubmatch(page, -1)
+			assert.Len(t, described, strings.Count(page, mark))
+
+			for _, match := range described {
+				assert.Equal(t, 1, strings.Count(page, ` id="`+match[1]+`"`), match[1])
+			}
+		}
 	})
+}
+
+// In a group with more users than the page lists, the marked ones come first,
+// and the explanation stands below the list. The user page previews groups the
+// same way.
+func TestMembership_MarkedOnesComeFirst(t *testing.T) {
+	const last = "cn=zoe,ou=people,dc=x"
+
+	users := []ldap.User{cachetest.NewUserWithDN(last, "zoe", "zoe", true, []string{agStaff})}
+	groups := make([]ldap.Group, 0, 31)
+	listed := make([]string, 0, 30)
+
+	for i := range 30 {
+		dn := fmt.Sprintf("cn=u%02d,ou=people,dc=x", i)
+		users = append(users, cachetest.NewUserWithDN(dn, fmt.Sprintf("u%02d", i), "u", true, nil))
+		listed = append(listed, dn)
+		groups = append(groups, cachetest.NewGroupWithDN(fmt.Sprintf("cn=g%02d,ou=groups,dc=x", i), fmt.Sprintf("g%02d", i), []string{last}))
+	}
+
+	groups = append(groups, cachetest.NewGroupWithDN(agStaff, "staff", listed))
+
+	snapshot, err := ldap_cache.NewSnapshot(&testLDAPClient{users: users, groups: groups})
+	require.NoError(t, err)
+
+	app, store := setupFullTestApp(t)
+	app.viewerDirs = nil
+	app.directoryLoader = func(string, string) (*ldap_cache.Manager, error) { return snapshot, nil }
+	cookies := createAuthSession(t, app, store)
+
+	group := agreementGet(t, app, cookies, "/groups/"+url.PathEscape(agStaff))
+	has(t, group, "Users · 31")
+	has(t, group, `href="/users/`+url.PathEscape(last)+`"`, "listed before the cut")
+	has(t, group, "Not on the member list: ")
+
+	vm, ok := app.buildUserDrawerVM(snapshot, last, "")
+	require.True(t, ok)
+	assert.Equal(t, agStaff, vm.User.Groups[0].DN())
+	assert.Equal(t, "cn=g00,ou=groups,dc=x", vm.User.Groups[1].DN(), "the others stay in order")
 }

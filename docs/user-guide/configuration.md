@@ -175,13 +175,17 @@ in neither record.
 number of direct members of every kind: users, computers and groups, each once. It includes members whose entry the
 signed-in user may not read. When not all members are users, the group page says how many of each kind there are.
 
-**Memberships that only `memberOf` records** are marked "memberOf only" on the group, user and computer page. The group's
-member list, as far as the signed-in user can read it, does not name the member. Two causes are known: the memberof
-overlay of OpenLDAP was switched off and left old values behind, or the member list is hidden from the user. The pages
-offer no removal for such a membership, because a removal changes the member list and the directory refuses to remove a
-name that is not on it. The add forms offer the entry, and adding it writes it to the list; a directory whose hidden list
-holds it already answers that the membership is in place. An old `memberOf` value that should go has to be corrected in
-the directory.
+**Memberships that only `memberOf` records** are marked "not on the member list" on the group, user and computer page.
+The group's member list, as far as the signed-in user can read it, does not name the member. Two causes are known: the
+memberof overlay of OpenLDAP was switched off and left old values behind, or the member list is hidden from the user.
+The pages offer no removal for such a membership, because a removal changes the member list and the directory refuses
+to remove a name that is not on it. The add forms offer the entry, and adding it writes it to the list; a directory
+whose hidden list holds it already answers that the membership is in place. An old `memberOf` value stays in the
+directory also after the member was added and removed again, and the membership then comes back when the pages read
+the directory the next time. The value has to be corrected in the directory.
+
+The list of users filtered by a group shows these members too. When a removal of selected users fails for some of them,
+the next page says how many were removed and why.
 
 The admin check uses the same rule. The restriction of the sign-in (`LDAP_ALLOWED_GROUPS`) reads the group's member list
 only; see [Restricting who may sign in](#restricting-who-may-sign-in).

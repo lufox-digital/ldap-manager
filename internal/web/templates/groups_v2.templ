@@ -255,11 +255,13 @@ templ groupDrawerContentsCtx(vm GroupDrawerVM, inDrawer bool) {
 				<p class="drawer__empty-inline">None.</p>
 			} else {
 				<ul class="drawer__tags">
-					for _, pg := range vm.Group.ParentGroups {
+					for i, pg := range vm.Group.ParentGroups {
 						<li class="drawer__tag-row">
-							<a class="drawer__tag" href={ groupDetailHref(pg) } title={ pg.DN() }>{ pg.CN() }</a>
+							<a class="drawer__tag" href={ groupDetailHref(pg) } title={ pg.DN() } if vm.UnlistedParents[pg.DN()] {
+	aria-describedby={ unlistedID("parent", i) }
+}>{ pg.CN() }</a>
 							if vm.UnlistedParents[pg.DN()] {
-								@unlistedMark()
+								@unlistedMark(unlistedID("parent", i))
 							} else if directoryWritesAllowed(ctx) {
 								<form
 									class="drawer__tag-remove-form"
@@ -283,7 +285,8 @@ templ groupDrawerContentsCtx(vm GroupDrawerVM, inDrawer bool) {
 					}
 				</ul>
 				if len(vm.UnlistedParents) > 0 {
-					@unlistedNote(directoryWritesAllowed(ctx))
+					@unlistedNote("this group's", "the parent group", directoryWritesAllowed(ctx),
+						directoryWritesAllowed(ctx) && offersUnlisted(vm.Group.ParentGroups, vm.UnlistedParents, vm.AddableParents))
 				}
 			}
 		</section>
@@ -300,11 +303,13 @@ templ groupDrawerContentsCtx(vm GroupDrawerVM, inDrawer bool) {
 				<p class="drawer__empty-inline">None.</p>
 			} else {
 				<ul class="drawer__tags">
-					for _, cg := range vm.ChildGroups {
+					for i, cg := range vm.ChildGroups {
 						<li class="drawer__tag-row">
-							<a class="drawer__tag" href={ groupDetailHref(cg) } title={ cg.DN() }>{ cg.CN() }</a>
+							<a class="drawer__tag" href={ groupDetailHref(cg) } title={ cg.DN() } if vm.Unlisted[cg.DN()] {
+	aria-describedby={ unlistedID("child", i) }
+}>{ cg.CN() }</a>
 							if vm.Unlisted[cg.DN()] {
-								@unlistedMark()
+								@unlistedMark(unlistedID("child", i))
 							} else if directoryWritesAllowed(ctx) {
 								<form
 									class="drawer__tag-remove-form"
@@ -327,8 +332,9 @@ templ groupDrawerContentsCtx(vm GroupDrawerVM, inDrawer bool) {
 						</li>
 					}
 				</ul>
-				if anyUnlistedGroup(vm.ChildGroups, vm.Unlisted) {
-					@unlistedNote(directoryWritesAllowed(ctx))
+				if hasUnlisted(vm.ChildGroups, vm.Unlisted) {
+					@unlistedNote("the child group's", "this group", directoryWritesAllowed(ctx),
+						directoryWritesAllowed(ctx) && offersUnlisted(vm.ChildGroups, vm.Unlisted, vm.AddableChildren))
 				}
 			}
 		</section>
@@ -344,11 +350,13 @@ templ groupDrawerContentsCtx(vm GroupDrawerVM, inDrawer bool) {
 			<p class="drawer__empty-inline">No users.</p>
 		} else {
 			<ul class="drawer__tags">
-				for _, u := range limitMembers(vm.Group.Members, 20) {
+				for i, u := range limitMembers(vm.Group.Members, 20) {
 					<li class="drawer__tag-row">
-						<a class="drawer__tag" href={ userDetailHref(u) } title={ u.DN() }>{ u.CN() }</a>
+						<a class="drawer__tag" href={ userDetailHref(u) } title={ u.DN() } if vm.Unlisted[u.DN()] {
+	aria-describedby={ unlistedID("user", i) }
+}>{ u.CN() }</a>
 						if vm.Unlisted[u.DN()] {
-							@unlistedMark()
+							@unlistedMark(unlistedID("user", i))
 						} else if directoryWritesAllowed(ctx) {
 							<form
 								class="drawer__tag-remove-form"
@@ -373,8 +381,9 @@ templ groupDrawerContentsCtx(vm GroupDrawerVM, inDrawer bool) {
 					</li>
 				}
 			</ul>
-			if anyUnlistedUser(limitMembers(vm.Group.Members, 20), vm.Unlisted) {
-				@unlistedNote(directoryWritesAllowed(ctx))
+			if hasUnlisted(vm.Group.Members, vm.Unlisted) {
+				@unlistedNote("the user's", "this group", directoryWritesAllowed(ctx),
+					directoryWritesAllowed(ctx) && offersUnlisted(vm.Group.Members, vm.Unlisted, vm.UnassignedUsers))
 			}
 			if len(vm.Group.Members) > 20 {
 				<p class="drawer__empty-inline">

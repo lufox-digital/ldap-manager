@@ -333,17 +333,19 @@ templ computerDrawerContentsCtx(vm ComputerDrawerVM, inDrawer bool) {
 				<p class="drawer__empty-inline">None.</p>
 			} else {
 				<ul class="drawer__tags">
-					for _, g := range vm.Groups {
+					for i, g := range vm.Groups {
 						<li class="drawer__tag-row">
-							<a class="drawer__tag" href={ groupDetailHref(g) } title={ g.DN() }>{ g.CN() }</a>
+							<a class="drawer__tag" href={ groupDetailHref(g) } title={ g.DN() } if vm.Unlisted[g.DN()] {
+	aria-describedby={ unlistedID("group", i) }
+}>{ g.CN() }</a>
 							if vm.Unlisted[g.DN()] {
-								@unlistedMark()
+								@unlistedMark(unlistedID("group", i))
 							}
 						</li>
 					}
 				</ul>
 				if len(vm.Unlisted) > 0 {
-					@unlistedNote(false)
+					@unlistedNote("this computer's", "the group", false, false)
 				}
 			}
 		</section>

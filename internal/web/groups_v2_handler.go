@@ -43,6 +43,9 @@ func (a *App) buildGroupDrawerVM(dir *ldap_cache.Manager, groupDN, viewerDN stri
 		return markUnlisted(unlisted, u.DN(), dir.OnlyInMemberOf(u.DN(), groupDN))
 	})
 
+	// The page cuts a long list, and a marked user must not fall behind the cut.
+	markedFirst(fullGroup.Members, unlisted, func(u ldap.User) string { return u.DN() })
+
 	unassigned := filterUnassignedUsers(dir.FindUsers(true), &listedUsers)
 	sortUsersByCN(unassigned)
 
@@ -85,6 +88,21 @@ func markUnlisted(set map[string]bool, dn string, unlisted bool) bool {
 	}
 
 	return unlisted
+}
+
+// markedFirst moves the entries that are in unlisted to the front and keeps the
+// order otherwise.
+func markedFirst[T any](entries []T, unlisted map[string]bool, dn func(T) string) {
+	slices.SortStableFunc(entries, func(a, b T) int {
+		switch markA, markB := unlisted[dn(a)], unlisted[dn(b)]; {
+		case markA == markB:
+			return 0
+		case markA:
+			return -1
+		default:
+			return 1
+		}
+	})
 }
 
 // countComputers returns how many of the member DNs are computers.

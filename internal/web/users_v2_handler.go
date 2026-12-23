@@ -46,6 +46,9 @@ func (a *App) buildUserDrawerVM(dir *ldap_cache.Manager, userDN, viewerDN string
 		return markUnlisted(unlisted, g.DN(), dir.OnlyInMemberOf(userDN, g.DN()))
 	})
 
+	// The page previews a long list, and a marked group must not be hidden in it.
+	markedFirst(fullUser.Groups, unlisted, func(g ldap.Group) string { return g.DN() })
+
 	unassigned := filterUnassignedGroups(dir.FindGroups(), &listed)
 	sortGroupsByCN(unassigned)
 

@@ -1,18 +1,28 @@
 package templates
 
 // unlistedMark marks a membership that only the member's own memberOf records.
-templ unlistedMark() {
-	<span class="drawer__tag-note">memberOf only</span>
+// The link beside it names id in aria-describedby.
+templ unlistedMark(id string) {
+	<span class="drawer__tag-note" id={ id }>not on the member list</span>
 }
 
-// unlistedNote explains the mark below a list that has one. It says only what
-// holds for every directory: the reason, for example a memberof overlay that was
-// switched off or a hidden member list, cannot be told from here.
-templ unlistedNote(changeable bool) {
+// unlistedNote explains the mark below a list that has one. member and group name
+// the two entries as the page shows them. removable says that the page offers
+// removals for the other rows, addable that its form offers the marked entries.
+//
+// The text holds for every directory: whether the memberOf value is outdated, for
+// example since a memberof overlay was switched off, or the member list is hidden
+// from the signed-in user, cannot be told from here.
+templ unlistedNote(member, group string, removable, addable bool) {
 	<p class="drawer__empty-inline">
-		memberOf only: the member's own memberOf names the group, but the member list you can read does not name the member.
-		if changeable {
-			So this page offers no removal. The form above can add it to the list.
+		Not on the member list: this membership is recorded only on { member } own entry (memberOf), not on the member list of { group } that you can read.
+		if removable {
+			It cannot be removed here.
+		}
+		if addable {
+			To put it on the list, add it with the form above. It can come back after adding and removing it, because an old memberOf value stays until it is corrected in the directory.
+		} else {
+			An old memberOf value stays until it is corrected in the directory.
 		}
 	</p>
 }

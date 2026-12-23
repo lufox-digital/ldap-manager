@@ -2178,6 +2178,15 @@ details.account-security__confirm > summary.drawer__action:not([role]):is(:focus
     font-size: 0.875rem;
 }
 
+/* On a narrow screen the note goes below the name instead of squeezing it. */
+.drawer__tag-row:has(> .drawer__tag-note) {
+    flex-wrap: wrap;
+}
+
+.drawer__tag-row:has(> .drawer__tag-note) > .drawer__tag {
+    flex-basis: 12rem;
+}
+
 .drawer__tag-remove-form {
     margin: 0;
     padding: 0;

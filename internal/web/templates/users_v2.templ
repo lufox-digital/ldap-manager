@@ -465,7 +465,8 @@ templ userDrawerContentsCtx(vm UserDrawerVM, inDrawer bool) {
 		} else {
 			@userGroupList(vm)
 			if len(vm.Unlisted) > 0 {
-				@unlistedNote(directoryWritesAllowed(ctx))
+				@unlistedNote("this user's", "the group", directoryWritesAllowed(ctx),
+					directoryWritesAllowed(ctx) && offersUnlisted(vm.User.Groups, vm.Unlisted, vm.UnassignedGroups))
 			}
 		}
 	</section>
@@ -557,11 +558,13 @@ templ userGroupSearch(groupCount int) {
 
 templ userGroupList(vm UserDrawerVM) {
 	<ul class="drawer__tags" id="user-group-memberships">
-		for _, group := range vm.User.Groups {
+		for i, group := range vm.User.Groups {
 			<li class="drawer__tag-row">
-				<a class="drawer__tag" href={ groupDetailHref(group) } title={ group.DN() }>{ group.CN() }</a>
+				<a class="drawer__tag" href={ groupDetailHref(group) } title={ group.DN() } if vm.Unlisted[group.DN()] {
+	aria-describedby={ unlistedID("group", i) }
+}>{ group.CN() }</a>
 				if vm.Unlisted[group.DN()] {
-					@unlistedMark()
+					@unlistedMark(unlistedID("group", i))
 				} else if directoryWritesAllowed(ctx) {
 					<form
 						class="drawer__tag-remove-form"
