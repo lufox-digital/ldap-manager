@@ -270,8 +270,7 @@ func setupLDAPTestApp(t *testing.T, env *ldapIntegrationEnv) (*App, *session.Sto
 	protected.Get("/computers/*", app.handleComputerV2)
 	protected.Get("/api/graph.json", app.handleGraphJSON)
 	protected.Get("/api/search-index.json", app.handleSearchIndex)
-	protected.Post("/users/*", app.userModifyHandler)
-	protected.Post("/groups/*", app.groupModifyHandler)
+	app.registerDirectoryWriteRoutes(protected)
 	protected.Get("/password-expiry", app.RequireAdmin(), app.handlePasswordExpiryV2)
 	f.Use(app.fourOhFourHandler)
 

@@ -13,6 +13,7 @@
 package web
 
 import (
+	"errors"
 	"fmt"
 	"net/url"
 	"strings"
@@ -225,9 +226,17 @@ func (a *App) bulkAddToGroup(c fiber.Ctx) error {
 	}
 	defer func() { _ = client.Close() }()
 
+	writer := a.newMembershipWriter(client)
+
+	var refused error
+
 	added := 0
 	for _, userDN := range targets {
-		if err := client.AddUserToGroup(userDN, groupDN); err != nil {
+		if err := writer.add(c.Context(), userDN, groupDN); err != nil {
+			if isMembershipRefusal(err) {
+				refused = errors.Join(refused, err)
+			}
+
 			log.Warn().Err(err).Str("user", userDN).Str("group", groupDN).Msg("bulk add-to-group failed for user")
 
 			continue
@@ -247,6 +256,8 @@ func (a *App) bulkAddToGroup(c fiber.Ctx) error {
 		Int("added", added).
 		Str("group", groupDN).
 		Msg("bulk add-to-group complete")
+
+	a.flashMembershipRefusal(c, added, refused)
 
 	return redirectToList(c, usersListPath)
 }
@@ -594,9 +605,17 @@ func (a *App) bulkAddMembersToGroups(c fiber.Ctx) error {
 	}
 	defer func() { _ = client.Close() }()
 
+	writer := a.newMembershipWriter(client)
+
+	var refused error
+
 	added := 0
 	for _, groupDN := range targets {
-		if err := client.AddUserToGroup(userDN, groupDN); err != nil {
+		if err := writer.add(c.Context(), userDN, groupDN); err != nil {
+			if isMembershipRefusal(err) {
+				refused = errors.Join(refused, err)
+			}
+
 			log.Warn().Err(err).Str("user", userDN).Str("group", groupDN).Msg("bulk add-members failed for group")
 
 			continue
@@ -617,7 +636,17 @@ func (a *App) bulkAddMembersToGroups(c fiber.Ctx) error {
 		Str("user", userDN).
 		Msg("bulk add-members complete")
 
+	a.flashMembershipRefusal(c, added, refused)
+
 	return redirectToList(c, groupsListPath)
+}
+
+// flashMembershipRefusal says on the next page why the cycle check refused
+// entries of a bulk add. Without a refusal it says nothing.
+func (a *App) flashMembershipRefusal(c fiber.Ctx, added int, refused error) {
+	if refused != nil {
+		a.setFlash(c, templates.ErrorFlash(membershipRefusalText(added, refused)))
+	}
 }
 
 // collectTargetDNs extracts the target_dn[] list from both URL-encoded

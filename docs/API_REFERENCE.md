@@ -597,6 +597,8 @@ Set-Cookie: flash_message=Member added successfully
 - Supports add_member and remove_member actions
 - Invalidates cache
 - Validates member DN exists before modification
+- Refuses a membership that would make a group a member of itself, directly or through other groups (see
+  [Membership cycles](user-guide/configuration.md#membership-cycles))
 
 ---
 
