@@ -72,14 +72,13 @@ Instant-access information for daily development and operations.
 
 ### Source Code
 
-| Package                | Purpose                       | Coverage |
-| ---------------------- | ----------------------------- | -------- |
-| `cmd/ldap-manager/`    | Application entry point       | N/A      |
-| `internal/ldap/`       | LDAP client & connection pool | 75%      |
-| `internal/ldap_cache/` | Caching layer                 | **90%**  |
-| `internal/options/`    | Configuration parsing         | 75%      |
-| `internal/version/`    | Build version info            | N/A      |
-| `internal/web/`        | HTTP handlers & templates     | 75%      |
+| Package                | Purpose                   | Coverage |
+| ---------------------- | ------------------------- | -------- |
+| `cmd/ldap-manager/`    | Application entry point   | N/A      |
+| `internal/ldap_cache/` | Caching layer             | **90%**  |
+| `internal/options/`    | Configuration parsing     | 75%      |
+| `internal/version/`    | Build version info        | N/A      |
+| `internal/web/`        | HTTP handlers & templates | 75%      |
 
 ---
 
@@ -128,7 +127,7 @@ git checkout -b feature/user-management-enhancements
 make dev                    # Terminal 1: Hot reload server
 
 # 3. Make changes
-# Edit code in internal/web/, internal/ldap/, etc.
+# Edit code in internal/web/, internal/ldap_cache/, etc.
 # Templates auto-rebuild, CSS auto-rebuilds, Go auto-restarts
 
 # 4. Test incrementally

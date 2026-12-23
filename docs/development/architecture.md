@@ -235,7 +235,7 @@ sequenceDiagram
 **LDAP Security:**
 
 - User-context operations (no privilege escalation)
-- Connection pooling with credential isolation
+- Connection pool for the service account only; signed-in users get a connection of their own
 - Support for LDAPS (required for Active Directory)
 - Service account with minimal permissions
 

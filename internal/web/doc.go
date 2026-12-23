@@ -27,8 +27,7 @@
 // App is the central application structure that encapsulates all web server functionality:
 //
 //	type App struct {
-//	    ldapClient    *ldap.LDAP          // LDAP client for directory operations
-//	    ldapPool      *ldappool.PoolManager  // Connection pool manager
+//	    ldapReadonly  *ldap.LDAP             // Service account client with the connection pool
 //	    ldapCache     *ldap_cache.Manager    // Cache layer for LDAP data
 //	    sessionStore  *session.Store          // Session management
 //	    templateCache *TemplateCache          // Template caching
@@ -219,7 +218,7 @@
 // See also:
 //
 //   - internal/ldap_cache: LDAP caching layer
-//   - internal/ldap: Connection pool management
+//   - simple-ldap-go: LDAP client and the connection pool of the service account
 //   - internal/options: Configuration parsing
 //   - internal/web/templates: Templ template components
 //   - docs/API_REFERENCE.md: Complete API documentation

@@ -24,7 +24,6 @@ unleash:
   exclude-files:
     - "^cmd/"
     - "^internal/integration/"
-    - "^internal/ldap/"
     - "(^|/)test/" # Test helpers
     - "(^|/)mock/" # Mock implementations
     - "(^|/)generated/" # Generated code
