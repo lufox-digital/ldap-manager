@@ -81,6 +81,48 @@ func assetRefs(t *testing.T, base, contentType, body string) []string {
 	return refs
 }
 
+// loadedAssets lists the files that page loads, directly or through another
+// file, and checks the URL and the cache header of each.
+func loadedAssets(t *testing.T, app *App, page string) []string {
+	t.Helper()
+
+	resp, body := getAsset(t, app, page, nil)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+
+	queue := assetRefs(t, page, resp.Header.Get("Content-Type"), body)
+	require.NotEmpty(t, queue)
+
+	seen := map[string]bool{}
+
+	for len(queue) > 0 {
+		ref := queue[0]
+		queue = queue[1:]
+
+		if seen[ref] {
+			continue
+		}
+
+		seen[ref] = true
+
+		if !assert.Regexp(t, versionedAsset, ref) {
+			continue
+		}
+
+		resp, body := getAsset(t, app, ref, nil)
+		assert.Equal(t, http.StatusOK, resp.StatusCode, ref)
+		assert.Equal(t, "public, max-age=31536000, immutable", resp.Header.Get("Cache-Control"), ref)
+
+		queue = append(queue, assetRefs(t, ref, resp.Header.Get("Content-Type"), body)...)
+	}
+
+	paths := make([]string, 0, len(seen))
+	for ref := range seen {
+		paths = append(paths, ref)
+	}
+
+	return paths
+}
+
 // Everything the sign-in page loads, directly or through a stylesheet, a
 // module import or the web manifest, has the content hash in its URL and may
 // be kept for good. A single reference without the hash would mix the files of
@@ -99,41 +141,7 @@ func TestStaticAssets_EveryReferenceIsVersioned(t *testing.T) {
 		t.Run(brand, func(t *testing.T) {
 			app, _ := newAppForCoverage(t, func(o *options.Opts) { o.UIBrand = brand })
 
-			resp, body := getAsset(t, app, "/login", nil)
-			require.Equal(t, http.StatusOK, resp.StatusCode)
-
-			queue := assetRefs(t, "/login", resp.Header.Get("Content-Type"), body)
-			require.NotEmpty(t, queue)
-
-			seen := map[string]bool{}
-
-			for len(queue) > 0 {
-				ref := queue[0]
-				queue = queue[1:]
-
-				if seen[ref] {
-					continue
-				}
-
-				seen[ref] = true
-
-				if !assert.Regexp(t, versionedAsset, ref) {
-					continue
-				}
-
-				resp, body := getAsset(t, app, ref, nil)
-				assert.Equal(t, http.StatusOK, resp.StatusCode, ref)
-				assert.Equal(t, "public, max-age=31536000, immutable", resp.Header.Get("Cache-Control"), ref)
-
-				queue = append(queue, assetRefs(t, ref, resp.Header.Get("Content-Type"), body)...)
-			}
-
-			paths := make([]string, 0, len(seen))
-			for ref := range seen {
-				paths = append(paths, ref)
-			}
-
-			all := strings.Join(paths, "\n")
+			all := strings.Join(loadedAssets(t, app, "/login"), "\n")
 			for _, name := range wantIndirect {
 				assert.Contains(t, all, "/"+name, "the walk must reach the files behind an import, a url() and the manifest")
 			}
