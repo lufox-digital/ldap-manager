@@ -196,7 +196,7 @@ templ DirectoryViewPage(vm DirectoryViewVM, palettePinned []PinnedEntry) {
 					<p class="dir-note" data-dir-state="unreadable">This entry does not exist, or your account may not read it. The directory does not tell the two apart.</p>
 				} else if len(vm.Rows) == 0 && vm.Truncated {
 					<p class="dir-note" data-dir-state="limited">The directory stopped the search for this view at a limit before it listed an entry. Entries may match: a narrower filter can find them.</p>
-				} else if len(vm.Rows) == 0 {
+				} else if len(vm.Rows) == 0 && !vm.Incomplete {
 					<p class="dir-note" data-dir-state="empty">No entries match this view.</p>
 				} else if len(vm.Rows) > 0 {
 					<div class="dir-view-scroll" role="region" tabindex="0" aria-label={ vm.Label + ", table" }>

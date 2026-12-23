@@ -373,12 +373,12 @@ func TestDirectoryView_ServerLimitUnreadableAndEmpty(t *testing.T) {
 
 	_, body := dirGet(t, app, cookies, "/directory/views/printers", nil)
 	has(t, body, `data-dir-state="incomplete"`)
-	assert.Equal(t, directoryPageSize, strings.Count(body, `<tr data-kind=`), "the rows of the complete page stay")
+	assert.Equal(t, directoryPageSize+2, strings.Count(body, `<tr data-kind=`), "the rows read before the stop stay")
 
-	// The iterator drops the page the server stopped on: a stop on the first
-	// page leaves no row, and that is not "no entries match".
+	// A stop before the first entry leaves no row, and that is not "no entries
+	// match".
 	f = newFakeDirectory()
-	f.children[dirOU] = viewMatches(2)
+	f.children[dirOU] = nil
 	f.errs[dirOU] = &goldap.Error{ResultCode: goldap.LDAPResultSizeLimitExceeded}
 	app, cookies = viewApp(t, f, printersView)
 
@@ -567,6 +567,19 @@ func TestDirectoryView_ErrorsAfterTheFirstEntryKeepTheRows(t *testing.T) {
 	// A lost connection ends the read.
 	status, _ := run(scriptStep{entry: rows[0]}, scriptStep{err: &goldap.Error{ResultCode: goldap.ErrorNetwork, Err: errors.New("connection lost")}})
 	assert.Equal(t, http.StatusBadGateway, status)
+
+	// A failed range follow-up concerns one entry, also the first one.
+	rangeErr := &ldap.AttributeRangeError{DN: "cn=m1", Attribute: "member", Err: errors.New("failed")}
+
+	status, body = run(scriptStep{err: rangeErr}, scriptStep{entry: rows[2]})
+	require.Equal(t, http.StatusOK, status)
+	has(t, body, "cn=m2")
+	has(t, body, `data-dir-state="incomplete"`)
+
+	status, body = run(scriptStep{err: rangeErr})
+	require.Equal(t, http.StatusOK, status)
+	has(t, body, `data-dir-state="incomplete"`)
+	lacks(t, body, "No entries match this view")
 
 	// Before the first entry the read's own handling stays.
 	status, _ = run(scriptStep{err: rowErr}, scriptStep{entry: rows[2]})

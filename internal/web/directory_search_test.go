@@ -185,15 +185,24 @@ func TestDirectory_SearchAsksForOnePageAndStopsAtTheExtraEntry(t *testing.T) {
 	}
 }
 
-// The iterator drops the page a server limit stops, so a limit on the first
-// page leaves no match: a size limit says so, and neither "no match" nor a list.
-func TestDirectory_SearchLimitOnTheFirstPageIsNotAnEmptyResult(t *testing.T) {
+// A size limit that stops the search says so: with the matches found until
+// then, and without a match neither as "no match" nor as a list.
+func TestDirectory_SearchLimitIsNotAnEmptyResult(t *testing.T) {
 	f := newFakeDirectory()
 	f.children[dirBase] = matches(3)
 	f.errs[dirBase] = &goldap.Error{ResultCode: goldap.LDAPResultSizeLimitExceeded}
 	app, cookies := directoryApp(t, f)
 
 	status, body := searchGet(t, app, cookies, dirBase, "mm")
+	require.Equal(t, http.StatusOK, status)
+	has(t, body, "Showing the first 3 matches")
+	has(t, body, "More may exist")
+
+	f = newFakeDirectory()
+	f.errs[dirBase] = &goldap.Error{ResultCode: goldap.LDAPResultSizeLimitExceeded}
+	app, cookies = directoryApp(t, f)
+
+	status, body = searchGet(t, app, cookies, dirBase, "mm")
 	require.Equal(t, http.StatusOK, status)
 	has(t, body, `data-dir-state="limited"`)
 	has(t, body, "stopped the search")
@@ -202,10 +211,9 @@ func TestDirectory_SearchLimitOnTheFirstPageIsNotAnEmptyResult(t *testing.T) {
 	lacks(t, body, "dir-results__item")
 }
 
-// With no complete page before the stop, a time or administrative limit is an
-// error that tells the user to narrow the search; the entries of the failed
-// page are not listed.
-func TestDirectory_SearchLimitWithoutAKeptMatchIsAnErrorToNarrow(t *testing.T) {
+// A time or administrative limit is an error that tells the user to narrow the
+// search; the matches found until then are not listed.
+func TestDirectory_SearchStoppedOnTimeIsAnErrorToNarrow(t *testing.T) {
 	cases := map[string]struct {
 		code uint16
 		want int

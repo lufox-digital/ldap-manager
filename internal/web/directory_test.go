@@ -84,9 +84,10 @@ func (f *fakeDirectory) SearchIter(_ context.Context, req *goldap.SearchRequest)
 	}
 }
 
-// SearchPagedIter answers like simple-ldap-go's iterator: a page the server
-// fails on gives only the error, and the entries of that page are dropped, so
-// with an error set only the complete pages of pageSize entries are yielded.
+// SearchPagedIter answers like simple-ldap-go's iterator: the entries read
+// before the server stopped on a time, size or administrative limit come
+// before the error. With any other error the entries of its page are dropped,
+// so only the complete pages of pageSize entries are yielded.
 func (f *fakeDirectory) SearchPagedIter(_ context.Context, req *goldap.SearchRequest, pageSize uint32) iter.Seq2[*goldap.Entry, error] {
 	return func(yield func(*goldap.Entry, error) bool) {
 		f.wait()
@@ -96,7 +97,8 @@ func (f *fakeDirectory) SearchPagedIter(_ context.Context, req *goldap.SearchReq
 		err, kids := f.errs[strings.ToLower(req.BaseDN)], f.children[strings.ToLower(req.BaseDN)]
 		f.mu.Unlock()
 
-		if err != nil && pageSize > 0 {
+		limited := partialSearch(err) || resultCode(err) == int(goldap.LDAPResultSizeLimitExceeded)
+		if err != nil && !limited && pageSize > 0 {
 			kids = kids[:len(kids)/int(pageSize)*int(pageSize)]
 		}
 
@@ -277,7 +279,7 @@ func TestDirectory_ChildrenKeepWhatAServerLimitLeft(t *testing.T) {
 	require.Equal(t, http.StatusOK, status)
 	has(t, body, `aria-label="cn=m0"`)
 	has(t, body, `data-dir-state="truncated"`)
-	has(t, body, "Showing the first 100 entries.")
+	has(t, body, "Showing the first 101 entries.")
 	lacks(t, body, "first 500 entries")
 }
 
