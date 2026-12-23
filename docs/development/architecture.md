@@ -333,27 +333,15 @@ func (c *Cache) Refresh(newData CacheData) {
 
 ### Connection Management
 
-**LDAP Connection Pooling:**
+**LDAP connections:**
 
-```go
-type ConnectionPool struct {
-    connections chan *ldap.Conn
-    factory     func() (*ldap.Conn, error)
-    maxSize     int
-}
+LDAP connections come from the external module [simple-ldap-go](https://github.com/lufox-digital/simple-ldap-go), not
+from a package of this repository.
 
-func (p *ConnectionPool) Get() (*ldap.Conn, error) {
-    select {
-    case conn := <-p.connections:
-        if conn.IsClosing() {
-            return p.factory()
-        }
-        return conn, nil
-    default:
-        return p.factory()
-    }
-}
-```
+- **Service account**: one long-lived client with a connection pool, set up by `serviceAccountLDAPConfig` in
+  `internal/web/server.go` from the `LDAP_POOL_*` options
+- **Signed-in users**: `getUserLDAP` in the same file opens a client with the user's own bind for the request; it has
+  no pool
 
 **Resource Management:**
 
