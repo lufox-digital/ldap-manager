@@ -592,15 +592,15 @@ func TestRateLimiter_BlockExpiry(t *testing.T) {
 	ip := "192.168.1.100"
 
 	// Block the IP
-	rl.RecordAttempt(ip)
-	rl.RecordAttempt(ip) // triggers block
+	recordFailure(rl, ip)
+	recordFailure(rl, ip) // triggers block
 	assert.True(t, rl.IsBlocked(ip))
 
 	// Wait for block to expire
 	time.Sleep(150 * time.Millisecond)
 
 	// Recording attempt after block expired should reset
-	blocked := rl.RecordAttempt(ip)
+	blocked := recordFailure(rl, ip)
 	assert.False(t, blocked, "Should not be blocked after block period expires")
 }
 
@@ -653,8 +653,8 @@ func TestRateLimiter_CleanupBlockedEntries(t *testing.T) {
 	ip := "192.168.1.200"
 
 	// Block the IP
-	rl.RecordAttempt(ip)
-	rl.RecordAttempt(ip)
+	recordFailure(rl, ip)
+	recordFailure(rl, ip)
 	assert.True(t, rl.IsBlocked(ip))
 
 	// Wait for cleanup

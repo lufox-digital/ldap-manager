@@ -305,10 +305,10 @@ func FuzzRateLimiter(f *testing.F) {
 		defer rl.Stop()
 
 		// Should never panic
-		rl.RecordAttempt(ip)
+		recordFailure(rl, ip)
 		rl.IsBlocked(ip)
 		rl.GetRemainingAttempts(ip)
-		rl.ResetAttempts(ip)
+		recordSuccess(rl, ip)
 	})
 }
 

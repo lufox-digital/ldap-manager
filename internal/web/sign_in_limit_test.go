@@ -1,0 +1,188 @@
+package web
+
+import (
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/gofiber/fiber/v3"
+	ldap "github.com/netresearch/simple-ldap-go"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// heldDirectory accepts connections and closes them, without an answer, when
+// release is closed. reached gets a value per connection.
+func heldDirectory(t *testing.T) (server string, reached <-chan struct{}, release func()) {
+	t.Helper()
+
+	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+
+	open, seen := make(chan struct{}), make(chan struct{}, 1000)
+	free := sync.OnceFunc(func() { close(open) })
+
+	t.Cleanup(func() {
+		free()
+		_ = listener.Close()
+	})
+
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+
+			seen <- struct{}{}
+
+			go func() {
+				<-open
+				_ = conn.Close()
+			}()
+		}
+	}()
+
+	return "ldap://" + listener.Addr().String(), seen, free
+}
+
+// heldLoginApp is a login page whose password checks wait for release.
+func heldLoginApp(t *testing.T) (app *App, reached <-chan struct{}, release func()) {
+	t.Helper()
+
+	server, reached, release := heldDirectory(t)
+	app = buildLoginApp(t)
+	app.ldapReadonly = nil
+	app.ldapConfig = ldap.Config{Server: server, BaseDN: "dc=test,dc=local"}
+
+	return app, reached, release
+}
+
+func signInForm(username string) string {
+	return url.Values{"username": {username}, "password": {"wrong"}}.Encode()
+}
+
+// Attempts at the same moment cannot exceed the limit together: the ones above
+// it are refused before their password is checked.
+func TestSignInLimit_HoldsForAttemptsAtTheSameMoment(t *testing.T) {
+	const attempts = 40
+
+	limit := DefaultRateLimiterConfig().MaxAttempts
+	app, reached, release := heldLoginApp(t)
+	statuses := make(chan int, attempts)
+
+	for range attempts {
+		go func() {
+			req := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(signInForm("alice")))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+
+			resp, err := app.fiber.Test(req, fiber.TestConfig{Timeout: 0})
+			if err != nil {
+				statuses <- 0
+
+				return
+			}
+
+			_ = resp.Body.Close()
+			statuses <- resp.StatusCode
+		}()
+	}
+
+	// The refused ones answer while the admitted ones still wait.
+	for range attempts - limit {
+		select {
+		case status := <-statuses:
+			require.Equal(t, http.StatusTooManyRequests, status)
+		case <-time.After(10 * time.Second):
+			t.Fatal("more attempts than the limit wait for the directory")
+		}
+	}
+
+	for range limit {
+		<-reached
+	}
+
+	assert.Empty(t, reached, "no other attempt reached the directory")
+	release()
+
+	for range limit {
+		assert.NotEqual(t, http.StatusTooManyRequests, <-statuses)
+	}
+}
+
+// A client that goes away gets its attempt not back: the directory may check
+// the password all the same.
+func TestSignInLimit_CancelledAttemptStaysCounted(t *testing.T) {
+	limit := DefaultRateLimiterConfig().MaxAttempts
+	app, reached, _ := heldLoginApp(t)
+
+	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+
+	go func() { _ = app.fiber.Listener(listener, fiber.ListenConfig{DisableStartupMessage: true}) }()
+
+	for range limit {
+		conn, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", listener.Addr().String())
+		require.NoError(t, err)
+
+		form := signInForm("alice")
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://app/login", strings.NewReader(form))
+		require.NoError(t, err)
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		require.NoError(t, req.Write(conn))
+
+		<-reached
+		require.NoError(t, conn.Close())
+	}
+
+	assert.Zero(t, app.rateLimiter.GetRemainingAttempts("127.0.0.1"))
+	assert.Nil(t, app.rateLimiter.Reserve("127.0.0.1"), "a further attempt is not admitted")
+}
+
+func TestSignInAttempt_IsSettledOnce(t *testing.T) {
+	rl := NewRateLimiter(DefaultRateLimiterConfig())
+	t.Cleanup(rl.Stop)
+
+	const ip = "192.0.2.1"
+
+	attempt := rl.Reserve(ip)
+	require.NotNil(t, attempt)
+	assert.Equal(t, 4, rl.GetRemainingAttempts(ip), "a running attempt counts")
+
+	attempt.Release()
+	attempt.Fail()
+	assert.Equal(t, 5, rl.GetRemainingAttempts(ip), "given back, and not counted afterwards")
+	assert.Empty(t, rl.attempts)
+
+	attempt = rl.Reserve(ip)
+	attempt.Fail()
+	attempt.Release()
+	attempt.Succeed()
+	assert.Equal(t, 4, rl.GetRemainingAttempts(ip), "a counted failure is not given back")
+}
+
+// The end of the window and the cleanup forget failures, never an attempt that
+// still runs.
+func TestSignInAttempt_RunningOneOutlastsTheWindow(t *testing.T) {
+	config := DefaultRateLimiterConfig()
+	config.MaxAttempts = 2
+	rl := NewRateLimiter(config)
+	t.Cleanup(rl.Stop)
+
+	const ip = "192.0.2.1"
+
+	first, second := rl.Reserve(ip), rl.Reserve(ip)
+	first.Fail()
+
+	rl.attempts[ip].firstSeen = time.Now().Add(-2 * config.WindowPeriod)
+	rl.cleanup()
+
+	assert.Equal(t, 1, rl.GetRemainingAttempts(ip), "the failure is forgotten, the running attempt is not")
+	assert.False(t, second.Fail())
+	assert.Equal(t, 1, rl.GetRemainingAttempts(ip))
+}

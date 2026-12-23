@@ -94,7 +94,7 @@ func TestRateLimiter_CountsTheClientBehindAnAppendingProxy(t *testing.T) {
 
 	f := createFiberApp(&options.Opts{TrustedProxies: []string{"127.0.0.0/8"}})
 	f.Get("/seen", func(c fiber.Ctx) error {
-		limiter.RecordAttempt(c.IP())
+		recordFailure(limiter, c.IP())
 
 		return c.SendStatus(fiber.StatusOK)
 	})

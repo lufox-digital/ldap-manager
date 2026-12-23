@@ -73,19 +73,15 @@ func (a *App) loginHandler(c fiber.Ctx) error {
 	}
 
 	if username != "" && password != "" {
-		dn, authErr := a.authenticateUser(username, password)
-		if authErr != nil {
-			return renderLogin(a.recordFailedLogin(c.IP(), username, authErr))
+		attempt := a.rateLimiter.Reserve(c.IP())
+		if attempt == nil {
+			return refuseTooManyAttempts(c, username)
 		}
 
-		// The directory accepted the credentials; the login restriction
-		// decides before any session exists.
-		if refusal := a.refuseLogin(c.IP(), dn, username, password); refusal != "" {
+		dn, refusal := a.checkSignIn(attempt, username, password)
+		if refusal != "" {
 			return renderLogin(refusal)
 		}
-
-		// Successful login - reset rate limit counter
-		a.rateLimiter.ResetAttempts(c.IP())
 
 		// Regenerate session ID to prevent session fixation attacks
 		if err := sess.Regenerate(); err != nil {
@@ -113,17 +109,55 @@ func (a *App) loginHandler(c fiber.Ctx) error {
 	return renderLogin("")
 }
 
+// refuseTooManyAttempts answers an attempt that the limiter does not admit. The
+// password is not checked.
+func refuseTooManyAttempts(c fiber.Ctx, username string) error {
+	log.Warn().
+		Str("username", username).
+		Str("ip", c.IP()).
+		Msg("sign-in refused: too many failed or running attempts")
+
+	return sendError(c, fiber.StatusTooManyRequests, "Too many attempts",
+		"Too many sign-in attempts from your address. Please try again later.")
+}
+
+// checkSignIn checks the credentials and the login restriction, and settles the
+// attempt. It returns the DN of an admitted account, or the message for a
+// refused one.
+//
+// The check does not follow the request, so an attempt whose client has gone
+// is counted like any other. One that ends without an answer here counts as
+// failed.
+func (a *App) checkSignIn(attempt *signInAttempt, username, password string) (dn, refusal string) {
+	defer attempt.Fail()
+
+	dn, err := a.authenticateUser(username, password)
+	if err != nil {
+		return "", a.recordFailedLogin(attempt, username, err)
+	}
+
+	// The directory accepted the credentials; the login restriction decides
+	// before any session exists.
+	if refusal := a.refuseLogin(attempt, dn, username, password); refusal != "" {
+		return "", refusal
+	}
+
+	attempt.Succeed()
+
+	return dn, ""
+}
+
 // recordFailedLogin counts a login that the directory rejected, logs it and
 // returns the message for the form.
-func (a *App) recordFailedLogin(ip, username string, err error) string {
-	blocked := a.rateLimiter.RecordAttempt(ip)
+func (a *App) recordFailedLogin(attempt *signInAttempt, username string, err error) string {
+	blocked := attempt.Fail()
 
 	// Log username for security audit trail - intentional per OWASP logging guidelines
 	log.Warn().
 		Err(err).
 		Str("username", username).
-		Str("ip", ip).
-		Int("remaining_attempts", a.rateLimiter.GetRemainingAttempts(ip)).
+		Str("ip", attempt.ip).
+		Int("remaining_attempts", a.rateLimiter.GetRemainingAttempts(attempt.ip)).
 		Msg("failed login attempt")
 
 	if blocked {
@@ -139,8 +173,8 @@ func (a *App) recordFailedLogin(ip, username string, err error) string {
 //
 // A refusal counts as a failed attempt; a check that could not be completed does
 // not, because the block would hit everyone behind this address for a fault of
-// the directory or the configuration. Neither resets the counter.
-func (a *App) refuseLogin(ip, dn, username, password string) string {
+// the directory or the configuration. Neither forgets earlier failures.
+func (a *App) refuseLogin(attempt *signInAttempt, dn, username, password string) string {
 	err := a.checkLoginAccess(dn, username, password, nil)
 	if err == nil {
 		return ""
@@ -150,14 +184,16 @@ func (a *App) refuseLogin(ip, dn, username, password string) string {
 		Err(err).
 		Str("username", username).
 		Str("dn", dn).
-		Str("ip", ip).
+		Str("ip", attempt.ip).
 		Msg("login refused by the login restriction")
 
 	if errors.Is(err, errLoginNotPermitted) {
-		a.rateLimiter.RecordAttempt(ip)
+		attempt.Fail()
 
 		return "Your account is not permitted to use LDAP Manager."
 	}
+
+	attempt.Release()
 
 	return "Your permission to use LDAP Manager could not be checked. Please try again later."
 }

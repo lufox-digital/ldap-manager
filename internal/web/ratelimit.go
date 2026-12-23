@@ -22,10 +22,21 @@ type RateLimiter struct {
 	stopOnce     sync.Once // Ensures Stop() is idempotent
 }
 
+// rateLimitEntry holds the attempts of one address.
 type rateLimitEntry struct {
-	count     int
-	firstSeen time.Time
+	failures  int       // failed attempts since firstSeen
+	pending   int       // attempts whose password check still runs
+	firstSeen time.Time // the first of the failures
 	blockedAt time.Time
+}
+
+// signInAttempt is one attempt that Reserve admitted. It counts against the
+// limit until the first call of Fail, Succeed or Release settles it.
+type signInAttempt struct {
+	limiter *RateLimiter
+	ip      string
+	entry   *rateLimitEntry
+	settled bool
 }
 
 // RateLimiterConfig holds rate limiter configuration.
@@ -76,65 +87,104 @@ func NewRateLimiter(config RateLimiterConfig) *RateLimiter {
 	return rl
 }
 
-// RecordAttempt records a failed login attempt for the given IP.
-// Returns true if the IP should be blocked, false otherwise.
-func (rl *RateLimiter) RecordAttempt(ip string) bool {
+// Reserve admits an attempt to sign in from ip, or returns nil when the address
+// is blocked or has as many attempts, failed or still running, as the limit
+// allows. The attempt counts from here on, so that attempts at the same moment
+// cannot exceed the limit together. The caller settles it.
+func (rl *RateLimiter) Reserve(ip string) *signInAttempt {
 	rl.mu.Lock()
 	defer rl.mu.Unlock()
 
 	now := time.Now()
-	entry, exists := rl.attempts[ip]
 
+	entry, exists := rl.attempts[ip]
 	if !exists {
 		// The map keeps its own copy: c.IP() can lie in the memory of the
 		// request, which the next request overwrites.
-		rl.attempts[strings.Clone(ip)] = &rateLimitEntry{
-			count:     1,
-			firstSeen: now,
+		ip = strings.Clone(ip)
+		entry = &rateLimitEntry{}
+		rl.attempts[ip] = entry
+	}
+
+	entry.expire(now, rl.windowPeriod, rl.blockPeriod)
+
+	if !entry.blockedAt.IsZero() || entry.failures+entry.pending >= rl.maxAttempts {
+		return nil
+	}
+
+	entry.pending++
+
+	return &signInAttempt{limiter: rl, ip: strings.Clone(ip), entry: entry}
+}
+
+// expire forgets the failures whose window or block is over.
+func (e *rateLimitEntry) expire(now time.Time, window, block time.Duration) {
+	over := e.failures > 0 && now.Sub(e.firstSeen) > window
+	if !e.blockedAt.IsZero() {
+		over = now.Sub(e.blockedAt) > block
+	}
+
+	if over {
+		e.failures, e.firstSeen, e.blockedAt = 0, time.Time{}, time.Time{}
+	}
+}
+
+// Fail counts the attempt as a failed one and reports whether the address is
+// blocked now.
+func (t *signInAttempt) Fail() bool {
+	return t.settle(func(rl *RateLimiter) {
+		now := time.Now()
+		t.entry.expire(now, rl.windowPeriod, rl.blockPeriod)
+
+		if t.entry.failures == 0 {
+			t.entry.firstSeen = now
 		}
 
-		return false
-	}
+		t.entry.failures++
 
-	// If blocked, check if block period has expired
-	if !entry.blockedAt.IsZero() {
-		if now.Sub(entry.blockedAt) > rl.blockPeriod {
-			// Block expired, reset
-			entry.count = 1
-			entry.firstSeen = now
-			entry.blockedAt = time.Time{}
-
-			return false
+		if t.entry.failures >= rl.maxAttempts && t.entry.blockedAt.IsZero() {
+			t.entry.blockedAt = now
+			log.Warn().
+				Str("ip", t.ip).
+				Int("attempts", t.entry.failures).
+				Msg("IP blocked due to too many failed login attempts")
 		}
-		// Still blocked
+	})
+}
 
-		return true
+// Succeed takes the attempt back and forgets the failures of the address.
+func (t *signInAttempt) Succeed() {
+	t.settle(func(*RateLimiter) {
+		t.entry.failures, t.entry.firstSeen, t.entry.blockedAt = 0, time.Time{}, time.Time{}
+	})
+}
+
+// Release takes back an attempt whose check said nothing about the account.
+func (t *signInAttempt) Release() {
+	t.settle(func(*RateLimiter) {
+		// Taking the attempt back is all there is to do.
+	})
+}
+
+// settle ends the attempt with record, once, and reports whether the address
+// is blocked.
+func (t *signInAttempt) settle(record func(*RateLimiter)) bool {
+	rl := t.limiter
+
+	rl.mu.Lock()
+	defer rl.mu.Unlock()
+
+	if !t.settled {
+		t.settled = true
+		t.entry.pending--
+		record(rl)
+
+		if t.entry.failures == 0 && t.entry.pending == 0 {
+			delete(rl.attempts, t.ip)
+		}
 	}
 
-	// Check if window has expired
-	if now.Sub(entry.firstSeen) > rl.windowPeriod {
-		// Window expired, reset counter
-		entry.count = 1
-		entry.firstSeen = now
-
-		return false
-	}
-
-	// Increment counter
-	entry.count++
-
-	// Check if should be blocked
-	if entry.count >= rl.maxAttempts {
-		entry.blockedAt = now
-		log.Warn().
-			Str("ip", ip).
-			Int("attempts", entry.count).
-			Msg("IP blocked due to too many failed login attempts")
-
-		return true
-	}
-
-	return false
+	return !t.entry.blockedAt.IsZero()
 }
 
 // IsBlocked checks if an IP is currently blocked.
@@ -161,14 +211,6 @@ func (rl *RateLimiter) IsBlocked(ip string) bool {
 	return true
 }
 
-// ResetAttempts clears attempts for an IP (call on successful login).
-func (rl *RateLimiter) ResetAttempts(ip string) {
-	rl.mu.Lock()
-	defer rl.mu.Unlock()
-
-	delete(rl.attempts, ip)
-}
-
 // startCleanup runs periodic cleanup of expired entries.
 func (rl *RateLimiter) startCleanup() {
 	ticker := time.NewTicker(rl.cleanupEvery)
@@ -191,15 +233,9 @@ func (rl *RateLimiter) cleanup() {
 
 	now := time.Now()
 	for ip, entry := range rl.attempts {
-		// Remove if block has expired
-		if !entry.blockedAt.IsZero() && now.Sub(entry.blockedAt) > rl.blockPeriod {
-			delete(rl.attempts, ip)
+		entry.expire(now, rl.windowPeriod, rl.blockPeriod)
 
-			continue
-		}
-
-		// Remove if window has expired and not blocked
-		if entry.blockedAt.IsZero() && now.Sub(entry.firstSeen) > rl.windowPeriod {
+		if entry.failures == 0 && entry.pending == 0 {
 			delete(rl.attempts, ip)
 		}
 	}
@@ -234,6 +270,7 @@ func (rl *RateLimiter) Middleware() fiber.Handler {
 }
 
 // GetRemainingAttempts returns the number of remaining attempts for an IP.
+// Attempts that still run count as used.
 func (rl *RateLimiter) GetRemainingAttempts(ip string) int {
 	rl.mu.RLock()
 	defer rl.mu.RUnlock()
@@ -247,10 +284,5 @@ func (rl *RateLimiter) GetRemainingAttempts(ip string) int {
 		return 0
 	}
 
-	remaining := rl.maxAttempts - entry.count
-	if remaining < 0 {
-		return 0
-	}
-
-	return remaining
+	return max(rl.maxAttempts-entry.failures-entry.pending, 0)
 }
