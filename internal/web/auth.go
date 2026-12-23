@@ -73,7 +73,7 @@ func (a *App) loginHandler(c fiber.Ctx) error {
 	}
 
 	if username != "" && password != "" {
-		attempt := a.rateLimiter.Reserve(c.IP())
+		attempt := a.rateLimiter.Reserve(c.IP(), username)
 		if attempt == nil {
 			return refuseTooManyAttempts(c, username)
 		}

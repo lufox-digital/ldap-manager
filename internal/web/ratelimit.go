@@ -24,10 +24,22 @@ type RateLimiter struct {
 
 // rateLimitEntry holds the attempts of one address.
 type rateLimitEntry struct {
-	failures  int       // failed attempts since firstSeen
+	// failures holds the failed attempts since firstSeen per user name, in
+	// lower case. The limit of attempts limits the number of names, too.
+	failures  map[string]int
 	pending   int       // attempts whose password check still runs
 	firstSeen time.Time // the first of the failures
 	blockedAt time.Time
+}
+
+// failed is the number of failed attempts of all user names.
+func (e *rateLimitEntry) failed() int {
+	total := 0
+	for _, failures := range e.failures {
+		total += failures
+	}
+
+	return total
 }
 
 // signInAttempt is one attempt that Reserve admitted. It counts against the
@@ -35,6 +47,7 @@ type rateLimitEntry struct {
 type signInAttempt struct {
 	limiter *RateLimiter
 	ip      string
+	name    string
 	entry   *rateLimitEntry
 	settled bool
 }
@@ -87,11 +100,11 @@ func NewRateLimiter(config RateLimiterConfig) *RateLimiter {
 	return rl
 }
 
-// Reserve admits an attempt to sign in from ip, or returns nil when the address
+// Reserve admits an attempt to sign in as username from ip, or returns nil when the address
 // is blocked or has as many attempts, failed or still running, as the limit
 // allows. The attempt counts from here on, so that attempts at the same moment
 // cannot exceed the limit together. The caller settles it.
-func (rl *RateLimiter) Reserve(ip string) *signInAttempt {
+func (rl *RateLimiter) Reserve(ip, username string) *signInAttempt {
 	rl.mu.Lock()
 	defer rl.mu.Unlock()
 
@@ -102,30 +115,38 @@ func (rl *RateLimiter) Reserve(ip string) *signInAttempt {
 		// The map keeps its own copy: c.IP() can lie in the memory of the
 		// request, which the next request overwrites.
 		ip = strings.Clone(ip)
-		entry = &rateLimitEntry{}
+		entry = &rateLimitEntry{failures: map[string]int{}}
 		rl.attempts[ip] = entry
 	}
 
 	entry.expire(now, rl.windowPeriod, rl.blockPeriod)
 
-	if !entry.blockedAt.IsZero() || entry.failures+entry.pending >= rl.maxAttempts {
+	if !entry.blockedAt.IsZero() || entry.failed()+entry.pending >= rl.maxAttempts {
 		return nil
 	}
 
 	entry.pending++
 
-	return &signInAttempt{limiter: rl, ip: strings.Clone(ip), entry: entry}
+	return &signInAttempt{
+		limiter: rl, ip: strings.Clone(ip), name: strings.Clone(strings.ToLower(username)), entry: entry,
+	}
+}
+
+// idle reports whether the entry holds nothing.
+func (e *rateLimitEntry) idle() bool {
+	return len(e.failures) == 0 && e.pending == 0
 }
 
 // expire forgets the failures whose window or block is over.
 func (e *rateLimitEntry) expire(now time.Time, window, block time.Duration) {
-	over := e.failures > 0 && now.Sub(e.firstSeen) > window
+	over := len(e.failures) > 0 && now.Sub(e.firstSeen) > window
 	if !e.blockedAt.IsZero() {
 		over = now.Sub(e.blockedAt) > block
 	}
 
 	if over {
-		e.failures, e.firstSeen, e.blockedAt = 0, time.Time{}, time.Time{}
+		clear(e.failures)
+		e.firstSeen, e.blockedAt = time.Time{}, time.Time{}
 	}
 }
 
@@ -136,27 +157,27 @@ func (t *signInAttempt) Fail() bool {
 		now := time.Now()
 		t.entry.expire(now, rl.windowPeriod, rl.blockPeriod)
 
-		if t.entry.failures == 0 {
+		if len(t.entry.failures) == 0 {
 			t.entry.firstSeen = now
 		}
 
-		t.entry.failures++
+		t.entry.failures[t.name]++
 
-		if t.entry.failures >= rl.maxAttempts && t.entry.blockedAt.IsZero() {
+		if failed := t.entry.failed(); failed >= rl.maxAttempts && t.entry.blockedAt.IsZero() {
 			t.entry.blockedAt = now
 			log.Warn().
 				Str("ip", t.ip).
-				Int("attempts", t.entry.failures).
+				Int("attempts", failed).
 				Msg("IP blocked due to too many failed login attempts")
 		}
 	})
 }
 
-// Succeed takes the attempt back and forgets the failures of the address.
+// Succeed takes the attempt back and forgets the failures of its own user name.
+// Those of other names stay: a user who signs in proves nothing about the
+// attempts on other accounts.
 func (t *signInAttempt) Succeed() {
-	t.settle(func(*RateLimiter) {
-		t.entry.failures, t.entry.firstSeen, t.entry.blockedAt = 0, time.Time{}, time.Time{}
-	})
+	t.settle(func(*RateLimiter) { delete(t.entry.failures, t.name) })
 }
 
 // Release takes back an attempt whose check said nothing about the account.
@@ -179,7 +200,7 @@ func (t *signInAttempt) settle(record func(*RateLimiter)) bool {
 		t.entry.pending--
 		record(rl)
 
-		if t.entry.failures == 0 && t.entry.pending == 0 {
+		if t.entry.idle() {
 			delete(rl.attempts, t.ip)
 		}
 	}
@@ -235,7 +256,7 @@ func (rl *RateLimiter) cleanup() {
 	for ip, entry := range rl.attempts {
 		entry.expire(now, rl.windowPeriod, rl.blockPeriod)
 
-		if entry.failures == 0 && entry.pending == 0 {
+		if entry.idle() {
 			delete(rl.attempts, ip)
 		}
 	}
@@ -284,5 +305,5 @@ func (rl *RateLimiter) GetRemainingAttempts(ip string) int {
 		return 0
 	}
 
-	return max(rl.maxAttempts-entry.failures-entry.pending, 0)
+	return max(rl.maxAttempts-entry.failed()-entry.pending, 0)
 }

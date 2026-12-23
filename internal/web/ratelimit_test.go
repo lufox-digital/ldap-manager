@@ -10,17 +10,17 @@ import (
 	"github.com/gofiber/fiber/v3"
 )
 
-// recordFailure is one failed attempt from ip. It reports whether the address
+// recordFailure is one failed attempt as alice from ip. It reports whether the address
 // is blocked.
 func recordFailure(rl *RateLimiter, ip string) bool {
-	attempt := rl.Reserve(ip)
+	attempt := rl.Reserve(ip, "alice")
 
 	return attempt == nil || attempt.Fail()
 }
 
-// recordSuccess is one successful attempt from ip.
+// recordSuccess is one successful attempt as alice from ip.
 func recordSuccess(rl *RateLimiter, ip string) {
-	if attempt := rl.Reserve(ip); attempt != nil {
+	if attempt := rl.Reserve(ip, "alice"); attempt != nil {
 		attempt.Succeed()
 	}
 }
