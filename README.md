@@ -146,7 +146,7 @@ the full list.
 | `DISABLE_EXPORT`         | `--disable-export`     | `false`                             | Turn off the export of the list pages                      |
 | `EXPORT_MAX_ENTRIES`     | `--export-max-entries` | `0`                                 | Refuse an export of more entries (`0`: no cap)             |
 | `LDAP_READONLY_PASSWORD` | `--readonly-password`  |                                     | Service account password                                   |
-| `LDAP_ADMIN_GROUP`       | `--admin-group`        |                                     | Group DN whose members may view the password-expiry roster |
+| `LDAP_ADMIN_GROUP`       | `--admin-group`        |                                     | Group DN of the administrators; needs the service account  |
 | `LDAP_UNLOCK_GROUP`      | `--unlock-group`       |                                     | Group DN whose members may unlock locked accounts          |
 | `LDAP_ALLOWED_USERS`     | `--allowed-users`      |                                     | Usernames that may sign in, comma-separated                |
 | `LDAP_ALLOWED_GROUPS`    | `--allowed-groups`     |                                     | Group DNs whose members may sign in, separated by `;`      |
@@ -185,9 +185,10 @@ readonly user is configured, the background cache is disabled and those three fu
 ### Password-expiry roster
 
 `/password-expiry` lists accounts whose LDAP password is expiring, resolved live via
-[simple-ldap-go](https://github.com/lufox-digital/simple-ldap-go)'s expiry API. It is **admin-only**, and the admin
-check needs the service account. The roster reads with the admin's own credentials, so it lists only accounts that the
-admin may read.
+[simple-ldap-go](https://github.com/lufox-digital/simple-ldap-go)'s expiry API. It is **admin-only**. The admin
+check reads the service account's cache, so without a service account (`LDAP_READONLY_USER` and
+`LDAP_READONLY_PASSWORD`) nobody is an admin, whatever `LDAP_ADMIN_GROUP` says, and the roster is closed to everyone.
+The roster itself reads with the admin's own credentials, so it lists only accounts that the admin may read.
 
 An admin is a member of `LDAP_ADMIN_GROUP` **or** an account carrying Active Directory's `adminCount=1`. Note that
 `adminCount` is *sticky*: Active Directory sets it when an account joins a protected group and never clears it on

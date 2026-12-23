@@ -77,8 +77,11 @@ Three checks of the application come before the directory:
   reads as removable is sent on. An account that does not read as locked, or whose lock state cannot be read, is not
   sent (`refused_not_locked`, `refused_state_not_readable`).
 - Privileged accounts: an account with `adminCount=1`, or that is a member of `LDAP_ADMIN_GROUP`, may be unlocked only
-  by an administrator (the same admin test as the password expiry overview). The application judges this from what the
-  acting user's own sign-in reads of the target, never from the service account's cache. Membership counts when
+  by an administrator (the same admin test as the password expiry overview). The test whether the acting user is an
+  administrator needs the service account (`LDAP_READONLY_USER` and `LDAP_READONLY_PASSWORD`): without one, nobody is
+  an administrator, whatever `LDAP_ADMIN_GROUP` says, and nobody can unlock an account that reads as privileged here.
+  The application judges whether the target is privileged from what the acting user's own sign-in reads of it, never
+  from the service account's cache. Membership counts when
   the target's `memberOf` names the admin group, or the admin group entry lists the target in `member` or
   `uniqueMember`; nested groups are not followed. On Active Directory, membership only through the primary group
   (`primaryGroupID`) appears in neither `memberOf` nor the member list, so such an account counts as not privileged: do

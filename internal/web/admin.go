@@ -19,7 +19,8 @@ import (
 //
 // It reads the viewer from the background cache. When no service account is
 // configured the cache is nil and there is no way to resolve membership, so
-// the answer is false — the roster needs the service account anyway.
+// the answer is false for everyone: the password-expiry roster is closed and
+// an account that reads as privileged cannot be unlocked.
 func (a *App) isAdmin(userDN string) bool {
 	if a.ldapCache == nil {
 		return false

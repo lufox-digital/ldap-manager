@@ -33,7 +33,8 @@ LDAP Manager supports two operating modes based on whether a service account is 
 
 - Background cache refreshes LDAP data every 30 seconds
 - Health checks verify LDAP connectivity
-- Service account used for initial user lookup during authentication and for the admin check
+- Service account used for initial user lookup during authentication and for the admin check, which decides who may open
+  the password expiry overview and who may unlock a privileged account
 - Pages still read the directory with the logged-in user's own credentials, so users see only what the directory lets
   them read
 
@@ -42,6 +43,8 @@ LDAP Manager supports two operating modes based on whether a service account is 
 - Each request uses the logged-in user's own LDAP credentials
 - No background cache (each user's directory read is reused for 30 seconds)
 - Health checks report simplified status
+- Nobody is an administrator, whatever `LDAP_ADMIN_GROUP` says, because the admin check needs the service account: the
+  password expiry overview is closed, and an account that the application recognises as privileged cannot be unlocked
 - Requires Active Directory with UPN-based authentication (`user@domain`)
 - Users must have sufficient LDAP permissions to read directory data
 

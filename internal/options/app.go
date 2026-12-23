@@ -32,7 +32,8 @@ type Opts struct {
 	// AdminGroupDN gates the password-expiry roster. A viewer is treated as an
 	// admin when they are a member of this group OR carry AD's adminCount=1.
 	// Empty means only adminCount counts, which is AD-only — set this to grant
-	// admin on OpenLDAP, where adminCount does not exist.
+	// admin on OpenLDAP, where adminCount does not exist. The check reads the
+	// service account's cache: without ReadonlyUser nobody is an admin.
 	AdminGroupDN string
 
 	// UnlockGroupDN narrows who may unlock a locked account to the members of
@@ -483,7 +484,8 @@ func Parse() (*Opts, error) {
 		fAdminGroup = flag.String("admin-group", envStringOrDefault("LDAP_ADMIN_GROUP", ""),
 			"DN of the group whose members may view the password-expiry roster. "+
 				"Members of this group, or accounts with AD adminCount=1, are admins. "+
-				"Required to grant access on OpenLDAP, which has no adminCount.")
+				"Required to grant access on OpenLDAP, which has no adminCount. "+
+				"The check needs the service account (--readonly-user): without one, nobody is an admin.")
 
 		fUnlockGroup = flag.String("unlock-group", envStringOrDefault("LDAP_UNLOCK_GROUP", ""),
 			"DN of the group whose members may unlock locked accounts. Empty means the directory alone "+
