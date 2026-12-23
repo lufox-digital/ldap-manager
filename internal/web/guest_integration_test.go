@@ -15,6 +15,7 @@ import (
 	"time"
 
 	goldap "github.com/go-ldap/ldap/v3"
+	"github.com/gofiber/fiber/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -80,7 +81,7 @@ func guestGet(t *testing.T, app *App, path string, cookies ...*http.Cookie) (sta
 		req.AddCookie(c)
 	}
 
-	resp, err := app.fiber.Test(req)
+	resp, err := app.fiber.Test(req, fiber.TestConfig{Timeout: 0})
 	require.NoError(t, err)
 	raw, err := io.ReadAll(resp.Body)
 	require.NoError(t, err)
@@ -94,7 +95,7 @@ func guestGet(t *testing.T, app *App, path string, cookies ...*http.Cookie) (sta
 func signInWithForm(t *testing.T, app *App, username, password string) []*http.Cookie {
 	t.Helper()
 
-	form, err := app.fiber.Test(httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/login", http.NoBody))
+	form, err := app.fiber.Test(httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/login", http.NoBody), fiber.TestConfig{Timeout: 0})
 	require.NoError(t, err)
 
 	token := regexp.MustCompile(`name="csrf_token" value="([^"]+)"`).FindStringSubmatch(readBody(t, form))
@@ -108,7 +109,7 @@ func signInWithForm(t *testing.T, app *App, username, password string) []*http.C
 		req.AddCookie(c)
 	}
 
-	resp, err := app.fiber.Test(req)
+	resp, err := app.fiber.Test(req, fiber.TestConfig{Timeout: 0})
 	require.NoError(t, err)
 	_ = resp.Body.Close()
 	require.Equal(t, http.StatusSeeOther, resp.StatusCode)

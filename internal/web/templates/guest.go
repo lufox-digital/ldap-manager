@@ -4,10 +4,10 @@ import "context"
 
 type guestBrowsingKey struct{}
 
-// WithGuestBrowsing marks that visitors may browse without a sign-in; the
+// WithGuestBrowsing says whether visitors may browse without a sign-in; the
 // sign-in page then offers it.
-func WithGuestBrowsing(ctx context.Context) context.Context {
-	return context.WithValue(ctx, guestBrowsingKey{}, true)
+func WithGuestBrowsing(ctx context.Context, on bool) context.Context {
+	return context.WithValue(ctx, guestBrowsingKey{}, on)
 }
 
 func guestBrowsing(ctx context.Context) bool {
