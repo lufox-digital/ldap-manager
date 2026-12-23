@@ -88,7 +88,7 @@ func parseAnonymousBrowsing(
 		}
 	}
 
-	baseDN = strings.TrimSpace(baseDN)
+	baseDN = trimDN(baseDN)
 	if !atOrBelow(baseDN, directoryBase) {
 		return AnonymousBrowsing{}, ValidationError{
 			Field:   anonymousBaseDNFlag,

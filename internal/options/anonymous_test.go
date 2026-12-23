@@ -111,3 +111,16 @@ func TestParse_AnonymousBrowsing(t *testing.T) {
 		assert.True(t, opts.Anonymous.Enabled)
 	})
 }
+
+func TestParseAnonymousBrowsingKeepsAnEscapedTrailingSpace(t *testing.T) {
+	const base = `o=Example\ `
+
+	scope, err := parseAnonymousBrowsing(true, " "+base+" ", "cn", base, false, false)
+	if err != nil {
+		t.Fatalf("the base DN with an escaped trailing space is refused: %v", err)
+	}
+
+	if scope.BaseDN != base {
+		t.Errorf("BaseDN = %q, want %q", scope.BaseDN, base)
+	}
+}
