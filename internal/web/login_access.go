@@ -212,6 +212,11 @@ func (l *loginAccess) admits(ctx context.Context, client loginDirectory, dn, use
 		return fmt.Errorf("login restriction: %w", err)
 	}
 
+	if l.listsUser(username) {
+		return fmt.Errorf("%w: %q is listed, but the lookup found no user with that name who is the entry %q",
+			errLoginNotPermitted, username, dn)
+	}
+
 	return errLoginNotPermitted
 }
 

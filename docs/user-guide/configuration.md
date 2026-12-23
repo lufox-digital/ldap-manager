@@ -81,9 +81,10 @@ anyone by itself.
   Directory user.
 - **Quoting:** put the group list in single quotes in a shell and in a `.env` file that LDAP Manager or Docker Compose
   reads. A shell ends the value at an unquoted `;`, and LDAP Manager removes the backslash of an escape inside double
-  quotes. `docker run --env-file` keeps quotes as part of the value, so leave them out there; a value or an entry that
-  starts with a quote stops the start. A semicolon that belongs to a DN is written `\;` or `\3B`. A username that
-  contains a comma, a semicolon or an equals sign cannot be listed; admit that user through a group.
+  quotes. `docker run --env-file` keeps quotes as part of the value, so leave them out there: a username or a list
+  of them in quotes and a group DN that starts with a quote stop the start. A semicolon that belongs to a DN is
+  written `\;` or `\3B`. A username that contains a comma, a semicolon or an equals sign cannot be listed; admit that
+  user through a group.
 - **Fail closed:** a value that is set but names nobody, or a group that is no DN, stops the start. When the directory
   cannot answer whether a user is admitted, the user is refused: it is unreachable, it rejects the service account, or a
   configured group does not exist. In the last case another configured name or group can still admit the user. The log

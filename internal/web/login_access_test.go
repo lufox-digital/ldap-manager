@@ -177,6 +177,16 @@ func TestLoginAccess_Admits(t *testing.T) {
 	}
 }
 
+// The log names the cause when a listed name does not admit the account.
+func TestLoginAccess_RefusalOfAListedNameSaysWhy(t *testing.T) {
+	t.Parallel()
+
+	err := newLoginAccess([]string{"admin"}, nil).
+		admits(t.Context(), &fakeLoginDirectory{}, "cn=admin,"+accessBaseDN, "admin")
+	require.ErrorIs(t, err, errLoginNotPermitted)
+	require.ErrorContains(t, err, "is listed, but the lookup found no user")
+}
+
 func TestNewLoginAccess_NilOnlyWithoutAnyRestriction(t *testing.T) {
 	t.Parallel()
 
