@@ -496,13 +496,8 @@ server {
         proxy_buffers 8 4k;
     }
 
-    # Static assets with long caching
-    location /static/ {
-        proxy_pass http://ldap_manager;
-        proxy_cache_valid 200 1d;
-        expires 1d;
-        add_header Cache-Control "public, immutable";
-    }
+    # Static assets need no rule of their own: the application sends the
+    # caching headers, long ones only for addresses with a content hash.
 }
 ```
 
@@ -536,12 +531,8 @@ server {
     ProxyPass / http://127.0.0.1:3000/
     ProxyPassReverse / http://127.0.0.1:3000/
 
-    # Static asset caching
-    <LocationMatch "/static/">
-        ExpiresActive On
-        ExpiresDefault "access plus 1 day"
-        Header append Cache-Control "public, immutable"
-    </LocationMatch>
+    # Static assets need no rule of their own: the application sends the
+    # caching headers, long ones only for addresses with a content hash.
 
     # Logging
     CustomLog /var/log/apache2/ldap-manager_access.log combined

@@ -19,7 +19,6 @@ import (
 	"github.com/gofiber/fiber/v3/middleware/helmet"
 	"github.com/gofiber/fiber/v3/middleware/requestid"
 	"github.com/gofiber/fiber/v3/middleware/session"
-	fiberstatic "github.com/gofiber/fiber/v3/middleware/static"
 	"github.com/gofiber/storage/bbolt/v2"
 	"github.com/gofiber/storage/memory/v2"
 	ldap "github.com/netresearch/simple-ldap-go"
@@ -28,7 +27,6 @@ import (
 
 	"github.com/netresearch/ldap-manager/internal/ldap_cache"
 	"github.com/netresearch/ldap-manager/internal/options"
-	"github.com/netresearch/ldap-manager/internal/web/static"
 	"github.com/netresearch/ldap-manager/internal/web/templates"
 )
 
@@ -467,11 +465,7 @@ func setupMiddleware(f *fiber.App) {
 		Level: compress.LevelBestSpeed,
 	}))
 
-	f.Use("/static", fiberstatic.New("", fiberstatic.Config{
-		FS:            static.Static,
-		MaxAge:        24 * 60 * 60,
-		CacheDuration: 10 * time.Second,
-	}))
+	setupStaticAssets(f)
 }
 
 // csrfCookieName is the cookie the CSRF middleware sets and reads back.

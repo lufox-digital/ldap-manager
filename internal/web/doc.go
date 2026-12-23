@@ -104,7 +104,7 @@
 //  1. LDAP Cache: 30-second TTL with background refresh
 //  2. Template Cache: Until invalidated by POST operations
 //  3. Connection Pool: Reused LDAP connections
-//  4. Static Assets: Browser caching with max-age headers
+//  4. Static Assets: Browser caching; the URL carries a content hash (static.URL)
 //
 // Cache invalidation rules:
 //
@@ -192,7 +192,7 @@
 //   - LDAP caching: Reduces directory queries (30s TTL)
 //   - Template caching: Avoids re-rendering GET requests
 //   - Response compression: Reduces bandwidth usage
-//   - Static asset caching: Browser-side caching (24h max-age)
+//   - Static asset caching: Browser-side caching for a year, with a content hash in the URL
 //
 // Typical performance characteristics:
 //

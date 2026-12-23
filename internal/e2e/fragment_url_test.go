@@ -12,6 +12,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/netresearch/ldap-manager/internal/web/static"
 )
 
 // TestFragmentURL_DirectNavRendersFullPage is a regression guard for a class
@@ -129,7 +131,7 @@ func TestFragmentURL_DirectNavRendersFullPage(t *testing.T) {
 			assert.Contains(t, html, "<html", "response should be a full page (missing <html)")
 			assert.Contains(t, html, "<body", "response should be a full page (missing <body)")
 			assert.Contains(t, html, "topnav", "response should contain the topnav")
-			assert.Contains(t, html, "/static/app.css",
+			assert.Contains(t, html, static.URL("app.css"),
 				"response should link the stylesheet (proof of full <head>)")
 
 			// Drawer contents must also be rendered — the whole point of the

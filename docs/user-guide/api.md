@@ -335,11 +335,15 @@ curl -i -b "session=abc123..." "http://localhost:3000/computers/$COMPUTER_DN"
 
 ### Static Content Endpoint
 
-#### `GET /static/*`
+#### `GET /static/v/<hash>/*` and `GET /static/*`
 
-Serve static assets including CSS, JavaScript, images, and icons.
+Serve static assets including CSS, JavaScript, images, and icons. The pages use the first form. The hash is computed
+from the content of all embedded files, so a release with other files has other addresses and a browser loads them at
+once.
 
-**Caching:** 24-hour max-age header
+**Caching:** `public, max-age=31536000, immutable` when the hash is the one of the running version. Without a hash, or
+with the hash of another version, the current file is served with `no-cache` and an `ETag`: the browser asks before each
+use and gets 304 while the files are unchanged.
 **Compression:** Enabled with best speed level
 **Content Types:** Automatic detection based on file extension
 

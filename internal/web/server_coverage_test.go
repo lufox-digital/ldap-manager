@@ -252,8 +252,7 @@ func TestCreateFiberApp_HasExpectedConfig(t *testing.T) {
 }
 
 // TestApp_StaticAssetsServed pins the v3 static-middleware mount: the
-// embedded assets must resolve under /static with the long-lived cache
-// header the middleware is configured with.
+// embedded assets must resolve under /static.
 func TestApp_StaticAssetsServed(t *testing.T) {
 	app, _ := newAppForCoverage(t)
 
@@ -266,9 +265,6 @@ func TestApp_StaticAssetsServed(t *testing.T) {
 
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("GET /static/app.css: got status %d, want 200", resp.StatusCode)
-	}
-	if cc := resp.Header.Get("Cache-Control"); cc != "public, max-age=86400" {
-		t.Errorf("Cache-Control = %q, want %q", cc, "public, max-age=86400")
 	}
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {

@@ -1,5 +1,7 @@
 package templates
 
+import "github.com/netresearch/ldap-manager/internal/web/static"
+
 // LoginV2 is the new login page on the Pico + app.css stack.
 // Uses visible labels (WCAG 2.2 AAA) and the hybrid theme. Theme and
 // density toggles delegate to /static/js/v2-toggles.js (CSP-safe — no
@@ -10,8 +12,8 @@ package templates
 templ LoginV2(flashes []Flash, version, csrfToken, username string) {
 	@baseV2PageScroll("Login") {
 		if !isLufox(ctx) {
-			<link rel="stylesheet" href="/static/companion/avatar.css"/>
-			<script type="module" src="/static/companion/wizard-login.js"></script>
+			<link rel="stylesheet" href={ static.URL("companion/avatar.css") }/>
+			<script type="module" src={ static.URL("companion/wizard-login.js") }></script>
 		}
 		<div class="top-right-actions">
 			@themeToggleV2()
@@ -28,7 +30,7 @@ templ LoginV2(flashes []Flash, version, csrfToken, username string) {
 					</div>
 				} else {
 					<login-companion character="wizard" action="special" label="Ask the wizard to guard the entrance. Arrow keys change its gaze.">
-						<img class="login-card__logo" src="/static/logo.webp" alt=""/>
+						<img class="login-card__logo" src={ static.URL("logo.webp") } alt=""/>
 					</login-companion>
 				}
 				<h1 class="login-card__title">LDAP Manager</h1>

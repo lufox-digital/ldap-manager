@@ -1,12 +1,14 @@
 package templates
 
+import "github.com/netresearch/ldap-manager/internal/web/static"
+
 // lufoxLogo is the top-bar and login logo of the Lufox preset: the dark
 // logo on light surfaces and the light one on dark surfaces, swapped by
 // brand.css with the theme. The images are decorative (alt=""); the link
 // or heading around them keeps its visible text, so its name is unchanged.
 templ lufoxLogo(class string) {
-	<img class={ class, "brand-logo", "brand-logo--light" } src="/static/brand/lufox/lufox_horizontal_schwarz-blau.svg" alt="" width="1340" height="335"/>
-	<img class={ class, "brand-logo", "brand-logo--dark" } src="/static/brand/lufox/lufox_horizontal_blau-weiss.svg" alt="" width="1340" height="335"/>
+	<img class={ class, "brand-logo", "brand-logo--light" } src={ static.URL("brand/lufox/lufox_horizontal_schwarz-blau.svg") } alt="" width="1340" height="335"/>
+	<img class={ class, "brand-logo", "brand-logo--dark" } src={ static.URL("brand/lufox/lufox_horizontal_blau-weiss.svg") } alt="" width="1340" height="335"/>
 }
 
 // lufoxFooter closes every page of the Lufox preset with the company name
