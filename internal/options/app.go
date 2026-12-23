@@ -527,7 +527,9 @@ func Parse() (*Opts, error) {
 				"Name the TLS terminator in front of the app; a proxy outside this list leaves the app "+
 				"reading its own scheme as plain HTTP, which fails CSRF origin checks. The list also "+
 				"decides which address of X-Forwarded-For the login rate limiter counts: the last one that is "+
-				"not in the list. Name every proxy in front of the app and no client.")
+				"not in the list. Name every proxy in front of the app and no client: a client in the list "+
+				"chooses the address it is counted under. The default range 172.16.0.0/12 holds Docker networks "+
+				"and their gateways; name the address of the proxy if clients come from there.")
 
 		// TLS configuration
 		fTLSSkipVerify = flag.Bool("tls-skip-verify", tlsSkipVerify,

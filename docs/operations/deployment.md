@@ -632,7 +632,7 @@ networks:
 ```nginx
 # nginx-lb.conf
 upstream ldap_cluster {
-    least_conn;
+    ip_hash;  # Sticky sessions for memory-based sessions; use least_conn with persistent sessions
     server ldap-manager-1:3000 max_fails=3 fail_timeout=30s;
     server ldap-manager-2:3000 max_fails=3 fail_timeout=30s;
 }
@@ -642,10 +642,9 @@ server {
 
     location / {
         proxy_pass http://ldap_cluster;
+        proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
-        # Sticky sessions for memory-based sessions
-        ip_hash;  # Remove if using persistent sessions
 
         # Health checks
         proxy_next_upstream error timeout invalid_header http_500 http_502 http_503;

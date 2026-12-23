@@ -130,14 +130,24 @@ Three settings have to agree, or logins fail with a CSRF error:
   - name every proxy between the clients and the app. The address of a proxy that
     is missing in the list counts for everybody behind it, so a few wrong
     passwords block them all.
-  - let no client address match the list. The default contains `172.16.0.0/12`,
-    which some networks use for their clients; name the address of the proxy
-    instead.
+  - let no client address match the list, or the client chooses the address it is
+    counted under. The default contains `172.16.0.0/12`, which some networks use
+    for their clients. Docker networks lie in it as well: a proxy in a container
+    on an IPv4-only network sees IPv6 clients and clients on the host with the
+    address of the network's gateway. In both cases set `TRUSTED_PROXIES` to the
+    fixed address of the proxy, such as `172.20.0.10`, instead of a range.
   - let each proxy write `X-Forwarded-For`, as Traefik does and nginx does with
     `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for`. The app cannot
     tell a header that a proxy passes on unchanged from one that it wrote. An
-    address with a port is not read.
+    address with a port is not read: all clients behind a proxy that writes one
+    share one count, that of the proxy.
   - let clients reach the app through the proxy only.
+
+  Five failed sign-ins from one address within 15 minutes block it for 15
+  minutes. An IPv6 address counts together with its whole `/64`. Attempts whose
+  password check still runs count, too, so an address can have at most five at
+  the same moment. A sign-in clears the failed attempts of its own user name
+  only.
 - **`COOKIE_SECURE=false` belongs to plain-HTTP deployments only.** It stops the
   cookie problem and nothing else: credentials still cross the network in the
   clear. Use it for a local trial, not for a service others log into.
