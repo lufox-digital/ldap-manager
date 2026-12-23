@@ -55,9 +55,23 @@ func (a *App) buildGroupDrawerVM(dir *ldap_cache.Manager, groupDN, viewerDN stri
 		OUPivotHref:     buildGroupOUPivotHref(ouName),
 		UnassignedUsers: unassigned,
 		ChildGroups:     childGroups,
+		Computers:       countComputers(dir, group.Members),
 		AddableChildren: addableChildren,
 		AddableParents:  addableParents,
 	}, true
+}
+
+// countComputers returns how many of the member DNs are computers.
+func countComputers(dir *ldap_cache.Manager, memberDNs []string) int {
+	count := 0
+
+	for _, dn := range memberDNs {
+		if _, ok := dir.Computers.FindByDN(dn); ok {
+			count++
+		}
+	}
+
+	return count
 }
 
 // resolveChildGroups returns the subset of `allGroups` whose DN appears
@@ -143,7 +157,7 @@ func filterAddableParentGroups(allGroups []ldap.Group, self *ldap.Group, current
 	return out
 }
 
-// collectAncestorDNs walks the parent links (ldap_cache.ParentGroupDNs)
+// collectAncestorDNs walks the parent links (ldap_cache.MemberGroupLookup)
 // transitively up to a depth cap to
 // find every group that the target is (directly or indirectly) a member
 // of. Used for cycle detection on add-child.
@@ -153,8 +167,11 @@ func collectAncestorDNs(self *ldap.Group, allGroups []ldap.Group) []string {
 		byDN[allGroups[i].DN()] = &allGroups[i]
 	}
 
+	// One index serves the whole walk: a scan of every member list for each
+	// ancestor would make a deep hierarchy expensive.
+	lookup := ldap_cache.NewMemberGroupLookup(allGroups)
 	visited := map[string]struct{}{self.DN(): {}}
-	queue := ldap_cache.ParentGroupDNs(self, allGroups)
+	queue := lookup.GroupDNs(self.DN(), self.MemberOf)
 
 	for depth := 0; depth < 32 && len(queue) > 0; depth++ {
 		next := make([]string, 0)
@@ -167,7 +184,7 @@ func collectAncestorDNs(self *ldap.Group, allGroups []ldap.Group) []string {
 			visited[dn] = struct{}{}
 
 			if parent, ok := byDN[dn]; ok {
-				next = append(next, ldap_cache.ParentGroupDNs(parent, allGroups)...)
+				next = append(next, lookup.GroupDNs(dn, parent.MemberOf)...)
 			}
 		}
 

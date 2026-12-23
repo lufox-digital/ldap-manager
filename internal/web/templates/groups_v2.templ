@@ -24,7 +24,8 @@ type GroupDrawerVM struct {
 	OUPivotHref     string       // URL-encoded pivot link, e.g. "/groups?ou=ou%3DGroups"
 	CSRFToken       string       // current-session CSRF token used by embedded POST forms
 	UnassignedUsers []ldap.User  // users NOT in this group, for the "add user" datalist
-	ChildGroups     []ldap.Group // groups whose DN appears in this group's `member` attribute
+	ChildGroups     []ldap.Group // groups that are direct members of this group
+	Computers       int          // number of computers that are direct members of this group
 	AddableChildren []ldap.Group // groups eligible to become children (not self, not current children, not ancestors)
 	AddableParents  []ldap.Group // groups eligible to become parents (not self, not current parents, not descendants)
 	FlashError      string       // set by modify handlers when an LDAP op fails; shown inline
@@ -196,7 +197,7 @@ templ groupDrawerContentsCtx(vm GroupDrawerVM, inDrawer bool) {
 			} else {
 				<h1 class="drawer__title">{ vm.Group.CN() }</h1>
 			}
-			<p class="drawer__sub">{ fmt.Sprintf("%d members", len(vm.Group.Members)) }</p>
+			<p class="drawer__sub">{ memberSummary(vm) }</p>
 		</div>
 		@pinStarButton("group", vm.Group.DN(), vm.Pinned, vm.CSRFToken)
 	</header>
@@ -322,13 +323,13 @@ templ groupDrawerContentsCtx(vm GroupDrawerVM, inDrawer bool) {
 	}
 	<section class="drawer__section">
 		<h3 class="drawer__section-title">
-			{ fmt.Sprintf("Members · %d", len(vm.Group.Members)) }
+			{ fmt.Sprintf("Users · %d", len(vm.Group.Members)) }
 		</h3>
 		if directoryWritesAllowed(ctx) {
 			@groupAddUserForm(vm)
 		}
 		if len(vm.Group.Members) == 0 {
-			<p class="drawer__empty-inline">No members.</p>
+			<p class="drawer__empty-inline">No users.</p>
 		} else {
 			<ul class="drawer__tags">
 				for _, u := range limitMembers(vm.Group.Members, 20) {
@@ -417,9 +418,9 @@ templ groupDrawerContentsCtx(vm GroupDrawerVM, inDrawer bool) {
 			}
 			if len(vm.Group.Members) > 0 {
 				<li>
-					<a class="drawer__pivot" href={ membersListHref(asLdapGroup(vm.Group)) } aria-label={ fmt.Sprintf("View all %d members as user list", len(vm.Group.Members)) } title="View all members">
+					<a class="drawer__pivot" href={ membersListHref(asLdapGroup(vm.Group)) } aria-label={ fmt.Sprintf("View all %d users as user list", len(vm.Group.Members)) } title="View all users">
 						<span class="drawer__pivot-icon" aria-hidden="true">@iconList()</span>
-						<span class="drawer__pivot-text">{ fmt.Sprintf("View all %d members as user list", len(vm.Group.Members)) }</span>
+						<span class="drawer__pivot-text">{ fmt.Sprintf("View all %d users as user list", len(vm.Group.Members)) }</span>
 					</a>
 				</li>
 			}
