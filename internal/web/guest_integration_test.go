@@ -209,6 +209,32 @@ func TestIntegration_AnonymousBrowsing(t *testing.T) {
 		assertGuestRoutesOnly(t, app)
 	})
 
+	t.Run("a session changes nothing on the guest pages", func(t *testing.T) {
+		cookies := scopeSessionWith(t, app.sessionStore, scopeReaderDN, scopeReaderPass)
+
+		for _, path := range []string{"/guest", links[0], "/api/guest.json", "/guest?q=secret"} {
+			_, guest, _ := guestGet(t, app, path)
+			status, signedIn, _ := guestGet(t, app, path, cookies...)
+			assert.Equal(t, http.StatusOK, status, path)
+			assert.Equal(t, guest, signedIn, path)
+		}
+	})
+
+	t.Run("a login restriction guards the other routes and not the guest pages", func(t *testing.T) {
+		app.loginAccess = newLoginAccess([]string{"somebody-else"}, nil)
+		defer func() { app.loginAccess = nil }()
+
+		cookies := scopeSessionWith(t, app.sessionStore, scopeReaderDN, scopeReaderPass)
+		status, body, _ := guestGet(t, app, "/guest", cookies...)
+		assert.Equal(t, http.StatusOK, status)
+		assert.Equal(t, list, body)
+		assert.Empty(t, app.loginAccess.sessions, "a guest page asks nothing about the session")
+
+		_, _, location := guestGet(t, app, "/users", cookies...)
+		assert.Equal(t, "/login", location, "the refused user gets the guest pages and nothing else")
+		assertGuestRoutesOnly(t, app)
+	})
+
 	t.Run("the caches stay apart", func(t *testing.T) {
 		_, body, _ := guestGet(t, app, "/users", scopeSessionWith(t, app.sessionStore, scopeReaderDN, scopeReaderPass)...)
 		assert.Contains(t, body, "secret-person", "the guest reading changes nothing for a signed-in user")
