@@ -123,10 +123,21 @@ Three settings have to agree, or logins fail with a CSRF error:
   middleware rejects the browser's `https://` origin with
   `csrf: origin does not match host`.
 
-  Keep the list as narrow as the deployment allows. It also decides whose
-  `X-Forwarded-For` the login rate limiter counts against, so a trusted peer can
-  name its own client IP; a list wide enough to include ordinary clients lets
-  them rotate that header and evade the brute-force limit.
+  The list also decides which address the login rate limiter counts against and
+  the log names: the last address in `X-Forwarded-For` that is not in the list.
+  Without one it is the address of a proxy. For one count per client:
+
+  - name every proxy between the clients and the app. The address of a proxy that
+    is missing in the list counts for everybody behind it, so a few wrong
+    passwords block them all.
+  - let no client address match the list. The default contains `172.16.0.0/12`,
+    which some networks use for their clients; name the address of the proxy
+    instead.
+  - let each proxy write `X-Forwarded-For`, as Traefik does and nginx does with
+    `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for`. The app cannot
+    tell a header that a proxy passes on unchanged from one that it wrote. An
+    address with a port is not read.
+  - let clients reach the app through the proxy only.
 - **`COOKIE_SECURE=false` belongs to plain-HTTP deployments only.** It stops the
   cookie problem and nothing else: credentials still cross the network in the
   clear. Use it for a local trial, not for a service others log into.
