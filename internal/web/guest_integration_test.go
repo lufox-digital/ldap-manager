@@ -48,12 +48,13 @@ func seedGuestDirectory(t *testing.T, env *ldapIntegrationEnv) {
 		require.NoError(t, l.Add(add))
 	}
 
-	// Not in the order of the names, so a list in order was sorted.
+	// Not in the order of the names, so a list in order was sorted. The hyphen
+	// keeps the numbers from matching a part of a random hex id by chance.
 	for _, a := range [][3]string{
-		{"uid=private-uid," + guestStaffDN, "uid-person", "4712"},
-		{"cn=secret-person," + guestStaffDN, "secret-person", "4713"},
-		{"cn=open-person," + guestStaffDN, "open-person", "4711"},
-		{"cn=internal-person,ou=internal," + scopeBaseDN, "internal-person", "4714"},
+		{"uid=private-uid," + guestStaffDN, "uid-person", "4712-0"},
+		{"cn=secret-person," + guestStaffDN, "secret-person", "4713-0"},
+		{"cn=open-person," + guestStaffDN, "open-person", "4711-0"},
+		{"cn=internal-person,ou=internal," + scopeBaseDN, "internal-person", "4714-0"},
 	} {
 		add := goldap.NewAddRequest(a[0], nil)
 		add.Attribute("objectClass", []string{"inetOrgPerson", "organizationalPerson", "person", "top"})
@@ -142,7 +143,7 @@ func TestIntegration_AnonymousBrowsing(t *testing.T) {
 	// What no guest answer may hold: the hidden entry, hidden and not opened
 	// attributes, the entry outside the base, and any DN.
 	banned := []string{
-		"secret-person", "4713", "hidden.test", "not-opened", "surname-", "internal-person", "4714",
+		"secret-person", "4713-0", "hidden.test", "not-opened", "surname-", "internal-person", "4714-0",
 		"private-uid", "ou=staff", "dc=scope", "viewer", "hidden-marker",
 	}
 	clean := func(t *testing.T, body string) {
@@ -157,7 +158,7 @@ func TestIntegration_AnonymousBrowsing(t *testing.T) {
 	require.Equal(t, http.StatusOK, status, list)
 	assert.Contains(t, list, "open-person")
 	assert.Contains(t, list, "uid-person")
-	assert.Contains(t, list, "4711")
+	assert.Contains(t, list, "4711-0")
 	clean(t, list)
 
 	links := regexp.MustCompile(`/guest/entry/[0-9a-f]{32}`).FindAllString(list, -1)
@@ -175,7 +176,7 @@ func TestIntegration_AnonymousBrowsing(t *testing.T) {
 		require.Equal(t, http.StatusOK, status)
 		assert.Contains(t, body, "open-person")
 
-		for _, q := range []string{"secret", "4713", "hidden.test", "not-opened", "private", "internal", "surname"} {
+		for _, q := range []string{"secret", "4713-0", "hidden.test", "not-opened", "private", "internal", "surname"} {
 			_, body, _ := guestGet(t, app, "/api/guest.json?q="+url.QueryEscape(q))
 			assert.JSONEq(t, `{"total":0,"incomplete":false,"entries":[]}`, body, q)
 
@@ -195,14 +196,14 @@ func TestIntegration_AnonymousBrowsing(t *testing.T) {
 		}
 		require.NoError(t, json.Unmarshal([]byte(body), &answer))
 		assert.Equal(t, 2, answer.Total)
-		assert.Equal(t, map[string][]string{"cn": {"open-person"}, "telephoneNumber": {"4711"}}, answer.Entries[0].Attributes)
+		assert.Equal(t, map[string][]string{"cn": {"open-person"}, "telephoneNumber": {"4711-0"}}, answer.Entries[0].Attributes)
 	})
 
 	t.Run("direct addresses", func(t *testing.T) {
 		for _, name := range []string{"cn=secret-person," + guestStaffDN, "cn=open-person," + guestStaffDN, "x"} {
 			status, body, _ := guestGet(t, app, "/guest/entry/"+url.PathEscape(name))
 			assert.Equal(t, http.StatusNotFound, status)
-			assert.NotContains(t, body, "4711")
+			assert.NotContains(t, body, "4711-0")
 		}
 	})
 
