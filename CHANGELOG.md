@@ -9,6 +9,123 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [v1.11.0] - 2026-12-24
+
+### Upgrade notes
+
+- **Behind a reverse proxy, check `TRUSTED_PROXIES` before the upgrade**
+  ([#856](https://github.com/lufox-digital/ldap-manager/pull/856)). The limit of failed sign-ins counts the last address
+  in `X-Forwarded-For` that is not in this list. Name every proxy between the clients and LDAP Manager: clients behind a
+  missing one share one count. Name no client address: the default holds `172.16.0.0/12`, which some networks use for
+  clients. Every proxy has to write `X-Forwarded-For`, without a port. See
+  [Production setup](README.md#production-setup).
+- **`GET /login?username=…&password=…` no longer signs in**
+  ([#856](https://github.com/lufox-digital/ldap-manager/pull/856)). Scripts send the form with its CSRF token, as the
+  [API reference](docs/user-guide/api.md#authentication-api) shows.
+- **Failed sign-ins are limited per user name and per address**
+  ([#856](https://github.com/lufox-digital/ldap-manager/pull/856)). Five failed attempts with one user name from one
+  address block that name there, and 20 with any names block the address, each for 15 minutes. Before, five from one
+  address blocked the address. Attempts whose check still runs count, and all IPv6 clients of one `/64` share one count.
+  The limits have no setting.
+- **Do not run instances of this version beside older ones while you upgrade**
+  ([#850](https://github.com/lufox-digital/ldap-manager/pull/850)). Older instances do not know the new addresses of the
+  static files, so pages can appear without style and scripts. Stop all old instances first. Remove a proxy rule that
+  sets cache headers for `/static/`: it overrides those of the application. See
+  [Upgrading several instances](docs/operations/deployment.md#upgrading-several-instances).
+- **A sign-in answers with status 503 when the directory gives no answer**
+  ([#858](https://github.com/lufox-digital/ldap-manager/pull/858)). Monitoring that expects 200 for every failed
+  sign-in needs a change.
+
+### Security
+
+- **The limit of failed sign-ins holds for each client**
+  ([#856](https://github.com/lufox-digital/ldap-manager/pull/856)). In v1.1.0 to v1.10.0 one client could try more
+  passwords than the limit allows, with and without a proxy, and behind a proxy the log could name a wrong client
+  address.
+- **User name and password are read from the sign-in form only**
+  ([#856](https://github.com/lufox-digital/ldap-manager/pull/856)). Up to v1.10.0 the page also took them from its
+  address. Passwords could end up in logs and in the browser history, and from v1.1.0 on others could use up the
+  attempts of an address, so that nobody could sign in from there for 15 minutes.
+- **The directory browser never shows the values of `ipatokenOTPkey` and `krbMKey`**
+  ([#845](https://github.com/lufox-digital/ldap-manager/pull/845)). In v1.10.0 a user saw them if the directory lets
+  that user read these keys.
+- **The admin check cannot be answered from overwritten memory**
+  ([#854](https://github.com/lufox-digital/ldap-manager/pull/854)). In v1.5.0 to v1.10.0 it could give a wrong answer
+  for up to 30 seconds after a group membership was added in the application, because the cache kept memory that the
+  next request overwrites. In v1.10.0 this also held for the check of `LDAP_UNLOCK_GROUP`.
+- **v1.2.0 to v1.6.0 could accept a wrong password** when the name of the directory server contains certain words, for
+  example `localhost`. v1.7.0 and later are not affected. Upgrade if you use one of these versions.
+
+### Added
+
+- **Sign-in only for chosen users and groups**, with `LDAP_ALLOWED_USERS` and `LDAP_ALLOWED_GROUPS`
+  ([#842](https://github.com/lufox-digital/ldap-manager/pull/842), requested in
+  [#758](https://github.com/lufox-digital/ldap-manager/issues/758) by [@NoJokeFNA](https://github.com/NoJokeFNA)). Both
+  are empty by default, which admits every user of the directory. The restriction is checked at the sign-in and during
+  the session. See [Restricting who may sign in](docs/user-guide/configuration.md#restricting-who-may-sign-in).
+- **Anonymous browsing** of a chosen part of the directory, with `LDAP_ANONYMOUS_BROWSING`, `LDAP_ANONYMOUS_BASE_DN` and
+  `LDAP_ANONYMOUS_ATTRIBUTES` ([#845](https://github.com/lufox-digital/ldap-manager/pull/845), requested in
+  [#774](https://github.com/lufox-digital/ldap-manager/issues/774) by [@NoJokeFNA](https://github.com/NoJokeFNA)). It is
+  off by default and reads with an anonymous bind of its own, never with the service account. Together with a sign-in
+  restriction it needs `LDAP_ANONYMOUS_WITH_LOGIN_RESTRICTION`. See
+  [Anonymous browsing](docs/user-guide/configuration.md#anonymous-browsing).
+- **A limit for the requests to the guest pages of anonymous browsing**: 120 at once from one client address, then one
+  every half second. Above that the answer is 429 with `Retry-After`
+  ([#857](https://github.com/lufox-digital/ldap-manager/pull/857),
+  [#846](https://github.com/lufox-digital/ldap-manager/issues/846)). Behind a proxy, `TRUSTED_PROXIES` has to name every
+  proxy, or all visitors behind a missing one share one limit.
+- **A limit for searches in the directory browser**: each user may run five in quick succession, then one every 5
+  seconds. A search ends when the browser no longer waits for it. When LDAP
+  Manager runs on Windows, it goes on to its time limit
+  ([#849](https://github.com/lufox-digital/ldap-manager/pull/849)).
+
+### Changed
+
+- **Static files have a content hash in their address**, so a browser loads those of a new release at once
+  ([#850](https://github.com/lufox-digital/ldap-manager/pull/850)).
+- **One rule for direct group members on every page**: the member list of the group names the entry, or the `memberOf`
+  of the entry names the group. Lists, counts, filters, exports and the graph agree
+  ([#851](https://github.com/lufox-digital/ldap-manager/pull/851)).
+- **simple-ldap-go v1.22.2 → v1.23.0** ([#858](https://github.com/lufox-digital/ldap-manager/pull/858)).
+
+### Fixed
+
+- **An outage of the directory no longer reads as a wrong password**
+  ([#858](https://github.com/lufox-digital/ldap-manager/pull/858),
+  [#852](https://github.com/lufox-digital/ldap-manager/issues/852)). The sign-in says that it is not available, with
+  status 503, and the attempt counts only if the directory has refused the user name or the password before. The password
+  check ends after 30 seconds, also when the directory goes silent.
+- **Many sign-ins at the same moment no longer wait for each other.** More than about ten could fail, also with the
+  right password ([#858](https://github.com/lufox-digital/ldap-manager/pull/858)).
+- **The user page and the password expiry report show the same expiry on OpenLDAP**
+  ([#858](https://github.com/lufox-digital/ldap-manager/pull/858),
+  [#838](https://github.com/lufox-digital/ldap-manager/issues/838)). A policy that the user may not read is "Unknown"
+  on both; the report showed "Never". The report also says how many accounts have no known expiry.
+- **"Locked" is "Unknown" when the idle limit of an OpenLDAP account cannot be checked**
+  ([#858](https://github.com/lufox-digital/ldap-manager/pull/858),
+  [#836](https://github.com/lufox-digital/ldap-manager/issues/836)). It read "No" when the user may not read the times
+  or the limit.
+- **The server refuses a group membership that makes a group a member of itself**, directly or through other groups
+  ([#843](https://github.com/lufox-digital/ldap-manager/pull/843),
+  [#768](https://github.com/lufox-digital/ldap-manager/issues/768)).
+- **A computer removed from a group loses the group in the lists at once**, and a failed bulk removal says so
+  ([#851](https://github.com/lufox-digital/ldap-manager/pull/851)).
+- **A directory view stays usable when the first entry cannot be read in full**, and a search at the size limit of the
+  server lists what was found until then ([#858](https://github.com/lufox-digital/ldap-manager/pull/858)).
+- **The password expiry page fits narrow screens**
+  ([#858](https://github.com/lufox-digital/ldap-manager/pull/858)).
+
+### Internal
+
+- The documentation says that the admin check needs the service account
+  ([#848](https://github.com/lufox-digital/ldap-manager/pull/848)), describes the LDAP connections as they are
+  ([#847](https://github.com/lufox-digital/ldap-manager/pull/847)) and has no links to missing files
+  ([#855](https://github.com/lufox-digital/ldap-manager/pull/855)).
+- CI checks the cognitive complexity of changed functions
+  ([#844](https://github.com/lufox-digital/ldap-manager/pull/844)).
+
+---
+
 ## [v1.10.0] - 2026-12-22
 
 ### Security
