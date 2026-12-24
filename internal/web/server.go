@@ -111,9 +111,12 @@ type App struct {
 	// searchLimiter limits the directory searches of each user; nil limits
 	// nothing.
 	searchLimiter *requestLimiter
-	stopCacheLog  chan struct{} // Stops periodicCacheLogging goroutine
-	pinnedStore   *PinnedStore  // Per-user pinned-items store (spec §6.5)
-	pinnedDB      *bolt.DB      // Underlying bbolt handle for pinnedStore (nil when in-memory)
+	// guestLimiter limits the requests of each address to the guest pages; nil
+	// limits nothing.
+	guestLimiter *requestLimiter
+	stopCacheLog chan struct{} // Stops periodicCacheLogging goroutine
+	pinnedStore  *PinnedStore  // Per-user pinned-items store (spec §6.5)
+	pinnedDB     *bolt.DB      // Underlying bbolt handle for pinnedStore (nil when in-memory)
 	// savedSearchStore keeps the directory browser's saved searches in the
 	// same bbolt file as the pins. Nil when that file is off.
 	savedSearchStore *SavedSearchStore
@@ -183,7 +186,7 @@ func createSessionStore(opts *options.Opts) *session.Store {
 // The trust list comes from --trusted-proxies / TRUSTED_PROXIES and defaults
 // to loopback plus the Docker bridge range. It governs two things at once:
 // Scheme(), which the CSRF middleware compares against the browser's Origin,
-// and IP(), which the login rate limiter counts against. IP() skips the
+// and IP(), which the login and guest limiters count against. IP() skips the
 // trusted proxies at the end of X-Forwarded-For, so every proxy between the
 // clients and the app belongs in the list, and no client does: a trusted peer
 // can name its own client IP. The default therefore stays narrow and a proxy
@@ -406,6 +409,7 @@ func NewApp(opts *options.Opts) (*App, error) {
 		fiber:           f,
 		rateLimiter:     NewRateLimiter(DefaultRateLimiterConfig()),
 		searchLimiter:   newRequestLimiter(directorySearchBurst, directorySearchInterval),
+		guestLimiter:    newRequestLimiter(guestBurst, guestInterval),
 		stopCacheLog:    make(chan struct{}),
 		pinnedStore:     pinnedStore,
 		pinnedDB:        pinnedDB,
