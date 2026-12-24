@@ -865,9 +865,10 @@ ldapsearch -H ldaps://dc1.example.com:636 -D readonly -w password -b "DC=example
 
 **"The sign-in is not available at the moment":**
 
-- The directory did not answer, or it refused the service account (`LDAP_READONLY_USER`). The log names the cause with
-  the message `sign-in not available`
-- The attempt says nothing about the password of the user and does not count for the login rate limiter
+- The directory did not answer or was busy, or it refused the service account (`LDAP_READONLY_USER`). The log names the
+  cause with the message `sign-in not available`
+- The attempt does not count for the login rate limiter, unless the directory has refused the username or the password
+  before it stopped answering
 - While the service account does not work, no password is checked. This also keeps out accounts without a user entry,
   such as `cn=admin`, which otherwise sign in with a direct bind below the base DN
 - After a change of the service account's password, restart LDAP Manager with the new one

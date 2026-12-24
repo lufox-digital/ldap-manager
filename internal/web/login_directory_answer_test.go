@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -309,6 +310,140 @@ func TestSignIn_EndsWhenTheDirectoryGoesSilent(t *testing.T) {
 			case <-time.After(5 * time.Second):
 				t.Fatal("the sign-in outlasts its deadline")
 			}
+		})
+	}
+}
+
+// A bind that says nothing about the account ends the sign-in as an outage. The
+// attempt is given back only when nothing was refused before, or guesses would
+// be free while the directory is busy.
+func TestSignIn_OutageBetweenTheBinds(t *testing.T) {
+	const (
+		aliceUPN = "alice@test.local"
+		aliceCN  = "cn=alice,dc=test,dc=local"
+		aliceUID = "uid=alice,dc=test,dc=local"
+		adminCN  = "cn=admin,dc=test,dc=local"
+		syntax   = goldap.LDAPResultInvalidDNSyntax
+		refused  = goldap.LDAPResultInvalidCredentials
+	)
+
+	for outage, code := range map[string]uint16{
+		"busy": goldap.LDAPResultBusy, "unavailable": goldap.LDAPResultUnavailable,
+		"other": goldap.LDAPResultOther, "operations error": goldap.LDAPResultOperationsError,
+	} {
+		for name, tc := range map[string]struct {
+			withService bool
+			username    string
+			codes       map[string]uint16
+			wantCount   int
+		}{
+			"first bind, guesses refused": {
+				username: "alice", codes: map[string]uint16{aliceUPN: code, aliceCN: refused, aliceUID: refused},
+			},
+			"first direct bind": {
+				username: "alice", codes: map[string]uint16{aliceUPN: syntax, aliceCN: code, aliceUID: refused},
+			},
+			"second direct bind after a refused one": {
+				username: "alice", codes: map[string]uint16{aliceUPN: syntax, aliceCN: refused, aliceUID: code}, wantCount: 1,
+			},
+			"direct bind after the user's account refused": {
+				username: "alice", codes: map[string]uint16{aliceUPN: refused, aliceCN: code}, wantCount: 1,
+			},
+			"service account: bind as the user": {
+				withService: true, username: "alice", codes: map[string]uint16{signInAliceDN: code},
+			},
+			"service account: direct bind of an account without a user entry": {
+				withService: true, username: "admin", codes: map[string]uint16{adminCN: code}, wantCount: 1,
+			},
+			"service account: direct bind after the user's account refused": {
+				withService: true, username: "alice", codes: map[string]uint16{signInAliceDN: refused, aliceCN: code}, wantCount: 1,
+			},
+		} {
+			t.Run(outage+"/"+name, func(t *testing.T) {
+				dir := &signInDirectory{codes: tc.codes}
+				app := signInApp(t, newWireDirectoryWithBind(t, dir.bind, dir.search).url(), tc.withService)
+
+				status, page := signIn(t, app, tc.username, "right")
+				assert.Equal(t, http.StatusServiceUnavailable, status)
+				assert.Contains(t, page, signInNoAnswer)
+				assert.Equal(t, tc.wantCount, counted(app))
+			})
+		}
+	}
+}
+
+// A known and an unknown user name get the same answers, one after the other and
+// up to the block, when the directory is busy at the direct bind.
+func TestSignIn_BusyDirectBindDoesNotTellNamesApart(t *testing.T) {
+	const busy = goldap.LDAPResultBusy
+
+	for _, withService := range []bool{true, false} {
+		answers := func(username string) (got []string) {
+			dir := &signInDirectory{codes: map[string]uint16{"cn=" + username + ",dc=test,dc=local": busy}}
+			app := signInApp(t, newWireDirectoryWithBind(t, dir.bind, dir.search).url(), withService)
+
+			for range DefaultRateLimiterConfig().MaxAttempts + 2 {
+				status, page := signIn(t, app, username, "wrong")
+				got = append(got, strconv.Itoa(status)+strings.ReplaceAll(page, username, "NAME"))
+			}
+
+			return got
+		}
+
+		known := answers("alice")
+		assert.Equal(t, known, answers("ghost"))
+		assert.Contains(t, known[0], signInNoAnswer)
+		assert.True(t, strings.HasPrefix(known[len(known)-1], strconv.Itoa(http.StatusTooManyRequests)), "the attempts count")
+	}
+}
+
+// Directories answer a name that they cannot bind in two ways: it is no DN, or
+// no entry has it. Both lead to the next form of the name.
+func TestSignIn_NamesTheDirectoryCannotBind(t *testing.T) {
+	const missing, syntax = goldap.LDAPResultNoSuchObject, goldap.LDAPResultInvalidDNSyntax
+
+	codes := map[string]uint16{
+		"alice@test.local": syntax, "cn=alice,dc=test,dc=local": missing, "uid=alice,dc=test,dc=local": missing,
+		"admin@test.local": missing,
+	}
+
+	for username, want := range map[string]int{"alice": http.StatusOK, "admin": http.StatusSeeOther} {
+		dir := &signInDirectory{codes: codes}
+		app := signInApp(t, newWireDirectoryWithBind(t, dir.bind, dir.search).url(), false)
+
+		status, page := signIn(t, app, username, "right")
+		assert.Equal(t, want, status, username)
+
+		if want == http.StatusOK {
+			assert.Contains(t, page, signInRefused, "an unknown user reads like a wrong password")
+			assert.Equal(t, 1, counted(app))
+		}
+	}
+}
+
+// A login restriction that a busy directory leaves open refuses nobody for good.
+func TestSignIn_RestrictionWithABusyDirectory(t *testing.T) {
+	for name, access := range map[string]*loginAccess{
+		"user":  newLoginAccess([]string{"alice"}, nil),
+		"group": newLoginAccess(nil, []string{accessGroupDN}),
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := &signInDirectory{}
+			wire := newWireDirectoryWithBind(t, dir.bind, dir.search)
+			app := signInApp(t, wire.url(), true)
+			app.loginAccess = access
+			app.loginAccess.open = func(dn, password string) (loginDirectory, func(), error) {
+				wire.failSearch.Store(uint32(goldap.LDAPResultBusy))
+
+				app.serviceDN, app.servicePassword = signInServiceDN, "right" // pragma: allowlist secret
+
+				return app.openLoginDirectory(dn, password)
+			}
+
+			status, page := signIn(t, app, "alice", "right")
+			assert.Equal(t, http.StatusServiceUnavailable, status)
+			assert.Contains(t, page, "could not be checked")
+			assert.Zero(t, counted(app))
 		})
 	}
 }

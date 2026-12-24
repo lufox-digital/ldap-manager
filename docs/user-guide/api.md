@@ -85,8 +85,9 @@ Set-Cookie: session=abc123...; HttpOnly; SameSite=Strict; Path=/
    Failed attempts with one username add up for 15 minutes from the first of them, then they are forgotten. A
    blocked name keeps them until its block ends
 6. When the directory gives no answer about them within 30 seconds, or refuses the service account: display the login
-   form with "The sign-in is not available at the moment. Please try again later." (HTTP 503). Nothing is counted; the
-   log has the cause
+   form with "The sign-in is not available at the moment. Please try again later." (HTTP 503). An error such as "busy" is
+   no answer. The attempt counts only when the directory has refused the username or the password before; the log has the
+   cause
 
 ### Logout Endpoint
 

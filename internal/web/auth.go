@@ -133,11 +133,17 @@ func (a *App) answerFailedLogin(attempt *signInAttempt, username string, err err
 			Msg("nobody can sign in with this name: several entries have this user name")
 	}
 
-	if errors.Is(err, errPasswordRefused) {
+	switch refused := errors.Is(err, errPasswordRefused); {
+	case refused && !errors.Is(err, errNoAnswer):
 		return loginAnswer{fiber.StatusOK, a.recordFailedLogin(attempt, username, err)}
+	case refused:
+		// Something was refused and a later bind got no answer. Whether the account
+		// exists is open, so the page is the one of an outage. The attempt counts,
+		// or guesses would be free while the directory is busy.
+		attempt.Fail()
+	default:
+		attempt.Release()
 	}
-
-	attempt.Release()
 
 	log.Error().
 		Err(err).
@@ -319,12 +325,15 @@ func (a *App) authenticateUser(ctx context.Context, username, password string) (
 		return "", false, err
 	}
 
-	if dn, bindErr := a.authenticateViaDirectBind(ctx, username, password); bindErr == nil {
+	dn, bindErr := a.authenticateViaDirectBind(ctx, username, password)
+	if bindErr == nil {
 		return dn, true, nil
 	}
 
-	// The first error says more than that of the direct bind.
-	return "", false, fmt.Errorf("%w: %w", errPasswordRefused, err)
+	// A name without a user is a refusal like a wrong password, also when the
+	// direct bind got no answer, or the two would differ while the directory is
+	// busy.
+	return "", false, fmt.Errorf("%w: %w; direct bind: %w", errPasswordRefused, err, bindErr)
 }
 
 // namesNoSingleUser reports whether a lookup failed because no entry has the
@@ -346,6 +355,8 @@ func validateBindName(username string) error {
 
 // authenticateViaOwnBind signs in without a service account: as user@domain,
 // which Active Directory accepts, then as an account right below the base DN.
+// The error matches errPasswordRefused and errNoAnswer when one bind was refused
+// and a later one got no answer.
 func (a *App) authenticateViaOwnBind(
 	ctx context.Context, username, password string,
 ) (dn string, direct bool, err error) {
@@ -370,9 +381,19 @@ func (a *App) authenticateViaOwnBind(
 // form of the name, which says nothing about the password.
 var errNoSuchBindName = errors.New("the directory takes no bind with this form of name")
 
-// bindAsUser opens a client with the credentials of a user. The error matches
-// errPasswordRefused when the directory refuses them, and errNoSuchBindName
-// when it answers with another refusal.
+// errNoAnswer means that a bind said nothing about the account: the directory
+// is down, silent, busy, or it answers with an error of its own.
+var errNoAnswer = errors.New("the directory gave no answer about the account")
+
+// bindAsUser opens a client with the credentials of a user. A failure is one of
+// three, and only the first two let the sign-in try the next form of the name:
+//
+//   - errPasswordRefused: the directory refuses the password or the account, or
+//     no entry has the name (noSuchObject, which some directories answer
+//     instead of invalidCredentials).
+//   - errNoSuchBindName: the name is no DN (invalidDNSyntax), as directories
+//     other than Active Directory answer to user@domain.
+//   - errNoAnswer: everything else.
 //
 // Opening a client takes no context, so it gets the time that ctx has left.
 func (a *App) bindAsUser(ctx context.Context, name, password string) (*ldap.LDAP, error) {
@@ -383,21 +404,26 @@ func (a *App) bindAsUser(ctx context.Context, name, password string) (*ldap.LDAP
 
 	client, err := a.openAsUser(name, password, limit...)
 
-	switch code := resultCode(err); {
-	case err == nil:
+	if err == nil {
 		return client, nil
-	case ldap.IsAuthenticationError(err):
-		return nil, fmt.Errorf("bind as %q: %w: %w", name, errPasswordRefused, err)
-	case code > 0 && code < goldap.ErrorNetwork:
-		return nil, fmt.Errorf("bind as %q: %w: %w", name, errNoSuchBindName, err)
-	default:
-		return nil, fmt.Errorf("bind as %q: %w", name, err)
 	}
+
+	reason := errNoAnswer
+
+	switch code := resultCode(err); {
+	case ldap.IsAuthenticationError(err), code == int(goldap.LDAPResultNoSuchObject):
+		reason = errPasswordRefused
+	case code == int(goldap.LDAPResultInvalidDNSyntax):
+		reason = errNoSuchBindName
+	}
+
+	return nil, fmt.Errorf("bind as %q: %w: %w", name, reason, err)
 }
 
 // authenticateViaDirectBind binds with common DN patterns right below the base
 // DN. This signs in accounts without a user entry, such as the OpenLDAP root
-// admin (cn=admin,dc=...). It stops when the directory gives no answer.
+// admin (cn=admin,dc=...). It stops at a bind that gets no answer; the error
+// holds the refusals before it as well.
 func (a *App) authenticateViaDirectBind(ctx context.Context, username, password string) (string, error) {
 	if err := validateBindName(username); err != nil {
 		return "", err
@@ -415,7 +441,7 @@ func (a *App) authenticateViaDirectBind(ctx context.Context, username, password 
 		if err != nil {
 			failed = append(failed, err)
 
-			if !errors.Is(err, errPasswordRefused) && !errors.Is(err, errNoSuchBindName) {
+			if errors.Is(err, errNoAnswer) {
 				break
 			}
 
