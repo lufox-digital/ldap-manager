@@ -63,11 +63,10 @@ func completeMemberships(users []ldap.User, groups []ldap.Group, computers []lda
 	for _, kind := range kinds {
 		for i := range kind.count {
 			dn, memberOf := kind.entry(i)
-			own := ownDNs(*memberOf, names)
-			claimed[dn] = unionDNs(claimed[dn], own)
+			claimed[dn] = ownDNs(slices.Concat(claimed[dn], *memberOf), names)
 
 			before := len(listed[dn])
-			listed[dn] = addToLists(dn, own, listed[dn], groupByDN)
+			listed[dn] = addToLists(dn, claimed[dn], listed[dn], groupByDN)
 
 			for _, groupDN := range listed[dn][before:] {
 				unlisted[membershipOf(dn, groupDN)] = struct{}{}

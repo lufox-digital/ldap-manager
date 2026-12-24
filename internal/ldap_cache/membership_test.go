@@ -1,6 +1,7 @@
 package ldap_cache
 
 import (
+	"strings"
 	"testing"
 
 	ldap "github.com/netresearch/simple-ldap-go"
@@ -86,6 +87,9 @@ func TestNewSnapshot_BothRecordsOfAComputerAgree(t *testing.T) {
 		"the computer record names the groups": {nil, []string{msStaff, msHidden}},
 		"the user record names the groups":     {[]string{msStaff, msHidden}, nil},
 		"each names one of them":               {[]string{msHidden}, []string{msStaff}},
+		"they spell the groups differently": {
+			[]string{msStaff, msHidden}, []string{strings.ToUpper(msStaff), strings.ToUpper(msHidden)},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m, err := NewSnapshot(&mockLDAPClient{
