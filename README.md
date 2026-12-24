@@ -128,7 +128,7 @@ Three settings have to agree, or logins fail with a CSRF error:
   Without one it is the address of a proxy. For one count per client:
 
   - name every proxy between the clients and the app. The address of a proxy that
-    is missing in the list counts for everybody behind it, so a few wrong
+    is missing in the list counts for everybody behind it, so 20 wrong
     passwords block them all.
   - let no client address match the list, or the client chooses the address it is
     counted under. The default contains `172.16.0.0/12`, which some networks use
