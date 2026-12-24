@@ -58,7 +58,7 @@ func assertGuestRoutesOnly(t *testing.T, app *App) {
 	}
 }
 
-func guestApp(t *testing.T, scope options.AnonymousBrowsing) *App {
+func guestApp(t *testing.T, scope options.AnonymousBrowsing, trustedProxies ...string) *App {
 	t.Helper()
 
 	app, err := NewApp(&options.Opts{
@@ -66,6 +66,7 @@ func guestApp(t *testing.T, scope options.AnonymousBrowsing) *App {
 		PinnedPath:      "none",
 		SessionDuration: time.Hour,
 		Anonymous:       scope,
+		TrustedProxies:  trustedProxies,
 	})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = app.Shutdown(context.Background()) })

@@ -3,8 +3,8 @@ package templates
 // Error pages rendered in the V2 shell (baseV2 + app.css). A signed-in
 // visitor gets the top bar and the command palette, so the whole app stays
 // one step away; a signed-out visitor (the CSRF 403 on /login, the login
-// rate limit) gets the card alone. An unknown path redirects a signed-out
-// visitor to /login.
+// rate limit, the limit of the guest pages) gets the card alone. An unknown
+// path redirects a signed-out visitor to /login.
 
 // ErrorPageVM is the content of the shared error page.
 type ErrorPageVM struct {

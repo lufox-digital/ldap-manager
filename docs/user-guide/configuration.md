@@ -152,6 +152,15 @@ need a sign-in.
 - **Limits.** One reading keeps at most 10,000 entries and 200 values per attribute. A list shows the first 200 matches
   with 5 values per cell, and a size limit of the directory for anonymous binds can cut the list. The page says so in
   each case. Only the first column gives no such note: it shows one value; the page of the entry shows the others.
+- **Request limit.** One client address may send 120 requests to the three guest addresses at once, then one every half
+  second. The count recovers at the same rate. A request above the limit gets 429 with a `Retry-After` header; the pages
+  say when to try again, and the JSON address answers with JSON. Visitors behind one NAT address share the limit, which
+  has room for 40 people who look up somebody at the same moment, and 40 more each minute. An IPv6 address counts
+  together with its whole `/64`. The address is the one that the sign-in limit uses, so behind a proxy it depends on
+  `TRUSTED_PROXIES`: when a proxy is missing there, all visitors behind it share one limit. See
+  [Production setup](../../README.md#production-setup). The limit has its own counters: guest requests do not count for
+  the sign-in or for the directory search of signed-in users, and failed sign-ins do not count for the guest pages. It
+  slows down collecting the opened entries and does not prevent it. The limit has no setting.
 - **Beside a sign-in restriction.** With `LDAP_ALLOWED_USERS` or `LDAP_ALLOWED_GROUPS`, anonymous browsing would show
   directory data to people whom the restriction keeps out. The start stops unless
   `LDAP_ANONYMOUS_WITH_LOGIN_RESTRICTION=true` (`--anonymous-with-login-restriction`) permits both.

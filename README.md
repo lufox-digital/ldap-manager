@@ -123,9 +123,11 @@ Three settings have to agree, or logins fail with a CSRF error:
   middleware rejects the browser's `https://` origin with
   `csrf: origin does not match host`.
 
-  The list also decides which address the login rate limiter counts against and
-  the log names: the last address in `X-Forwarded-For` that is not in the list.
-  Without one it is the address of a proxy. For one count per client:
+  The list also decides which address the login rate limiter and the
+  [limit of the guest pages](docs/user-guide/configuration.md#anonymous-browsing)
+  count against and the log names: the last address in `X-Forwarded-For` that is
+  not in the list. Without one it is the address of a proxy. For one count per
+  client:
 
   - name every proxy between the clients and the app. The address of a proxy that
     is missing in the list counts for everybody behind it, so 20 wrong

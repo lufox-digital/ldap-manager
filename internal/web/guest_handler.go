@@ -5,8 +5,10 @@ package web
 
 import (
 	"strings"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/rs/zerolog/log"
 
 	"github.com/netresearch/ldap-manager/internal/web/templates"
 )
@@ -17,6 +19,16 @@ const guestListCap = 200
 // guestCellCap is the most values one cell of the list shows; the page of the
 // entry shows the others.
 const guestCellCap = 5
+
+// guestBurst requests from one address may follow each other at once; after
+// that one is allowed per guestInterval. Visitors behind one NAT address share
+// the count. Looking up a person takes about three requests: the list, a search
+// and the entry. So the burst covers 40 people who do that in the same moment,
+// and the interval 40 more each minute.
+const (
+	guestBurst    = 120
+	guestInterval = 500 * time.Millisecond
+)
 
 const (
 	guestUnavailableTitle = "Anonymous browsing is unavailable"
@@ -31,9 +43,26 @@ func (a *App) registerGuestRoutes(r fiber.Router) {
 		return
 	}
 
-	r.Get("/guest", a.handleGuestList)
-	r.Get("/guest/entry/:id", a.handleGuestEntry)
-	r.Get("/api/guest.json", a.handleGuestJSON)
+	r.Get("/guest", a.limitGuests(sendTooManyRequests), a.handleGuestList)
+	r.Get("/guest/entry/:id", a.limitGuests(sendTooManyRequests), a.handleGuestEntry)
+	r.Get("/api/guest.json", a.limitGuests(sendTooManyRequestsJSON), a.handleGuestJSON)
+}
+
+// limitGuests limits the requests of one address to all guest routes together.
+// It counts the same address as the sign-in limiter, with counters of its own.
+// refuse answers what is above the limit.
+func (a *App) limitGuests(refuse func(c fiber.Ctx, retryAfter time.Duration, what string) error) fiber.Handler {
+	return func(c fiber.Ctx) error {
+		ip := c.IP()
+		if retryAfter, ok := a.guestLimiter.Allow(limiterKey(ip)); !ok {
+			log.Warn().Str("ip", ip).Str("path", c.Path()).Msg("anonymous browsing: request refused by the limit per address")
+			c.Set(fiber.HeaderCacheControl, directoryNoStore)
+
+			return refuse(c, retryAfter, "requests")
+		}
+
+		return c.Next()
+	}
 }
 
 // handleGuestList answers GET /guest?q=<text>: the opened entries as a table.

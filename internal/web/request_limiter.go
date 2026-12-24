@@ -80,9 +80,22 @@ func (l *requestLimiter) sweep(now time.Time, window time.Duration) {
 	}
 }
 
-// sendTooManyRequests answers 429 with Retry-After in whole seconds, rounded
-// up. what names the limited action in the plural, such as "searches".
+// sendTooManyRequests answers 429 with Retry-After, as a page or as text. what
+// names the limited action in the plural, such as "searches".
 func sendTooManyRequests(c fiber.Ctx, retryAfter time.Duration, what string) error {
+	return sendError(c, fiber.StatusTooManyRequests, "Too many "+what, setRetryAfter(c, retryAfter, what))
+}
+
+// sendTooManyRequestsJSON is sendTooManyRequests for a JSON address.
+func sendTooManyRequestsJSON(c fiber.Ctx, retryAfter time.Duration, what string) error {
+	message := setRetryAfter(c, retryAfter, what)
+
+	return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{"error": message})
+}
+
+// setRetryAfter sets Retry-After in whole seconds, rounded up, and returns the
+// message with the same time.
+func setRetryAfter(c fiber.Ctx, retryAfter time.Duration, what string) string {
 	seconds := max(int((retryAfter+time.Second-1)/time.Second), 1)
 
 	unit := "seconds"
@@ -92,6 +105,5 @@ func sendTooManyRequests(c fiber.Ctx, retryAfter time.Duration, what string) err
 
 	c.Set(fiber.HeaderRetryAfter, strconv.Itoa(seconds))
 
-	return sendError(c, fiber.StatusTooManyRequests, "Too many "+what,
-		fmt.Sprintf("Too many %s in a short time. Try again in %d %s.", what, seconds, unit))
+	return fmt.Sprintf("Too many %s in a short time. Try again in %d %s.", what, seconds, unit)
 }

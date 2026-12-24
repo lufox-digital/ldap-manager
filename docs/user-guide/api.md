@@ -111,13 +111,15 @@ Set-Cookie: session=; HttpOnly; SameSite=Strict; Path=/; Expires=Thu, 01 Jan 197
 ## Guest Endpoints
 
 These endpoints exist only with [anonymous browsing](configuration.md#anonymous-browsing) and need no session. Without it
-they redirect to `/login`. When the directory does not serve anonymous visitors, they answer with 503.
+they redirect to `/login`. When the directory does not serve anonymous visitors, they answer with 503. Above the
+[request limit](configuration.md#anonymous-browsing) of an address they answer with 429 and a `Retry-After` header.
 
 - `GET /guest?q=<text>`: the list of the open entries, or of those that contain the text
 - `GET /guest/entry/:id`: one entry; the id comes from the list and is valid until the server restarts
 - `GET /api/guest.json?q=<text>`: the list as JSON
   - `total` counts all matches, and `entries` holds at most the first 200 of them
   - `incomplete` is true when not every entry was read, because the directory or the limit of 10,000 cut the reading
+  - an answer with 429 or 503 is an object with `error`, a text
   - each entry has `id`, `attributes` and, when values were left out, `truncated` with the names of the attributes; binary
     values are always left out
 
@@ -448,8 +450,8 @@ location / {
 }
 ```
 
-The login rate limiter counts per client address, which it reads from `X-Forwarded-For`. Every proxy in front of the app
-has to write that header and to be in `TRUSTED_PROXIES`; see
+The login rate limiter and the limit of the guest endpoints count per client address, which they read from
+`X-Forwarded-For`. Every proxy in front of the app has to write that header and to be in `TRUSTED_PROXIES`; see
 [Production setup](../../README.md#production-setup).
 
 ## Rate Limiting and Performance

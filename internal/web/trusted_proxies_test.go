@@ -13,7 +13,7 @@ import (
 
 // forwardedView is what the app believes about a request after the trust list
 // has been applied: the scheme the CSRF middleware compares against the
-// browser's Origin, and the client IP the login rate limiter counts against.
+// browser's Origin, and the client IP the login and guest limiters count against.
 type forwardedView struct {
 	scheme string
 	ip     string

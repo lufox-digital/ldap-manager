@@ -77,8 +77,8 @@ type Opts struct {
 	// believes, as IP addresses or CIDR ranges. Two things depend on it:
 	// the scheme the app reports for itself (X-Forwarded-Proto), which the
 	// CSRF middleware compares against the browser's Origin, and the client
-	// IP the login rate limiter counts against: the last address in
-	// X-Forwarded-For that is not in the list.
+	// IP the login rate limiter and the limit of the guest pages count
+	// against: the last address in X-Forwarded-For that is not in the list.
 	//
 	// The list therefore names every proxy between the clients and the app,
 	// and no client: trusting a peer lets it name its own client IP. The
@@ -526,8 +526,8 @@ func Parse() (*Opts, error) {
 			"Comma-separated IP addresses or CIDR ranges whose X-Forwarded-* headers are believed. "+
 				"Name the TLS terminator in front of the app; a proxy outside this list leaves the app "+
 				"reading its own scheme as plain HTTP, which fails CSRF origin checks. The list also "+
-				"decides which address of X-Forwarded-For the login rate limiter counts: the last one that is "+
-				"not in the list. Name every proxy in front of the app and no client: a client in the list "+
+				"decides which address of X-Forwarded-For the login rate limiter and the limit of the guest pages "+
+				"count: the last one that is not in the list. Name every proxy in front of the app and no client: a client in the list "+
 				"chooses the address it is counted under. The default range 172.16.0.0/12 holds Docker networks "+
 				"and their gateways; name the address of the proxy if clients come from there.")
 
