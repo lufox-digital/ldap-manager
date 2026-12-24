@@ -183,9 +183,11 @@ func createSessionStore(opts *options.Opts) *session.Store {
 // The trust list comes from --trusted-proxies / TRUSTED_PROXIES and defaults
 // to loopback plus the Docker bridge range. It governs two things at once:
 // Scheme(), which the CSRF middleware compares against the browser's Origin,
-// and IP(), which the login rate limiter counts against. Widening it lets a
-// trusted peer name its own client IP, so the default stays narrow and a
-// proxy on another network is named explicitly.
+// and IP(), which the login rate limiter counts against. IP() skips the
+// trusted proxies at the end of X-Forwarded-For, so every proxy between the
+// clients and the app belongs in the list, and no client does: a trusted peer
+// can name its own client IP. The default therefore stays narrow and a proxy
+// on another network is named explicitly.
 func createFiberApp(opts *options.Opts) *fiber.App {
 	f := fiber.New(fiber.Config{
 		AppName:      "ldap-manager",
@@ -199,6 +201,9 @@ func createFiberApp(opts *options.Opts) *fiber.App {
 			Proxies: opts.TrustedProxies,
 		},
 		ProxyHeader: fiber.HeaderXForwardedFor,
+		// IP() is the last address in the header that is no trusted proxy,
+		// not the header as it was sent.
+		EnableIPValidation: true,
 	})
 	setupMiddleware(f)
 

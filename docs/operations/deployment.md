@@ -501,6 +501,9 @@ server {
 }
 ```
 
+Name every proxy between the clients and LDAP Manager in `TRUSTED_PROXIES`, by its address, and no client address; see
+[Production setup](../../README.md#production-setup).
+
 ### Apache
 
 ```apache
@@ -592,6 +595,7 @@ services:
       LDAP_IS_AD: "true"
       PERSIST_SESSIONS: "true"
       SESSION_PATH: /data/sessions.bbolt
+      TRUSTED_PROXIES: 172.30.0.10 # Only the load balancer, by its fixed address
     volumes:
       - sessions:/data
     networks:
@@ -613,7 +617,8 @@ services:
     volumes:
       - ./nginx-lb.conf:/etc/nginx/nginx.conf:ro
     networks:
-      - ldap-net
+      ldap-net:
+        ipv4_address: 172.30.0.10
     depends_on:
       - ldap-manager-1
       - ldap-manager-2
@@ -625,14 +630,20 @@ volumes:
 networks:
   ldap-net:
     driver: bridge
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
 ```
+
+The sign-in limit counts per client only when `TRUSTED_PROXIES` names the load balancer and matches no client address;
+see [Production setup](../../README.md#production-setup).
 
 **Nginx Load Balancer Config:**
 
 ```nginx
 # nginx-lb.conf
 upstream ldap_cluster {
-    least_conn;
+    ip_hash;  # Sticky sessions for memory-based sessions; use least_conn with persistent sessions
     server ldap-manager-1:3000 max_fails=3 fail_timeout=30s;
     server ldap-manager-2:3000 max_fails=3 fail_timeout=30s;
 }
@@ -642,8 +653,9 @@ server {
 
     location / {
         proxy_pass http://ldap_cluster;
-        # Sticky sessions for memory-based sessions
-        ip_hash;  # Remove if using persistent sessions
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
 
         # Health checks
         proxy_next_upstream error timeout invalid_header http_500 http_502 http_503;

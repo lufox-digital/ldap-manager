@@ -123,10 +123,35 @@ Three settings have to agree, or logins fail with a CSRF error:
   middleware rejects the browser's `https://` origin with
   `csrf: origin does not match host`.
 
-  Keep the list as narrow as the deployment allows. It also decides whose
-  `X-Forwarded-For` the login rate limiter counts against, so a trusted peer can
-  name its own client IP; a list wide enough to include ordinary clients lets
-  them rotate that header and evade the brute-force limit.
+  The list also decides which address the login rate limiter counts against and
+  the log names: the last address in `X-Forwarded-For` that is not in the list.
+  Without one it is the address of a proxy. For one count per client:
+
+  - name every proxy between the clients and the app. The address of a proxy that
+    is missing in the list counts for everybody behind it, so 20 wrong
+    passwords block them all.
+  - let no client address match the list, or the client chooses the address it is
+    counted under. The default contains `172.16.0.0/12`, which some networks use
+    for their clients. Docker networks lie in it as well: a proxy in a container
+    on an IPv4-only network sees IPv6 clients and clients on the host with the
+    address of the network's gateway. In both cases set `TRUSTED_PROXIES` to the
+    fixed address of the proxy, such as `172.20.0.10`, instead of a range. The
+    clients that arrive with the address of the gateway then share one count;
+    give the Docker network IPv6 to count IPv6 clients apart.
+  - let each proxy write `X-Forwarded-For`, as Traefik does and nginx does with
+    `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for`. The app cannot
+    tell a header that a proxy passes on unchanged from one that it wrote. An
+    address with a port is not read: all clients behind a proxy that writes one
+    share one count, that of the proxy.
+  - let clients reach the app through the proxy only.
+
+  Five failed sign-ins with one user name from one address block that name from
+  that address for 15 minutes, and 20 with any names block the address. Failed
+  sign-ins with one name add up for 15 minutes from the first of them, then they
+  are forgotten. A blocked name keeps them until its block ends. An IPv6 address
+  counts together with its whole `/64`. Attempts whose password check still runs
+  count, too. A sign-in clears the failed attempts of its own user name only, and
+  none after a direct bind, as with `cn=admin`. The limits have no setting.
 - **`COOKIE_SECURE=false` belongs to plain-HTTP deployments only.** It stops the
   cookie problem and nothing else: credentials still cross the network in the
   clear. Use it for a local trial, not for a service others log into.

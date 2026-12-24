@@ -499,7 +499,7 @@ LDAP Manager supports horizontal scaling with these considerations:
 ```nginx
 # Nginx load balancer configuration
 upstream ldap-manager {
-    least_conn;                    # Use least connections algorithm
+    least_conn;                    # Or ip_hash for session affinity and better cache performance
     server ldap-manager-1:3000;
     server ldap-manager-2:3000;
     server ldap-manager-3:3000;
@@ -515,9 +515,6 @@ server {
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
-
-        # Session affinity for better cache performance (optional)
-        ip_hash;
     }
 
     location /health {
@@ -526,6 +523,9 @@ server {
     }
 }
 ```
+
+Name every proxy between the clients and LDAP Manager in `TRUSTED_PROXIES`, by its address, and no client address; see
+[Production setup](../../README.md#production-setup).
 
 #### Container Orchestration
 

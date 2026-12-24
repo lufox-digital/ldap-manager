@@ -28,14 +28,19 @@ and uses session-based authentication with HTML responses for browser interactio
 
 #### `GET /login`
 
-Display login form or authenticate user credentials.
+Display the login form. Credentials in the address are ignored: an address ends up in logs, and any web page can open it.
 
-**Parameters:**
+#### `POST /login`
 
-| Parameter  | Type   | Required | Description                 |
-| ---------- | ------ | -------- | --------------------------- |
-| `username` | string | No       | Username for authentication |
-| `password` | string | No       | Password for authentication |
+Authenticate with the login form.
+
+**Form fields** (`application/x-www-form-urlencoded`):
+
+| Field        | Type   | Required | Description                               |
+| ------------ | ------ | -------- | ----------------------------------------- |
+| `username`   | string | Yes      | Username for authentication               |
+| `password`   | string | Yes      | Password for authentication               |
+| `csrf_token` | string | Yes      | Token from the login form, and its cookie |
 
 **Response Codes:**
 
@@ -43,6 +48,8 @@ Display login form or authenticate user credentials.
 | ---- | ------------------------------------------------ |
 | 200  | Login form displayed or authentication failed    |
 | 303  | Authentication successful, redirect to dashboard |
+| 403  | CSRF token missing or expired                    |
+| 429  | Too many attempts, see the authentication flow   |
 
 **Examples:**
 
@@ -50,12 +57,11 @@ Display login form or authenticate user credentials.
 # Display login form
 curl -i http://localhost:3000/login
 
-# Authenticate user (URL parameters)
-curl -i "http://localhost:3000/login?username=john.doe&password=secret123"
-
-# Authenticate user (POST form data)
-curl -i -X POST \
-  -d "username=john.doe&password=secret123" \
+# Authenticate user: take the token from the form, then send the form with its cookie
+TOKEN=$(curl -s -c cookies.txt http://localhost:3000/login | sed -n 's/.*name="csrf_token" value="\([^"]*\)".*/\1/p')
+curl -i -b cookies.txt -c cookies.txt \
+  --data-urlencode "csrf_token=$TOKEN" \
+  -d "username=john.doe" --data-urlencode "password=secret123" \
   http://localhost:3000/login
 ```
 
@@ -69,10 +75,14 @@ Set-Cookie: session=abc123...; HttpOnly; SameSite=Strict; Path=/
 
 **Authentication Flow:**
 
-1. User submits credentials via GET parameters or POST form
+1. User submits credentials with the POST form
 2. Server validates against LDAP directory
 3. On success: Create session, set cookie, redirect to `/`
 4. On failure: Display login form with error message
+5. After five failed attempts with one username from one address, that username is refused from that address for 15
+   minutes. After 20 failed attempts with any usernames, the address is refused for 15 minutes. Attempts that still run
+   count, too. Failed attempts with one username add up for 15 minutes from the first of them, then they are forgotten.
+   A blocked name keeps them until its block ends
 
 ### Logout Endpoint
 
@@ -432,9 +442,15 @@ While LDAP Manager doesn't handle TLS directly, it's designed to work behind rev
 # Nginx HTTPS termination
 location / {
     proxy_pass http://localhost:3000;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_set_header X-Forwarded-Proto https;
 }
 ```
+
+The login rate limiter counts per client address, which it reads from `X-Forwarded-For`. Every proxy in front of the app
+has to write that header and to be in `TRUSTED_PROXIES`; see
+[Production setup](../../README.md#production-setup).
 
 ## Rate Limiting and Performance
 
@@ -511,10 +527,13 @@ fi
 
 ```bash
 # Login and session test
-SESSION_COOKIE=$(curl -s -c - "http://localhost:3000/login?username=testuser&password=testpass" | grep session | awk '{print $7}')
+TOKEN=$(curl -s -c cookies.txt http://localhost:3000/login | sed -n 's/.*name="csrf_token" value="\([^"]*\)".*/\1/p')
+curl -s -o /dev/null -b cookies.txt -c cookies.txt \
+  --data-urlencode "csrf_token=$TOKEN" -d "username=testuser" --data-urlencode "password=testpass" \
+  http://localhost:3000/login
 
 # Test protected endpoint
-curl -s -b "session=$SESSION_COOKIE" "http://localhost:3000/users" | grep -q "Users" && echo "API test passed"
+curl -s -b cookies.txt "http://localhost:3000/users" | grep -q "Users" && echo "API test passed"
 ```
 
 ## Troubleshooting API Issues

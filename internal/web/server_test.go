@@ -581,10 +581,11 @@ func TestCreateSessionStore(t *testing.T) {
 
 func TestRateLimiter_BlockExpiry(t *testing.T) {
 	config := RateLimiterConfig{
-		MaxAttempts:  2,
-		WindowPeriod: 1 * time.Minute,
-		BlockPeriod:  100 * time.Millisecond,
-		CleanupEvery: 1 * time.Hour,
+		MaxAttempts:        2,
+		MaxAddressAttempts: 2,
+		WindowPeriod:       1 * time.Minute,
+		BlockPeriod:        100 * time.Millisecond,
+		CleanupEvery:       1 * time.Hour,
 	}
 	rl := NewRateLimiter(config)
 	defer rl.Stop()
@@ -592,15 +593,15 @@ func TestRateLimiter_BlockExpiry(t *testing.T) {
 	ip := "192.168.1.100"
 
 	// Block the IP
-	rl.RecordAttempt(ip)
-	rl.RecordAttempt(ip) // triggers block
+	recordFailure(rl, ip)
+	recordFailure(rl, ip) // triggers block
 	assert.True(t, rl.IsBlocked(ip))
 
 	// Wait for block to expire
 	time.Sleep(150 * time.Millisecond)
 
 	// Recording attempt after block expired should reset
-	blocked := rl.RecordAttempt(ip)
+	blocked := recordFailure(rl, ip)
 	assert.False(t, blocked, "Should not be blocked after block period expires")
 }
 
@@ -642,10 +643,11 @@ func TestRateLimiter_StopIdempotent(_ *testing.T) {
 
 func TestRateLimiter_CleanupBlockedEntries(t *testing.T) {
 	config := RateLimiterConfig{
-		MaxAttempts:  2,
-		WindowPeriod: 50 * time.Millisecond,
-		BlockPeriod:  50 * time.Millisecond,
-		CleanupEvery: 100 * time.Millisecond,
+		MaxAttempts:        2,
+		MaxAddressAttempts: 2,
+		WindowPeriod:       50 * time.Millisecond,
+		BlockPeriod:        50 * time.Millisecond,
+		CleanupEvery:       100 * time.Millisecond,
 	}
 	rl := NewRateLimiter(config)
 	defer rl.Stop()
@@ -653,13 +655,13 @@ func TestRateLimiter_CleanupBlockedEntries(t *testing.T) {
 	ip := "192.168.1.200"
 
 	// Block the IP
-	rl.RecordAttempt(ip)
-	rl.RecordAttempt(ip)
+	recordFailure(rl, ip)
+	recordFailure(rl, ip)
 	assert.True(t, rl.IsBlocked(ip))
 
 	// Wait for cleanup
 	time.Sleep(200 * time.Millisecond)
 
 	// Should be cleaned up
-	assert.Equal(t, config.MaxAttempts, rl.GetRemainingAttempts(ip))
+	assert.Equal(t, config.MaxAttempts, rl.GetRemainingAttempts(ip, "alice"))
 }

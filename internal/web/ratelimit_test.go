@@ -10,12 +10,37 @@ import (
 	"github.com/gofiber/fiber/v3"
 )
 
-func TestRateLimiter_RecordAttempt(t *testing.T) {
+// recordFailure is one failed attempt as alice from ip. It reports whether the address
+// is blocked.
+func recordFailure(rl *RateLimiter, ip string) bool {
+	attempt, _ := rl.Reserve(ip, "alice")
+
+	return attempt == nil || attempt.Fail() != limitNone
+}
+
+// recordSuccess is one successful attempt as alice from ip.
+func recordSuccess(rl *RateLimiter, ip string) {
+	if attempt, _ := rl.Reserve(ip, "alice"); attempt != nil {
+		attempt.Succeed()
+	}
+}
+
+// oneLimitConfig is the default with the limit per user name for the address as
+// well, for tests that use one name.
+func oneLimitConfig() RateLimiterConfig {
+	config := DefaultRateLimiterConfig()
+	config.MaxAddressAttempts = config.MaxAttempts
+
+	return config
+}
+
+func TestRateLimiter_BlocksAtTheLimit(t *testing.T) {
 	config := RateLimiterConfig{
-		MaxAttempts:  3,
-		WindowPeriod: 1 * time.Minute,
-		BlockPeriod:  1 * time.Minute,
-		CleanupEvery: 1 * time.Hour, // Don't cleanup during test
+		MaxAttempts:        3,
+		MaxAddressAttempts: 3,
+		WindowPeriod:       1 * time.Minute,
+		BlockPeriod:        1 * time.Minute,
+		CleanupEvery:       1 * time.Hour, // Don't cleanup during test
 	}
 	rl := NewRateLimiter(config)
 	defer rl.Stop()
@@ -23,17 +48,17 @@ func TestRateLimiter_RecordAttempt(t *testing.T) {
 	ip := "192.168.1.1"
 
 	// First attempt should not block
-	if rl.RecordAttempt(ip) {
+	if recordFailure(rl, ip) {
 		t.Error("First attempt should not block")
 	}
 
 	// Second attempt should not block
-	if rl.RecordAttempt(ip) {
+	if recordFailure(rl, ip) {
 		t.Error("Second attempt should not block")
 	}
 
 	// Third attempt should block (maxAttempts = 3)
-	if !rl.RecordAttempt(ip) {
+	if !recordFailure(rl, ip) {
 		t.Error("Third attempt should block")
 	}
 
@@ -45,10 +70,11 @@ func TestRateLimiter_RecordAttempt(t *testing.T) {
 
 func TestRateLimiter_IsBlocked(t *testing.T) {
 	config := RateLimiterConfig{
-		MaxAttempts:  2,
-		WindowPeriod: 1 * time.Minute,
-		BlockPeriod:  100 * time.Millisecond,
-		CleanupEvery: 1 * time.Hour,
+		MaxAttempts:        2,
+		MaxAddressAttempts: 2,
+		WindowPeriod:       1 * time.Minute,
+		BlockPeriod:        100 * time.Millisecond,
+		CleanupEvery:       1 * time.Hour,
 	}
 	rl := NewRateLimiter(config)
 	defer rl.Stop()
@@ -61,8 +87,8 @@ func TestRateLimiter_IsBlocked(t *testing.T) {
 	}
 
 	// Record max attempts
-	rl.RecordAttempt(ip)
-	rl.RecordAttempt(ip) // Should trigger block
+	recordFailure(rl, ip)
+	recordFailure(rl, ip) // Should trigger block
 
 	// Should be blocked now
 	if !rl.IsBlocked(ip) {
@@ -78,12 +104,13 @@ func TestRateLimiter_IsBlocked(t *testing.T) {
 	}
 }
 
-func TestRateLimiter_ResetAttempts(t *testing.T) {
+func TestRateLimiter_SuccessForgetsFailures(t *testing.T) {
 	config := RateLimiterConfig{
-		MaxAttempts:  3,
-		WindowPeriod: 1 * time.Minute,
-		BlockPeriod:  1 * time.Minute,
-		CleanupEvery: 1 * time.Hour,
+		MaxAttempts:        3,
+		MaxAddressAttempts: 3,
+		WindowPeriod:       1 * time.Minute,
+		BlockPeriod:        1 * time.Minute,
+		CleanupEvery:       1 * time.Hour,
 	}
 	rl := NewRateLimiter(config)
 	defer rl.Stop()
@@ -91,14 +118,14 @@ func TestRateLimiter_ResetAttempts(t *testing.T) {
 	ip := "192.168.1.3"
 
 	// Record some attempts
-	rl.RecordAttempt(ip)
-	rl.RecordAttempt(ip)
+	recordFailure(rl, ip)
+	recordFailure(rl, ip)
 
 	// Reset attempts
-	rl.ResetAttempts(ip)
+	recordSuccess(rl, ip)
 
 	// Should have max attempts again
-	remaining := rl.GetRemainingAttempts(ip)
+	remaining := rl.GetRemainingAttempts(ip, "alice")
 	if remaining != config.MaxAttempts {
 		t.Errorf("Expected %d remaining attempts after reset, got %d", config.MaxAttempts, remaining)
 	}
@@ -106,10 +133,11 @@ func TestRateLimiter_ResetAttempts(t *testing.T) {
 
 func TestRateLimiter_GetRemainingAttempts(t *testing.T) {
 	config := RateLimiterConfig{
-		MaxAttempts:  5,
-		WindowPeriod: 1 * time.Minute,
-		BlockPeriod:  1 * time.Minute,
-		CleanupEvery: 1 * time.Hour,
+		MaxAttempts:        5,
+		MaxAddressAttempts: 5,
+		WindowPeriod:       1 * time.Minute,
+		BlockPeriod:        1 * time.Minute,
+		CleanupEvery:       1 * time.Hour,
 	}
 	rl := NewRateLimiter(config)
 	defer rl.Stop()
@@ -117,34 +145,35 @@ func TestRateLimiter_GetRemainingAttempts(t *testing.T) {
 	ip := "192.168.1.4"
 
 	// Initially should have max attempts
-	if remaining := rl.GetRemainingAttempts(ip); remaining != 5 {
+	if remaining := rl.GetRemainingAttempts(ip, "alice"); remaining != 5 {
 		t.Errorf("Expected 5 remaining attempts, got %d", remaining)
 	}
 
 	// After 2 attempts
-	rl.RecordAttempt(ip)
-	rl.RecordAttempt(ip)
+	recordFailure(rl, ip)
+	recordFailure(rl, ip)
 
-	if remaining := rl.GetRemainingAttempts(ip); remaining != 3 {
+	if remaining := rl.GetRemainingAttempts(ip, "alice"); remaining != 3 {
 		t.Errorf("Expected 3 remaining attempts, got %d", remaining)
 	}
 
 	// After being blocked
-	rl.RecordAttempt(ip)
-	rl.RecordAttempt(ip)
-	rl.RecordAttempt(ip) // This triggers block
+	recordFailure(rl, ip)
+	recordFailure(rl, ip)
+	recordFailure(rl, ip) // This triggers block
 
-	if remaining := rl.GetRemainingAttempts(ip); remaining != 0 {
+	if remaining := rl.GetRemainingAttempts(ip, "alice"); remaining != 0 {
 		t.Errorf("Expected 0 remaining attempts when blocked, got %d", remaining)
 	}
 }
 
 func TestRateLimiter_WindowExpiry(t *testing.T) {
 	config := RateLimiterConfig{
-		MaxAttempts:  3,
-		WindowPeriod: 100 * time.Millisecond,
-		BlockPeriod:  1 * time.Minute,
-		CleanupEvery: 1 * time.Hour,
+		MaxAttempts:        3,
+		MaxAddressAttempts: 3,
+		WindowPeriod:       100 * time.Millisecond,
+		BlockPeriod:        1 * time.Minute,
+		CleanupEvery:       1 * time.Hour,
 	}
 	rl := NewRateLimiter(config)
 	defer rl.Stop()
@@ -152,29 +181,30 @@ func TestRateLimiter_WindowExpiry(t *testing.T) {
 	ip := "192.168.1.5"
 
 	// Record 2 attempts
-	rl.RecordAttempt(ip)
-	rl.RecordAttempt(ip)
+	recordFailure(rl, ip)
+	recordFailure(rl, ip)
 
 	// Wait for window to expire
 	time.Sleep(150 * time.Millisecond)
 
 	// Next attempt should reset the counter
-	if rl.RecordAttempt(ip) {
+	if recordFailure(rl, ip) {
 		t.Error("Attempt after window expiry should not block")
 	}
 
 	// Should have 2 remaining (just used 1)
-	if remaining := rl.GetRemainingAttempts(ip); remaining != 2 {
+	if remaining := rl.GetRemainingAttempts(ip, "alice"); remaining != 2 {
 		t.Errorf("Expected 2 remaining attempts after window reset, got %d", remaining)
 	}
 }
 
 func TestRateLimiter_MultipleIPs(t *testing.T) {
 	config := RateLimiterConfig{
-		MaxAttempts:  2,
-		WindowPeriod: 1 * time.Minute,
-		BlockPeriod:  1 * time.Minute,
-		CleanupEvery: 1 * time.Hour,
+		MaxAttempts:        2,
+		MaxAddressAttempts: 2,
+		WindowPeriod:       1 * time.Minute,
+		BlockPeriod:        1 * time.Minute,
+		CleanupEvery:       1 * time.Hour,
 	}
 	rl := NewRateLimiter(config)
 	defer rl.Stop()
@@ -183,8 +213,8 @@ func TestRateLimiter_MultipleIPs(t *testing.T) {
 	ip2 := "192.168.1.11"
 
 	// Block ip1
-	rl.RecordAttempt(ip1)
-	rl.RecordAttempt(ip1)
+	recordFailure(rl, ip1)
+	recordFailure(rl, ip1)
 
 	// ip1 should be blocked
 	if !rl.IsBlocked(ip1) {
@@ -197,7 +227,7 @@ func TestRateLimiter_MultipleIPs(t *testing.T) {
 	}
 
 	// ip2 should have full attempts
-	if remaining := rl.GetRemainingAttempts(ip2); remaining != 2 {
+	if remaining := rl.GetRemainingAttempts(ip2, "alice"); remaining != 2 {
 		t.Errorf("ip2 should have 2 remaining attempts, got %d", remaining)
 	}
 }
@@ -239,10 +269,11 @@ func TestRateLimiter_ZeroConfig(t *testing.T) {
 
 func TestRateLimiter_Cleanup(t *testing.T) {
 	config := RateLimiterConfig{
-		MaxAttempts:  2,
-		WindowPeriod: 50 * time.Millisecond,
-		BlockPeriod:  50 * time.Millisecond,
-		CleanupEvery: 100 * time.Millisecond,
+		MaxAttempts:        2,
+		MaxAddressAttempts: 2,
+		WindowPeriod:       50 * time.Millisecond,
+		BlockPeriod:        50 * time.Millisecond,
+		CleanupEvery:       100 * time.Millisecond,
 	}
 	rl := NewRateLimiter(config)
 	defer rl.Stop()
@@ -250,13 +281,13 @@ func TestRateLimiter_Cleanup(t *testing.T) {
 	ip := "192.168.1.20"
 
 	// Record an attempt
-	rl.RecordAttempt(ip)
+	recordFailure(rl, ip)
 
 	// Wait for cleanup to run
 	time.Sleep(200 * time.Millisecond)
 
 	// Entry should be cleaned up, so remaining should be max
-	if remaining := rl.GetRemainingAttempts(ip); remaining != config.MaxAttempts {
+	if remaining := rl.GetRemainingAttempts(ip, "alice"); remaining != config.MaxAttempts {
 		t.Errorf("Expected %d remaining after cleanup, got %d", config.MaxAttempts, remaining)
 	}
 }
@@ -264,10 +295,11 @@ func TestRateLimiter_Cleanup(t *testing.T) {
 func TestRateLimiter_Middleware(t *testing.T) {
 	t.Run("allows requests when not blocked", func(t *testing.T) {
 		config := RateLimiterConfig{
-			MaxAttempts:  3,
-			WindowPeriod: 1 * time.Minute,
-			BlockPeriod:  1 * time.Minute,
-			CleanupEvery: 1 * time.Hour,
+			MaxAttempts:        3,
+			MaxAddressAttempts: 3,
+			WindowPeriod:       1 * time.Minute,
+			BlockPeriod:        1 * time.Minute,
+			CleanupEvery:       1 * time.Hour,
 		}
 		rl := NewRateLimiter(config)
 		defer rl.Stop()
@@ -297,17 +329,18 @@ func TestRateLimiter_Middleware(t *testing.T) {
 
 	t.Run("blocks requests when IP is rate limited", func(t *testing.T) {
 		config := RateLimiterConfig{
-			MaxAttempts:  2,
-			WindowPeriod: 1 * time.Minute,
-			BlockPeriod:  1 * time.Minute,
-			CleanupEvery: 1 * time.Hour,
+			MaxAttempts:        2,
+			MaxAddressAttempts: 2,
+			WindowPeriod:       1 * time.Minute,
+			BlockPeriod:        1 * time.Minute,
+			CleanupEvery:       1 * time.Hour,
 		}
 		rl := NewRateLimiter(config)
 		defer rl.Stop()
 
 		// Block the IP by recording max attempts
-		rl.RecordAttempt("0.0.0.0") // Fiber test uses 0.0.0.0 as default IP
-		rl.RecordAttempt("0.0.0.0")
+		recordFailure(rl, "0.0.0.0") // Fiber test uses 0.0.0.0 as default IP
+		recordFailure(rl, "0.0.0.0")
 
 		app := fiber.New()
 		app.Use(rl.Middleware())
@@ -327,7 +360,7 @@ func TestRateLimiter_Middleware(t *testing.T) {
 		}
 
 		body, _ := io.ReadAll(resp.Body)
-		if string(body) != "Too many failed login attempts. Please try again later." {
+		if string(body) != "Too many failed sign-ins from your address. Please try again in 1 minutes." {
 			t.Errorf("Expected rate limit message, got '%s'", string(body))
 		}
 	})

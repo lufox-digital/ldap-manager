@@ -342,6 +342,9 @@ server {
 }
 ```
 
+Name every proxy between the clients and LDAP Manager in `TRUSTED_PROXIES`, by its address, and no client address; see
+[Production setup](../../README.md#production-setup).
+
 #### Certificate Management
 
 Use proper certificate management:
@@ -419,8 +422,14 @@ location / {
     deny all;
 
     proxy_pass http://localhost:3000;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
 }
 ```
+
+Name every proxy between the clients and LDAP Manager in `TRUSTED_PROXIES`, by its address, and no client address; see
+[Production setup](../../README.md#production-setup).
 
 ---
 

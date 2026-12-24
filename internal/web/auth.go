@@ -46,8 +46,7 @@ func (a *App) loginHandler(c fiber.Ctx) error {
 	}
 	defer sess.Release()
 
-	username := c.FormValue("username")
-	password := c.FormValue("password")
+	username, password := postedCredentials(c)
 
 	// renderLogin shows the form again with a message, the username kept
 	// and the version in the footer, as on a fresh visit.
@@ -73,19 +72,15 @@ func (a *App) loginHandler(c fiber.Ctx) error {
 	}
 
 	if username != "" && password != "" {
-		dn, authErr := a.authenticateUser(username, password)
-		if authErr != nil {
-			return renderLogin(a.recordFailedLogin(c.IP(), username, authErr))
+		attempt, reached := a.rateLimiter.Reserve(c.IP(), username)
+		if attempt == nil {
+			return a.refuseTooManyAttempts(c, username, reached)
 		}
 
-		// The directory accepted the credentials; the login restriction
-		// decides before any session exists.
-		if refusal := a.refuseLogin(c.IP(), dn, username, password); refusal != "" {
+		dn, refusal := a.checkSignIn(attempt, username, password)
+		if refusal != "" {
 			return renderLogin(refusal)
 		}
-
-		// Successful login - reset rate limit counter
-		a.rateLimiter.ResetAttempts(c.IP())
 
 		// Regenerate session ID to prevent session fixation attacks
 		if err := sess.Regenerate(); err != nil {
@@ -113,21 +108,90 @@ func (a *App) loginHandler(c fiber.Ctx) error {
 	return renderLogin("")
 }
 
+// postedCredentials returns the user name and the password of a POST form, in
+// either encoding. They are not read from the address of the request: every web
+// page can make a browser open an address, which must not count as an attempt,
+// and a password there ends up in logs.
+func postedCredentials(c fiber.Ctx) (username, password string) {
+	if c.Method() != fiber.MethodPost {
+		return "", ""
+	}
+
+	if form, err := c.MultipartForm(); err == nil {
+		first := func(name string) string {
+			if values := form.Value[name]; len(values) > 0 {
+				return values[0]
+			}
+
+			return ""
+		}
+
+		return first("username"), first("password")
+	}
+
+	form := c.Request().PostArgs()
+
+	return string(form.Peek("username")), string(form.Peek("password"))
+}
+
+// refuseTooManyAttempts answers an attempt that the limiter does not admit
+// because of the limit reached. The password is not checked.
+func (a *App) refuseTooManyAttempts(c fiber.Ctx, username string, reached limitReason) error {
+	log.Warn().
+		Str("username", username).
+		Str("ip", c.IP()).
+		Msg("sign-in refused: too many failed or running attempts")
+
+	return sendError(c, fiber.StatusTooManyRequests, "Too many attempts", a.rateLimiter.refusal(reached))
+}
+
+// checkSignIn checks the credentials and the login restriction, and settles the
+// attempt. It returns the DN of an admitted account, or the message for a
+// refused one.
+//
+// The check does not follow the request, so an attempt whose client has gone
+// is counted like any other. One that ends without an answer here counts as
+// failed.
+func (a *App) checkSignIn(attempt *signInAttempt, username, password string) (dn, refusal string) {
+	defer attempt.Fail()
+
+	dn, direct, err := a.authenticateUser(username, password)
+	if err != nil {
+		return "", a.recordFailedLogin(attempt, username, err)
+	}
+
+	// The directory accepted the credentials; the login restriction decides
+	// before any session exists.
+	if refusal := a.refuseLogin(attempt, dn, username, password); refusal != "" {
+		return "", refusal
+	}
+
+	if direct {
+		// A user with the same name may be another account, which the failed
+		// attempts were for: they stay.
+		attempt.Release()
+	} else {
+		attempt.Succeed()
+	}
+
+	return dn, ""
+}
+
 // recordFailedLogin counts a login that the directory rejected, logs it and
 // returns the message for the form.
-func (a *App) recordFailedLogin(ip, username string, err error) string {
-	blocked := a.rateLimiter.RecordAttempt(ip)
+func (a *App) recordFailedLogin(attempt *signInAttempt, username string, err error) string {
+	reached := attempt.Fail()
 
 	// Log username for security audit trail - intentional per OWASP logging guidelines
 	log.Warn().
 		Err(err).
 		Str("username", username).
-		Str("ip", ip).
-		Int("remaining_attempts", a.rateLimiter.GetRemainingAttempts(ip)).
+		Str("ip", attempt.ip).
+		Int("remaining_attempts", a.rateLimiter.GetRemainingAttempts(attempt.ip, username)).
 		Msg("failed login attempt")
 
-	if blocked {
-		return "Too many failed login attempts. Please try again later."
+	if reached != limitNone {
+		return a.rateLimiter.refusal(reached)
 	}
 
 	return "Invalid username or password."
@@ -139,8 +203,8 @@ func (a *App) recordFailedLogin(ip, username string, err error) string {
 //
 // A refusal counts as a failed attempt; a check that could not be completed does
 // not, because the block would hit everyone behind this address for a fault of
-// the directory or the configuration. Neither resets the counter.
-func (a *App) refuseLogin(ip, dn, username, password string) string {
+// the directory or the configuration. Neither forgets earlier failures.
+func (a *App) refuseLogin(attempt *signInAttempt, dn, username, password string) string {
 	err := a.checkLoginAccess(dn, username, password, nil)
 	if err == nil {
 		return ""
@@ -150,36 +214,39 @@ func (a *App) refuseLogin(ip, dn, username, password string) string {
 		Err(err).
 		Str("username", username).
 		Str("dn", dn).
-		Str("ip", ip).
+		Str("ip", attempt.ip).
 		Msg("login refused by the login restriction")
 
 	if errors.Is(err, errLoginNotPermitted) {
-		a.rateLimiter.RecordAttempt(ip)
+		attempt.Fail()
 
 		return "Your account is not permitted to use LDAP Manager."
 	}
+
+	attempt.Release()
 
 	return "Your permission to use LDAP Manager could not be checked. Please try again later."
 }
 
 // authenticateUser verifies credentials and returns the user's DN.
 // Tries service account lookup first, then UPN bind (AD), then direct bind
-// as fallback for non-person accounts (e.g. OpenLDAP admin).
-func (a *App) authenticateUser(username, password string) (string, error) {
+// as fallback for non-person accounts (e.g. OpenLDAP admin). direct says that
+// the fallback signed the account in.
+func (a *App) authenticateUser(username, password string) (dn string, direct bool, err error) {
 	var primaryAuthErr error
 
 	if a.ldapReadonly != nil {
 		// Service account available: use it to look up user and verify password
 		user, err := a.ldapReadonly.CheckPasswordForSAMAccountName(username, password)
 		if err == nil {
-			return user.DN(), nil
+			return user.DN(), false, nil
 		}
 		primaryAuthErr = err
 	} else {
 		// No service account: authenticate via UPN bind (Active Directory)
 		user, err := a.authenticateViaUPNBind(username, password)
 		if err == nil {
-			return user.DN(), nil
+			return user.DN(), false, nil
 		}
 		primaryAuthErr = err
 	}
@@ -188,11 +255,11 @@ func (a *App) authenticateUser(username, password string) (string, error) {
 	// (e.g. OpenLDAP root admin cn=admin that isn't an inetOrgPerson entry).
 	dn, bindErr := a.authenticateViaDirectBind(username, password)
 	if bindErr == nil {
-		return dn, nil
+		return dn, true, nil
 	}
 
 	// Return the original error (more informative than direct bind error)
-	return "", primaryAuthErr
+	return "", false, primaryAuthErr
 }
 
 // authenticateViaDirectBind tries binding directly with common DN patterns.

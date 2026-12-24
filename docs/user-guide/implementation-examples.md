@@ -228,7 +228,7 @@ Production-ready high-availability deployment:
 ```nginx
 # nginx load balancer configuration
 upstream ldap_manager_backend {
-    least_conn;
+    least_conn;  # Or ip_hash for session affinity, which improves cache performance
     server ldap-manager-1:3000 max_fails=3 fail_timeout=30s;
     server ldap-manager-2:3000 max_fails=3 fail_timeout=30s;
     server ldap-manager-3:3000 max_fails=3 fail_timeout=30s;
@@ -261,9 +261,6 @@ server {
         proxy_connect_timeout 5s;
         proxy_read_timeout 60s;
         proxy_send_timeout 60s;
-
-        # Session affinity (optional, improves cache performance)
-        ip_hash;
     }
 
     # Health check endpoint
@@ -280,6 +277,15 @@ server {
     return 301 https://$server_name$request_uri;
 }
 ```
+
+Name the load balancer, and every proxy in front of it, in the environment of each instance, by its address:
+
+```bash
+TRUSTED_PROXIES=172.30.0.10  # the address of nginx as LDAP Manager sees it
+```
+
+The sign-in limit counts per client only when no client address matches `TRUSTED_PROXIES`; see
+[Production setup](../../README.md#production-setup).
 
 #### Kubernetes Deployment
 
@@ -500,10 +506,22 @@ location / {
     auth_request_set $groups $upstream_http_x_groups;
 
     proxy_pass http://ldap-manager:3000;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
     proxy_set_header X-Remote-User $user;
     proxy_set_header X-Remote-Groups $groups;
 }
 ```
+
+Name this nginx, and every proxy in front of it, in the environment of LDAP Manager, by its address:
+
+```bash
+TRUSTED_PROXIES=172.30.0.10  # the address of nginx as LDAP Manager sees it
+```
+
+The sign-in limit counts per client only when no client address matches `TRUSTED_PROXIES`; see
+[Production setup](../../README.md#production-setup).
 
 ### Monitoring Integration
 

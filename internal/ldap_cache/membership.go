@@ -55,21 +55,29 @@ func completeMemberships(users []ldap.User, groups []ldap.Group, computers []lda
 	listed := memberGroupIndex(groups)
 	unlisted := make(map[membership]struct{})
 
+	// claimed holds, for each DN, the groups that its records name. Active
+	// Directory returns a computer among the users too: the second loop gives both
+	// records what either of them names.
+	claimed := make(map[string][]string, len(names))
+
 	for _, kind := range kinds {
 		for i := range kind.count {
 			dn, memberOf := kind.entry(i)
-			own := ownDNs(*memberOf, names)
+			claimed[dn] = ownDNs(slices.Concat(claimed[dn], *memberOf), names)
 
-			// Active Directory returns a computer among the users too: the second
-			// entry of the same DN finds here what the first one added.
 			before := len(listed[dn])
-			listed[dn] = addToLists(dn, own, listed[dn], groupByDN)
+			listed[dn] = addToLists(dn, claimed[dn], listed[dn], groupByDN)
 
 			for _, groupDN := range listed[dn][before:] {
 				unlisted[membershipOf(dn, groupDN)] = struct{}{}
 			}
+		}
+	}
 
-			*memberOf = unionDNs(own, listed[dn])
+	for _, kind := range kinds {
+		for i := range kind.count {
+			dn, memberOf := kind.entry(i)
+			*memberOf = unionDNs(claimed[dn], listed[dn])
 		}
 	}
 

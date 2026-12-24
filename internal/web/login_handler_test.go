@@ -187,7 +187,7 @@ func TestLoginHandler_RateLimitBlock(t *testing.T) {
 	// Use a username with LDAP DN-banned chars so authentication fails.
 	body := "username=bad%3Dinjected&password=wrong" // pragma: allowlist secret
 
-	// First attempt — records as failed, may or may not block (threshold 1).
+	// The first attempt fails and reaches the limit.
 	req1 := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/login",
 		strings.NewReader(body))
 	req1.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -198,9 +198,8 @@ func TestLoginHandler_RateLimitBlock(t *testing.T) {
 	}
 	_ = resp1.Body.Close()
 
-	// Second attempt — should be blocked by rate limiter at middleware level,
-	// but we mounted the handler without the Middleware() wrapper so blocking
-	// here exercises the `blocked` branch inside loginHandler itself.
+	// The handler is mounted without the limiter's middleware, so it refuses
+	// the second attempt itself.
 	req2 := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/login",
 		strings.NewReader(body))
 	req2.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -211,9 +210,8 @@ func TestLoginHandler_RateLimitBlock(t *testing.T) {
 	}
 	defer func() { _ = resp2.Body.Close() }()
 
-	// Should render a login page (with rate-limit flash).
-	if resp2.StatusCode != http.StatusOK {
-		t.Errorf("expected 200 (login re-render with rate-limit flash), got %d", resp2.StatusCode)
+	if resp2.StatusCode != http.StatusTooManyRequests {
+		t.Errorf("expected 429, got %d", resp2.StatusCode)
 	}
 }
 
