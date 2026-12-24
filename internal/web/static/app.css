@@ -3338,6 +3338,18 @@ button.kv-edit__save {
    keeps the column as wide on narrow screens as its header used to. */
 .list-table__dn { min-width: 4.5rem; color: var(--fg-muted); font-family: var(--font-mono, monospace); font-size: 0.85rem; word-break: break-all; }
 
+/* Password expiry: the four columns fit a 375 px wide page when a long name
+   may break and the cells give up some padding. The minimum width keeps
+   ordinary names whole. */
+@media (max-width: 40rem) {
+  .expiry-table { font-size: 0.875rem; }
+  .expiry-table th, .expiry-table td, .expiry-table .list-table__sort-link { padding-inline: 0.25rem; }
+  .expiry-table .list-table__sort-th { padding: 0; }
+  .expiry-table td:nth-child(-n+2) { min-width: 4.5rem; overflow-wrap: anywhere; }
+  .expiry-table .list-row__badge { display: inline-block; }
+}
+.list-graph-toggle__link { color: var(--fg); text-decoration: underline; }
+
 /* Search input directly above the table — same data-search-filter
    wiring as the list view, so v2-search-filter.js handles row-hide
    without further JS. */
