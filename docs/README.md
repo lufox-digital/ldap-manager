@@ -80,4 +80,4 @@ root.
 
 ---
 
-Last updated: September 2025 | [Edit on GitHub](../../docs/)
+Last updated: September 2025
