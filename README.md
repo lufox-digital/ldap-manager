@@ -145,9 +145,10 @@ Three settings have to agree, or logins fail with a CSRF error:
     share one count, that of the proxy.
   - let clients reach the app through the proxy only.
 
-  Five failed sign-ins with one user name from one address within 15 minutes
-  block that name from that address for 15 minutes, and 20 with any names block
-  the address. An IPv6 address counts together with its whole `/64`. Attempts
+  Five failed sign-ins with one user name from one address block that name from
+  that address for 15 minutes, and 20 with any names block the address. Failed
+  sign-ins with one name add up for 15 minutes from the first of them, then they
+  are forgotten. An IPv6 address counts together with its whole `/64`. Attempts
   whose password check still runs count, too. A sign-in clears the failed
   attempts of its own user name only, and none after a direct bind, as with
   `cn=admin`. The limits have no setting.

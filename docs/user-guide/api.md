@@ -81,7 +81,7 @@ Set-Cookie: session=abc123...; HttpOnly; SameSite=Strict; Path=/
 4. On failure: Display login form with error message
 5. After five failed attempts with one username from one address, that username is refused from that address for 15
    minutes. After 20 failed attempts with any usernames, the address is refused for 15 minutes. Attempts that still run
-   count, too
+   count, too. Failed attempts with one username add up for 15 minutes from the first of them, then they are forgotten
 
 ### Logout Endpoint
 
