@@ -524,6 +524,9 @@ server {
 }
 ```
 
+Set `TRUSTED_PROXIES` of LDAP Manager to the address of this proxy only; see
+[Production setup](../../README.md#production-setup).
+
 #### Container Orchestration
 
 ```yaml

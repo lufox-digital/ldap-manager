@@ -278,6 +278,15 @@ server {
 }
 ```
 
+Name only the load balancer as a trusted proxy in the environment of each instance, by its address:
+
+```bash
+TRUSTED_PROXIES=172.30.0.10  # the address of nginx as LDAP Manager sees it
+```
+
+The sign-in limit counts per client only when no client address matches `TRUSTED_PROXIES`; see
+[Production setup](../../README.md#production-setup).
+
 #### Kubernetes Deployment
 
 ```yaml
@@ -504,6 +513,15 @@ location / {
     proxy_set_header X-Remote-Groups $groups;
 }
 ```
+
+Name only this nginx as a trusted proxy in the environment of LDAP Manager, by its address:
+
+```bash
+TRUSTED_PROXIES=172.30.0.10  # the address of nginx as LDAP Manager sees it
+```
+
+The sign-in limit counts per client only when no client address matches `TRUSTED_PROXIES`; see
+[Production setup](../../README.md#production-setup).
 
 ### Monitoring Integration
 

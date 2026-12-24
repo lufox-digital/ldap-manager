@@ -501,6 +501,9 @@ server {
 }
 ```
 
+Set `TRUSTED_PROXIES` of LDAP Manager to the address of this proxy only; see
+[Production setup](../../README.md#production-setup).
+
 ### Apache
 
 ```apache
@@ -592,6 +595,7 @@ services:
       LDAP_IS_AD: "true"
       PERSIST_SESSIONS: "true"
       SESSION_PATH: /data/sessions.bbolt
+      TRUSTED_PROXIES: 172.30.0.10 # Only the load balancer, by its fixed address
     volumes:
       - sessions:/data
     networks:
@@ -613,7 +617,8 @@ services:
     volumes:
       - ./nginx-lb.conf:/etc/nginx/nginx.conf:ro
     networks:
-      - ldap-net
+      ldap-net:
+        ipv4_address: 172.30.0.10
     depends_on:
       - ldap-manager-1
       - ldap-manager-2
@@ -625,7 +630,13 @@ volumes:
 networks:
   ldap-net:
     driver: bridge
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
 ```
+
+The sign-in limit counts per client only when `TRUSTED_PROXIES` names the load balancer and matches no client address;
+see [Production setup](../../README.md#production-setup).
 
 **Nginx Load Balancer Config:**
 

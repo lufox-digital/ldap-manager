@@ -342,6 +342,9 @@ server {
 }
 ```
 
+Set `TRUSTED_PROXIES` of LDAP Manager to the address of this proxy only; see
+[Production setup](../../README.md#production-setup).
+
 #### Certificate Management
 
 Use proper certificate management:
@@ -424,6 +427,9 @@ location / {
     proxy_set_header X-Forwarded-Proto $scheme;
 }
 ```
+
+Set `TRUSTED_PROXIES` of LDAP Manager to the address of this proxy only; see
+[Production setup](../../README.md#production-setup).
 
 ---
 
