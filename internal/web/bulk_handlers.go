@@ -263,8 +263,9 @@ func (a *App) bulkAddToGroup(c fiber.Ctx) error {
 }
 
 // bulkRemoveFromGroup removes each user in target_dn[] from the group_dn.
-// Same batching semantics as bulkAddToGroup: per-entry failures are logged
-// but do not abort the batch.
+// Per-entry failures are logged and summarised in the flash banner but do not
+// abort the batch. The list filtered by a group also shows members that only
+// their own memberOf records, and the directory refuses to remove those.
 //
 //nolint:dupl // Parallel structure with bulkAddToGroup and bulkAddMembersToGroups.
 func (a *App) bulkRemoveFromGroup(c fiber.Ctx) error {
@@ -285,8 +286,14 @@ func (a *App) bulkRemoveFromGroup(c fiber.Ctx) error {
 	defer func() { _ = client.Close() }()
 
 	removed := 0
+	var firstErr error
+
 	for _, userDN := range targets {
 		if err := client.RemoveUserFromGroup(userDN, groupDN); err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+
 			log.Warn().Err(err).Str("user", userDN).Str("group", groupDN).Msg("bulk remove-from-group failed for user")
 
 			continue
@@ -307,7 +314,24 @@ func (a *App) bulkRemoveFromGroup(c fiber.Ctx) error {
 		Str("group", groupDN).
 		Msg("bulk remove-from-group complete")
 
+	if firstErr != nil {
+		a.setFlash(c, templates.ErrorFlash(removalFailureText(removed, len(targets), firstErr)))
+	}
+
 	return redirectToList(c, usersListPath)
+}
+
+// removalFailureText says how many of total users left the group and why the
+// first of the others did not. The rest can have failed for other reasons, which
+// the log holds.
+func removalFailureText(removed, total int, firstErr error) string {
+	result := fmt.Sprintf("Removed %d / %d", removed, total)
+	if removed == 0 {
+		result = fmt.Sprintf("Failed to remove any of %d", total)
+	}
+
+	return fmt.Sprintf("%s user%s from the group. First reason: %s",
+		result, pluralSuffix(total), humaniseLDAPError(firstErr))
 }
 
 // bulkDeleteUsers deletes each user in target_dn[]. Per-entry failures

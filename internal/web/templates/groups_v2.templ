@@ -24,7 +24,10 @@ type GroupDrawerVM struct {
 	OUPivotHref     string       // URL-encoded pivot link, e.g. "/groups?ou=ou%3DGroups"
 	CSRFToken       string       // current-session CSRF token used by embedded POST forms
 	UnassignedUsers []ldap.User  // users NOT in this group, for the "add user" datalist
-	ChildGroups     []ldap.Group // groups whose DN appears in this group's `member` attribute
+	ChildGroups     []ldap.Group // groups that are direct members of this group
+	Unlisted        map[string]bool // DNs of the members and child groups that only their own memberOf records
+	UnlistedParents map[string]bool // DNs of the parent groups that only this group's memberOf records
+	Computers       int          // number of computers that are direct members of this group
 	AddableChildren []ldap.Group // groups eligible to become children (not self, not current children, not ancestors)
 	AddableParents  []ldap.Group // groups eligible to become parents (not self, not current parents, not descendants)
 	FlashError      string       // set by modify handlers when an LDAP op fails; shown inline
@@ -196,7 +199,7 @@ templ groupDrawerContentsCtx(vm GroupDrawerVM, inDrawer bool) {
 			} else {
 				<h1 class="drawer__title">{ vm.Group.CN() }</h1>
 			}
-			<p class="drawer__sub">{ fmt.Sprintf("%d members", len(vm.Group.Members)) }</p>
+			<p class="drawer__sub">{ memberSummary(vm) }</p>
 		</div>
 		@pinStarButton("group", vm.Group.DN(), vm.Pinned, vm.CSRFToken)
 	</header>
@@ -252,10 +255,14 @@ templ groupDrawerContentsCtx(vm GroupDrawerVM, inDrawer bool) {
 				<p class="drawer__empty-inline">None.</p>
 			} else {
 				<ul class="drawer__tags">
-					for _, pg := range vm.Group.ParentGroups {
+					for i, pg := range vm.Group.ParentGroups {
 						<li class="drawer__tag-row">
-							<a class="drawer__tag" href={ groupDetailHref(pg) } title={ pg.DN() }>{ pg.CN() }</a>
-							if directoryWritesAllowed(ctx) {
+							<a class="drawer__tag" href={ groupDetailHref(pg) } title={ pg.DN() } if vm.UnlistedParents[pg.DN()] {
+	aria-describedby={ unlistedID("parent", i) }
+}>{ pg.CN() }</a>
+							if vm.UnlistedParents[pg.DN()] {
+								@unlistedMark(unlistedID("parent", i))
+							} else if directoryWritesAllowed(ctx) {
 								<form
 									class="drawer__tag-remove-form"
 									method="post"
@@ -277,6 +284,10 @@ templ groupDrawerContentsCtx(vm GroupDrawerVM, inDrawer bool) {
 						</li>
 					}
 				</ul>
+				if len(vm.UnlistedParents) > 0 {
+					@unlistedNote("this group's", "the parent group", directoryWritesAllowed(ctx),
+						directoryWritesAllowed(ctx) && offersUnlisted(vm.Group.ParentGroups, vm.UnlistedParents, vm.AddableParents))
+				}
 			}
 		</section>
 	}
@@ -292,10 +303,14 @@ templ groupDrawerContentsCtx(vm GroupDrawerVM, inDrawer bool) {
 				<p class="drawer__empty-inline">None.</p>
 			} else {
 				<ul class="drawer__tags">
-					for _, cg := range vm.ChildGroups {
+					for i, cg := range vm.ChildGroups {
 						<li class="drawer__tag-row">
-							<a class="drawer__tag" href={ groupDetailHref(cg) } title={ cg.DN() }>{ cg.CN() }</a>
-							if directoryWritesAllowed(ctx) {
+							<a class="drawer__tag" href={ groupDetailHref(cg) } title={ cg.DN() } if vm.Unlisted[cg.DN()] {
+	aria-describedby={ unlistedID("child", i) }
+}>{ cg.CN() }</a>
+							if vm.Unlisted[cg.DN()] {
+								@unlistedMark(unlistedID("child", i))
+							} else if directoryWritesAllowed(ctx) {
 								<form
 									class="drawer__tag-remove-form"
 									method="post"
@@ -317,24 +332,32 @@ templ groupDrawerContentsCtx(vm GroupDrawerVM, inDrawer bool) {
 						</li>
 					}
 				</ul>
+				if hasUnlisted(vm.ChildGroups, vm.Unlisted) {
+					@unlistedNote("the child group's", "this group", directoryWritesAllowed(ctx),
+						directoryWritesAllowed(ctx) && offersUnlisted(vm.ChildGroups, vm.Unlisted, vm.AddableChildren))
+				}
 			}
 		</section>
 	}
 	<section class="drawer__section">
 		<h3 class="drawer__section-title">
-			{ fmt.Sprintf("Members · %d", len(vm.Group.Members)) }
+			{ fmt.Sprintf("Users · %d", len(vm.Group.Members)) }
 		</h3>
 		if directoryWritesAllowed(ctx) {
 			@groupAddUserForm(vm)
 		}
 		if len(vm.Group.Members) == 0 {
-			<p class="drawer__empty-inline">No members.</p>
+			<p class="drawer__empty-inline">No users.</p>
 		} else {
 			<ul class="drawer__tags">
-				for _, u := range limitMembers(vm.Group.Members, 20) {
+				for i, u := range limitMembers(vm.Group.Members, 20) {
 					<li class="drawer__tag-row">
-						<a class="drawer__tag" href={ userDetailHref(u) } title={ u.DN() }>{ u.CN() }</a>
-						if directoryWritesAllowed(ctx) {
+						<a class="drawer__tag" href={ userDetailHref(u) } title={ u.DN() } if vm.Unlisted[u.DN()] {
+	aria-describedby={ unlistedID("user", i) }
+}>{ u.CN() }</a>
+						if vm.Unlisted[u.DN()] {
+							@unlistedMark(unlistedID("user", i))
+						} else if directoryWritesAllowed(ctx) {
 							<form
 								class="drawer__tag-remove-form"
 								method="post"
@@ -358,6 +381,10 @@ templ groupDrawerContentsCtx(vm GroupDrawerVM, inDrawer bool) {
 					</li>
 				}
 			</ul>
+			if hasUnlisted(vm.Group.Members, vm.Unlisted) {
+				@unlistedNote("the user's", "this group", directoryWritesAllowed(ctx),
+					directoryWritesAllowed(ctx) && offersUnlisted(vm.Group.Members, vm.Unlisted, vm.UnassignedUsers))
+			}
 			if len(vm.Group.Members) > 20 {
 				<p class="drawer__empty-inline">
 					<a class="drawer__pivot-inline" href={ membersListHref(asLdapGroup(vm.Group)) }>
@@ -417,9 +444,9 @@ templ groupDrawerContentsCtx(vm GroupDrawerVM, inDrawer bool) {
 			}
 			if len(vm.Group.Members) > 0 {
 				<li>
-					<a class="drawer__pivot" href={ membersListHref(asLdapGroup(vm.Group)) } aria-label={ fmt.Sprintf("View all %d members as user list", len(vm.Group.Members)) } title="View all members">
+					<a class="drawer__pivot" href={ membersListHref(asLdapGroup(vm.Group)) } aria-label={ fmt.Sprintf("View all %d users as user list", len(vm.Group.Members)) } title="View all users">
 						<span class="drawer__pivot-icon" aria-hidden="true">@iconList()</span>
-						<span class="drawer__pivot-text">{ fmt.Sprintf("View all %d members as user list", len(vm.Group.Members)) }</span>
+						<span class="drawer__pivot-text">{ fmt.Sprintf("View all %d users as user list", len(vm.Group.Members)) }</span>
 					</a>
 				</li>
 			}

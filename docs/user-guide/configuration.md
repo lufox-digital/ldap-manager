@@ -166,6 +166,33 @@ group is set. If the membership cannot be checked, the unlock is refused too. Th
 [Account security](account-security.md#unlocking-a-locked-account) for the rights, the privileged-account rule and the
 log line.
 
+### Direct members
+
+One rule decides who is a direct member of a group, on every page and in every filter, count, graph and export: an entry
+is a member when the group's member list names it, or when the entry's own `memberOf` names the group. A directory can
+hold only one of the two records: OpenLDAP fills `memberOf` only with the memberof overlay, and a member list can be
+hidden from the signed-in user. Nested groups are not followed, and the primary group of an Active Directory user appears
+in neither record.
+
+**The member count** in the group list, its table and its sort, on the group page, in the graph and in the export is the
+number of direct members of every kind: users, computers and groups, each once. It includes members whose entry the
+signed-in user may not read. When not all members are users, the group page says how many of each kind there are.
+
+**Memberships that only `memberOf` records** are marked "not on the member list" on the group, user and computer page.
+The group's member list, as far as the signed-in user can read it, does not name the member. Two causes are known: the
+memberof overlay of OpenLDAP was switched off and left old values behind, or the member list is hidden from the user.
+The pages offer no removal for such a membership, because a removal changes the member list and the directory refuses
+to remove a name that is not on it. The add forms offer the entry, and adding it writes it to the list; a directory
+whose hidden list holds it already answers that the membership is in place. An old `memberOf` value stays in the
+directory also after the member was added and removed again, and the membership then comes back when the pages read
+the directory the next time. The value has to be corrected in the directory.
+
+The list of users filtered by a group shows these members too. When a removal of selected users fails for some of them,
+the next page says how many were removed and gives the reason of the first failure. The log names every failed user.
+
+The admin check uses the same rule. The restriction of the sign-in (`LDAP_ALLOWED_GROUPS`) reads the group's member list
+only; see [Restricting who may sign in](#restricting-who-may-sign-in).
+
 ### Membership cycles
 
 LDAP Manager refuses to add a group to a group when that would make a group a member of itself, directly or through
@@ -219,7 +246,7 @@ description (`description`), enabled (`enabled`), last logon (`lastLogon`, UTC, 
 (`dn`). Groups: name, description, member count (`memberCount`), member of, DN. Computers: name, account name
 (`accountName`: `sAMAccountName` on Active Directory, else `cn`), DNS host name (`dNSHostName`), operating system
 (`operatingSystem`), OS version (`operatingSystemVersion`), description, enabled, last logon, member of, DN. "Member of"
-lists the groups whose `memberOf` value or member list names the entry, limited to groups the user can read. The member
+lists the groups the entry is a [direct member](#direct-members) of, limited to groups the user can read. The member
 DNs of a group are not exported, because the list can name entries the user may not read.
 
 **CSV.** Group DNs in "member of" are separated by `;`. The file is UTF-8 with a byte order mark, and every field is

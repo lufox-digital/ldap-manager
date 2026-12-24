@@ -3,6 +3,7 @@ package web
 
 import (
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 
@@ -35,17 +36,34 @@ func (a *App) buildGroupDrawerVM(dir *ldap_cache.Manager, groupDN, viewerDN stri
 	fullGroup := populateMembersForGroup(dir, &group)
 	ouName := immediateOU(groupDN)
 
-	unassigned := filterUnassignedUsers(dir.FindUsers(true), fullGroup)
+	// The forms also offer the members and groups whose membership only a
+	// memberOf records: adding them writes them to the member list.
+	unlisted, listedUsers := map[string]bool{}, *fullGroup
+	listedUsers.Members = slices.DeleteFunc(slices.Clone(fullGroup.Members), func(u ldap.User) bool {
+		return markUnlisted(unlisted, u.DN(), dir.OnlyInMemberOf(u.DN(), groupDN))
+	})
+
+	// The page cuts a long list, and a marked user must not fall behind the cut.
+	markedFirst(fullGroup.Members, unlisted, func(u ldap.User) string { return u.DN() })
+
+	unassigned := filterUnassignedUsers(dir.FindUsers(true), &listedUsers)
 	sortUsersByCN(unassigned)
 
 	allGroups := dir.FindGroups()
 	childGroups := resolveChildGroups(&fullGroup.Group, allGroups)
 	sortGroupsByCN(childGroups)
 
-	addableChildren := filterAddableChildGroups(allGroups, &fullGroup.Group, childGroups)
+	listedChildren := slices.DeleteFunc(slices.Clone(childGroups), func(g ldap.Group) bool {
+		return markUnlisted(unlisted, g.DN(), dir.OnlyInMemberOf(g.DN(), groupDN))
+	})
+	addableChildren := filterAddableChildGroups(allGroups, &fullGroup.Group, listedChildren)
 	sortGroupsByCN(addableChildren)
 
-	addableParents := filterAddableParentGroups(allGroups, &fullGroup.Group, fullGroup.ParentGroups)
+	unlistedParents := map[string]bool{}
+	listedParents := slices.DeleteFunc(slices.Clone(fullGroup.ParentGroups), func(g ldap.Group) bool {
+		return markUnlisted(unlistedParents, g.DN(), dir.OnlyInMemberOf(groupDN, g.DN()))
+	})
+	addableParents := filterAddableParentGroups(allGroups, &fullGroup.Group, listedParents)
 	sortGroupsByCN(addableParents)
 
 	return templates.GroupDrawerVM{
@@ -55,9 +73,49 @@ func (a *App) buildGroupDrawerVM(dir *ldap_cache.Manager, groupDN, viewerDN stri
 		OUPivotHref:     buildGroupOUPivotHref(ouName),
 		UnassignedUsers: unassigned,
 		ChildGroups:     childGroups,
+		Computers:       countComputers(dir, group.Members),
+		Unlisted:        unlisted,
+		UnlistedParents: unlistedParents,
 		AddableChildren: addableChildren,
 		AddableParents:  addableParents,
 	}, true
+}
+
+// markUnlisted adds dn to set when unlisted is true, and returns unlisted.
+func markUnlisted(set map[string]bool, dn string, unlisted bool) bool {
+	if unlisted {
+		set[dn] = true
+	}
+
+	return unlisted
+}
+
+// markedFirst moves the entries that are in unlisted to the front and keeps the
+// order otherwise.
+func markedFirst[T any](entries []T, unlisted map[string]bool, dn func(T) string) {
+	slices.SortStableFunc(entries, func(a, b T) int {
+		switch markA, markB := unlisted[dn(a)], unlisted[dn(b)]; {
+		case markA == markB:
+			return 0
+		case markA:
+			return -1
+		default:
+			return 1
+		}
+	})
+}
+
+// countComputers returns how many of the member DNs are computers.
+func countComputers(dir *ldap_cache.Manager, memberDNs []string) int {
+	count := 0
+
+	for _, dn := range memberDNs {
+		if _, ok := dir.Computers.FindByDN(dn); ok {
+			count++
+		}
+	}
+
+	return count
 }
 
 // resolveChildGroups returns the subset of `allGroups` whose DN appears
@@ -143,7 +201,7 @@ func filterAddableParentGroups(allGroups []ldap.Group, self *ldap.Group, current
 	return out
 }
 
-// collectAncestorDNs walks the parent links (ldap_cache.ParentGroupDNs)
+// collectAncestorDNs walks the parent links (ldap_cache.MemberGroupLookup)
 // transitively up to a depth cap to
 // find every group that the target is (directly or indirectly) a member
 // of. Used for cycle detection on add-child.
@@ -153,8 +211,11 @@ func collectAncestorDNs(self *ldap.Group, allGroups []ldap.Group) []string {
 		byDN[allGroups[i].DN()] = &allGroups[i]
 	}
 
+	// One index serves the whole walk: a scan of every member list for each
+	// ancestor would make a deep hierarchy expensive.
+	lookup := ldap_cache.NewMemberGroupLookup(allGroups)
 	visited := map[string]struct{}{self.DN(): {}}
-	queue := ldap_cache.ParentGroupDNs(self, allGroups)
+	queue := lookup.GroupDNs(self.DN(), self.MemberOf)
 
 	for depth := 0; depth < 32 && len(queue) > 0; depth++ {
 		next := make([]string, 0)
@@ -167,7 +228,7 @@ func collectAncestorDNs(self *ldap.Group, allGroups []ldap.Group) []string {
 			visited[dn] = struct{}{}
 
 			if parent, ok := byDN[dn]; ok {
-				next = append(next, ldap_cache.ParentGroupDNs(parent, allGroups)...)
+				next = append(next, lookup.GroupDNs(dn, parent.MemberOf)...)
 			}
 		}
 

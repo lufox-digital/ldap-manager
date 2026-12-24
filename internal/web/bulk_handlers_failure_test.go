@@ -170,6 +170,9 @@ func TestBulkMembership_LDAPFailureLeavesCache(t *testing.T) {
 		mid, ok := lookupGroupByDN(app.ldapCache, fxMidDN)
 		require.True(t, ok)
 		assert.Contains(t, mid.Members, fxAliceDN, "failed removes are not applied to the cache")
+
+		_, body := getBody(t, app, "/users?view=list", cookies, nil)
+		assert.Contains(t, body, "Failed to remove any of 1 user from the group. First reason: ")
 	})
 
 	t.Run("add-members to groups", func(t *testing.T) {

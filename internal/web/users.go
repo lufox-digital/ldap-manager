@@ -135,6 +135,9 @@ func humaniseLDAPError(err error) string {
 	case strings.Contains(msg, "already exists"),
 		strings.Contains(msg, "Code 20"):
 		return "That membership is already in place."
+	case strings.Contains(msg, "No Such Attribute"),
+		strings.Contains(msg, "Code 16"):
+		return "The member list of the group does not name the member."
 	case strings.Contains(msg, "No Such Object"),
 		strings.Contains(msg, "Code 32"):
 		return "The target entry no longer exists in the directory."

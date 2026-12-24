@@ -38,15 +38,19 @@ func (a *App) buildComputerDrawerVM(dir *ldap_cache.Manager, computerDN, viewerD
 	}
 
 	var groups []ldap.Group
+
+	unlisted := map[string]bool{}
 	for _, g := range allGroups {
 		if _, ok := inGroup[g.DN()]; ok {
 			groups = append(groups, g)
+			markUnlisted(unlisted, g.DN(), dir.OnlyInMemberOf(computerDN, g.DN()))
 		}
 	}
 
 	return templates.ComputerDrawerVM{
 		Computer:    computer,
 		Groups:      groups,
+		Unlisted:    unlisted,
 		Pinned:      pinned,
 		OUName:      ouName,
 		OUPivotHref: buildComputerOUPivotHref(ouName),

@@ -8,6 +8,7 @@ package ldap_cache
 import (
 	"context"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -50,6 +51,11 @@ type Manager struct {
 	Users     Cache[ldap.User]     // Cached user entries with O(1) indexed lookups
 	Groups    Cache[ldap.Group]    // Cached group entries with O(1) indexed lookups
 	Computers Cache[ldap.Computer] // Cached computer entries with O(1) indexed lookups
+
+	// unlisted holds the memberships of a snapshot that no member list names;
+	// see OnlyInMemberOf. nil in a cache that is refreshed.
+	unlistedMu sync.RWMutex
+	unlisted   map[membership]struct{}
 }
 
 // FullLDAPUser represents a user with populated group memberships.
@@ -477,73 +483,93 @@ func (m *Manager) PopulateGroupsForComputer(computer *ldap.Computer) *FullLDAPCo
 	return PopulateGroupsForComputerFromData(computer, m.Groups.Get())
 }
 
-// OnAddUserToGroup updates cache when a user is added to a group.
-// Synchronizes both user and group cache entries to maintain consistency.
+// OnAddUserToGroup updates cache when a user, a computer or a group is added to
+// a group. Synchronizes the entries of the member and of the group to maintain
+// consistency.
 // Should be called after successful LDAP operations to keep cache current.
 func (m *Manager) OnAddUserToGroup(userDN, groupDN string) {
-	m.Users.update(func(user *ldap.User) {
-		if user.DN() != userDN {
-			return
-		}
+	// The cache keeps its own copy: a DN from a form can lie in the memory of the
+	// request, which the next request overwrites.
+	userDN, groupDN = strings.Clone(userDN), strings.Clone(groupDN)
 
-		// A snapshot can be older than the directory and already hold the
-		// membership, so the change is added only once.
-		if !slices.Contains(user.Groups, groupDN) {
+	m.forgetUnlisted(userDN, groupDN)
+
+	// A snapshot can be older than the directory and already hold the
+	// membership, so the change is added only once.
+	m.Users.update(func(user *ldap.User) {
+		if sameDN(user.DN(), userDN) && !hasDN(user.Groups, groupDN) {
 			user.Groups = append(user.Groups, groupDN)
 		}
 	})
 
+	m.Computers.update(func(computer *ldap.Computer) {
+		if sameDN(computer.DN(), userDN) && !hasDN(computer.Groups, groupDN) {
+			computer.Groups = append(computer.Groups, groupDN)
+		}
+	})
+
 	m.Groups.update(func(group *ldap.Group) {
-		switch group.DN() {
-		case groupDN:
-			if !slices.Contains(group.Members, userDN) {
+		switch {
+		case sameDN(group.DN(), groupDN):
+			if !hasDN(group.Members, userDN) {
 				group.Members = append(group.Members, userDN)
 			}
-		case userDN:
+		case sameDN(group.DN(), userDN):
 			// The member is a nested group; directories that fill memberOf
 			// list the new parent there.
-			if !slices.Contains(group.MemberOf, groupDN) {
+			if !hasDN(group.MemberOf, groupDN) {
 				group.MemberOf = append(group.MemberOf, groupDN)
 			}
 		}
 	})
 }
 
-// OnRemoveUserFromGroup updates cache when a user is removed from a group.
-// Synchronizes both user and group cache entries to maintain consistency.
+// OnRemoveUserFromGroup updates cache when a user, a computer or a group is
+// removed from a group. Synchronizes the entries of the member and of the group
+// to maintain consistency.
 // Should be called after successful LDAP operations to keep cache current.
 func (m *Manager) OnRemoveUserFromGroup(userDN, groupDN string) {
+	m.forgetUnlisted(userDN, groupDN)
+
 	m.Users.update(func(user *ldap.User) {
-		if user.DN() != userDN {
+		if !sameDN(user.DN(), userDN) {
 			return
 		}
 
 		user.Groups = withoutDN(user.Groups, groupDN)
 	})
 
+	m.Computers.update(func(computer *ldap.Computer) {
+		if sameDN(computer.DN(), userDN) {
+			computer.Groups = withoutDN(computer.Groups, groupDN)
+		}
+	})
+
 	m.Groups.update(func(group *ldap.Group) {
-		switch group.DN() {
-		case groupDN:
+		switch {
+		case sameDN(group.DN(), groupDN):
 			group.Members = withoutDN(group.Members, userDN)
-		case userDN:
+		case sameDN(group.DN(), userDN):
 			// The member is a nested group; drop the parent from its memberOf.
 			group.MemberOf = withoutDN(group.MemberOf, groupDN)
 		}
 	})
 }
 
-// withoutDN returns list without dn. It builds a new slice instead of
+// withoutDN returns list without dn, compared as in sameDN: the service
+// account's cache keeps the spelling of the directory, and a removed
+// administrator must not stay in it. It builds a new slice instead of
 // shifting list in place: entries handed out by Cache.Get and FindByDN
 // share their slices' backing arrays with the cache, and a reader still
 // holding one must keep seeing what it read.
 func withoutDN(list []string, dn string) []string {
-	if !slices.Contains(list, dn) {
+	if !hasDN(list, dn) {
 		return list
 	}
 
 	out := make([]string, 0, len(list)-1)
 	for _, v := range list {
-		if v != dn {
+		if !sameDN(v, dn) {
 			out = append(out, v)
 		}
 	}
@@ -567,8 +593,8 @@ func (m *Manager) OnDeleteUser(userDN string) {
 	})
 }
 
-// OnDeleteGroup drops a group entry from the cache by DN and scrubs
-// memberOf references from every cached user and computer. See
+// OnDeleteGroup drops a group entry from the cache by DN and scrubs the
+// references to it from every cached user, computer and group. See
 // OnDeleteUser for the iteration-cost rationale.
 func (m *Manager) OnDeleteGroup(groupDN string) {
 	m.Groups.remove(groupDN)
@@ -579,6 +605,11 @@ func (m *Manager) OnDeleteGroup(groupDN string) {
 
 	m.Computers.update(func(computer *ldap.Computer) {
 		computer.Groups = withoutDN(computer.Groups, groupDN)
+	})
+
+	m.Groups.update(func(group *ldap.Group) {
+		group.Members = withoutDN(group.Members, groupDN)
+		group.MemberOf = withoutDN(group.MemberOf, groupDN)
 	})
 }
 

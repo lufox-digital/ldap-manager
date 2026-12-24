@@ -15,6 +15,7 @@ import (
 type ComputerDrawerVM struct {
 	Computer    ldap.Computer
 	Groups      []ldap.Group // resolved parent groups for the Groups drawer section
+	Unlisted    map[string]bool // DNs of the groups whose membership only the computer's memberOf records
 	Pinned      bool
 	OUName      string // plain-text OU name, e.g. "ou=Computers" (for display)
 	OUPivotHref string // URL-encoded pivot link, e.g. "/computers?ou=ou%3DComputers"
@@ -332,12 +333,20 @@ templ computerDrawerContentsCtx(vm ComputerDrawerVM, inDrawer bool) {
 				<p class="drawer__empty-inline">None.</p>
 			} else {
 				<ul class="drawer__tags">
-					for _, g := range vm.Groups {
+					for i, g := range vm.Groups {
 						<li class="drawer__tag-row">
-							<a class="drawer__tag" href={ groupDetailHref(g) } title={ g.DN() }>{ g.CN() }</a>
+							<a class="drawer__tag" href={ groupDetailHref(g) } title={ g.DN() } if vm.Unlisted[g.DN()] {
+	aria-describedby={ unlistedID("group", i) }
+}>{ g.CN() }</a>
+							if vm.Unlisted[g.DN()] {
+								@unlistedMark(unlistedID("group", i))
+							}
 						</li>
 					}
 				</ul>
+				if len(vm.Unlisted) > 0 {
+					@unlistedNote("this computer's", "the group", false, false)
+				}
 			}
 		</section>
 	}
