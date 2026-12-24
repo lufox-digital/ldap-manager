@@ -102,11 +102,10 @@ every page and JSON route behind the sign-in. It is checked at the sign-in and a
 reused for 30 seconds. A user who is removed from the group, or a session kept by `PERSIST_SESSIONS` across a restart with
 a new restriction, therefore loses access at the next request after that time and goes back to the sign-in page. If the
 check cannot be completed during a session, the request is refused with HTTP 503, the session stays, and the check is
-repeated after 5 seconds. After a directory that accepted a connection and never answered, it can take 30 seconds until
-the session works again. The account security section shows every value as unknown in the meantime.
+repeated after 5 seconds. The account security section shows every value as unknown in the meantime.
 
 A refused sign-in shows "Your account is not permitted to use LDAP Manager" and counts as a failed attempt for the login
-rate limiter. A sign-in whose permission could not be checked says so and is not counted. Both are logged as
+rate limiter. A sign-in whose permission could not be checked says so (HTTP 503) and is not counted. Both are logged as
 `login refused by the login restriction`.
 
 Whoever can change the members of a listed group, or the username of an entry, decides who may sign in.
@@ -867,6 +866,21 @@ ldapsearch -H ldaps://dc1.example.com:636 -D readonly -w password -b "DC=example
 - Verify certificate chain is complete
 
 ### Authentication Problems
+
+**"Invalid username or password" with the right password:**
+
+- When two entries below the base DN have the same user name, nobody can sign in with it. The page does not say so; the
+  log has `several entries have this user name` as an error
+
+**"The sign-in is not available at the moment":**
+
+- The directory did not answer or was busy, or it refused the service account (`LDAP_READONLY_USER`). The log names the
+  cause with the message `sign-in not available`
+- The attempt does not count for the login rate limiter, unless the directory has refused the username or the password
+  before it stopped answering
+- While the service account does not work, no password is checked. This also keeps out accounts without a user entry,
+  such as `cn=admin`, which otherwise sign in with a direct bind below the base DN
+- After a change of the service account's password, restart LDAP Manager with the new one
 
 **Invalid credentials:**
 

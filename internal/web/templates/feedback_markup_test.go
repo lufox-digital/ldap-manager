@@ -132,12 +132,12 @@ func TestLoginFocusAfterFailedSignIn(t *testing.T) {
 	user := regexp.MustCompile(`<input id="login-username"[^>]*autofocus`)
 	pass := regexp.MustCompile(`<input id="login-password"[^>]*autofocus`)
 
-	fresh := renderA11y(t, LoginV2(nil, "v", "tok", ""))
+	fresh := renderA11y(t, LoginV2(nil, "v", "tok", "", false))
 	if !user.MatchString(fresh) || pass.MatchString(fresh) {
 		t.Error("a fresh login form must focus the username field only")
 	}
 
-	again := renderA11y(t, LoginV2(nil, "v", "tok", "alice"))
+	again := renderA11y(t, LoginV2(nil, "v", "tok", "alice", false))
 	if user.MatchString(again) || !pass.MatchString(again) {
 		t.Error("with the username kept, the login form must focus the password field only")
 	}

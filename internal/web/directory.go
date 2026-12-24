@@ -227,8 +227,8 @@ func readDirectory[T any](a *App, c fiber.Ctx, work func(ctx context.Context, r 
 	defer stopWatching()
 
 	// One read per session is in flight, as for the account security section:
-	// the library's dial and bind do not follow ctx, so a read that gave up may
-	// still hold its connection attempt, and further reads must not pile up.
+	// opening the connection ends at the deadline of the read, not when the
+	// client leaves, so further reads must not pile up.
 	// The slot has its own key, so it does not hold up that section.
 	releaseSlot, ok := a.acquireSecuritySlot(ctx, directorySlotKey(sessionID))
 	if !ok {
@@ -296,14 +296,14 @@ func directoryRead[T any](
 
 	reader, release, err := a.directoryReaderFor(ctx, dn, password)
 	if err != nil {
-		return directoryOutcome[T]{err: err, rejected: isRejectedCredentials(err)}
+		return directoryOutcome[T]{err: err, rejected: ldap.IsAuthenticationError(err)}
 	}
 
 	defer release()
 
 	value, err := work(ctx, reader)
 
-	return directoryOutcome[T]{value: value, err: err, rejected: err != nil && isRejectedCredentials(err)}
+	return directoryOutcome[T]{value: value, err: err, rejected: err != nil && ldap.IsAuthenticationError(err)}
 }
 
 // directorySlotKey is the slot of a session's directory reads.
@@ -338,9 +338,8 @@ func (a *App) directoryReaderFor(ctx context.Context, dn, password string) (dire
 	}
 
 	deadline, _ := ctx.Deadline()
-	opts := append(slices.Clone(a.ldapOpts), ldap.WithTimeout(max(time.Until(deadline), time.Millisecond), 0))
 
-	client, err := ldap.New(a.ldapConfig, dn, password, opts...)
+	client, err := a.openAsUser(dn, password, connectWithin(timeLeft(deadline)))
 	if err != nil {
 		return nil, nil, err
 	}

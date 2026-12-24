@@ -6,10 +6,10 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
-	goldap "github.com/go-ldap/ldap/v3"
 	"github.com/gofiber/fiber/v3"
 	ldap "github.com/netresearch/simple-ldap-go"
 
@@ -233,9 +233,9 @@ func (s *viewerDirectories) sweepLocked() {
 // snapshot. Rejected credentials are returned as they are; every other
 // failure wraps errDirectoryUnavailable.
 func (a *App) loadDirectoryWithCredentials(dn, password string) (*ldap_cache.Manager, error) {
-	client, err := ldap.New(a.ldapConfig, dn, password, a.ldapOpts...)
+	client, err := a.openAsUser(dn, password)
 	if err != nil {
-		if isRejectedCredentials(err) {
+		if ldap.IsAuthenticationError(err) {
 			return nil, err
 		}
 
@@ -251,13 +251,19 @@ func (a *App) loadDirectoryWithCredentials(dn, password string) (*ldap_cache.Man
 	return dir, nil
 }
 
-// isRejectedCredentials reports whether a bind failed because the directory
-// rejected the credentials. simple-ldap-go wraps the go-ldap error of a
-// failed bind, which its own IsAuthenticationError does not see through, so
-// the go-ldap result code is checked as well.
-func isRejectedCredentials(err error) bool {
-	return ldap.IsAuthenticationError(err) ||
-		goldap.IsErrorWithCode(err, goldap.LDAPResultInvalidCredentials)
+// openAsUser opens a client that is bound with the credentials of a user.
+// ldap.IsAuthenticationError tells from its error, and from the error of every
+// later call of the client, that the directory refused them.
+func (a *App) openAsUser(dn, password string, extra ...ldap.Option) (*ldap.LDAP, error) {
+	opts := append(slices.Clone(a.ldapOpts), ldap.WithUserCredentials())
+
+	return ldap.New(a.ldapConfig, dn, password, append(opts, extra...)...)
+}
+
+// connectWithin ends opening a connection after limit: the dial, the TLS
+// handshake and the sign-in (bind).
+func connectWithin(limit time.Duration) ldap.Option {
+	return ldap.WithTimeout(limit, limit)
 }
 
 // effectiveDirectoryLoader returns the injected loader in tests, otherwise the

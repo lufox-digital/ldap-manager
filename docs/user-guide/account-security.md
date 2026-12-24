@@ -14,10 +14,8 @@ page then waits for the directory.
 
 The values are read with the signed-in user's own directory sign-in and never with the service account. At most one
 read per session runs at a time: a second request of the same session waits for the first. The page waits at most
-6 seconds for the whole read; after that every row reads "Unknown". Connecting (including the TLS handshake) and
-every search end with that deadline, too. One step has no limit of its own: the sign-in (bind) to a server that
-accepts the connection and never answers it. Neither the library nor the connection it opens allows a timeout
-there. Such a read stays pending and the session's next section requests read "Unknown" until it ends. Inline
+6 seconds for the whole read; after that every row reads "Unknown". Connecting (including the TLS handshake), the
+sign-in on the connection (the bind) and every search end with that deadline, too. Inline
 edits and group changes do not read the section; the drawer they return loads it again. If
 the session has ended, the placeholder's request sends the browser to the sign-in page (`HX-Redirect`); any other
 failure of the request shows the section with "Unknown" rows. If the directory rejects the session's password in any
@@ -155,10 +153,7 @@ The signed-in user needs these rights in the directory, in addition to reading t
   deadline, and the connection is opened within it. The request stops waiting for the write at that deadline, and the
   write ends by itself later. The page then shows the state read once more, which may take up to 2 seconds beyond the
   limit when the unlock used all of it, so that a request can take about 12 seconds in the worst case. The sign-in on
-  that connection (the bind) has no limit of its own, as in the section read: a directory that accepts the connection
-  and then does not answer the bind can keep that one request longer. The library binds every new connection it
-  opens, also those of the reads before the write (the privilege read of the target and the lock state), and checks
-  the deadline only before the dial and before the bind, so each of these has the same limit.
+  each connection (the bind) ends with the limit, too.
 - A form post without JavaScript is answered with a redirect (303) to the user page, with the section read in the same
   request, and the outcome is shown once, kept in the session like a flash message. A reload of that page asks for the
   page again, shows no outcome and does not send the unlock again.
@@ -191,11 +186,11 @@ The signed-in user needs read access to these attributes of the displayed entry.
 
 | Row | Active Directory | OpenLDAP with ppolicy |
 | --- | --- | --- |
-| Locked | `msDS-User-Account-Control-Computed` (lock bit), `lockoutTime` for the time | read and search access to `pwdAccountLockedTime`, `pwdAccountTmpLockoutEnd` and `pwdPolicySubentry`, the subschema named by the root DSE, `pwdStartTime`, `pwdEndTime`, `pwdLastSuccess`, `pwdChangedTime`, and `pwdLockout`, `pwdLockoutDuration`, `pwdMaxIdle`, `pwdAttribute` of the policy entry (read and search access to `pwdLockout` and `pwdLockoutDuration`) |
+| Locked | `msDS-User-Account-Control-Computed` (lock bit), `lockoutTime` for the time | read and search access to `pwdAccountLockedTime`, `pwdAccountTmpLockoutEnd`, `pwdPolicySubentry`, `pwdLastSuccess` and `pwdChangedTime`, the subschema named by the root DSE, `pwdStartTime`, `pwdEndTime`, and `pwdLockout`, `pwdLockoutDuration`, `pwdMaxIdle`, `pwdAttribute` of the policy entry (read and search access to the first three) |
 | Failed sign-in attempts | `badPwdCount`, `badPasswordTime` | `pwdFailureTime` |
 | Last password change | `pwdLastSet` | `pwdChangedTime` |
 | Password change required | `msDS-User-Account-Control-Computed` (password expired bit) | `pwdReset` of the entry and `pwdMustChange` of the policy entry |
-| Password expires | `msDS-UserPasswordExpiryTimeComputed` | `pwdChangedTime` and `pwdMaxAge` of the policy entry |
+| Password expires | `msDS-UserPasswordExpiryTimeComputed` | `pwdChangedTime`; read and search access to `pwdPolicySubentry` of the entry and to `pwdMaxAge` of the policy entry |
 
 Active Directory keeps `lockoutTime` after a lock ended, so the section reads the lock state from the computed
 attribute and not from `lockoutTime`. The failed attempt count is kept per domain controller. A count of 0 is also
@@ -208,6 +203,12 @@ expires (`DONT_EXPIRE_PASSWORD`); see [MS-ADTS 3.1.1.4.5.17][ms-adts-computed]. 
 row reads "Unknown". OpenLDAP (slapd 2.6.15, `ppolicy.c`) requires a change only when the policy has `pwdMustChange`
 TRUE and the entry has `pwdReset` TRUE. Without `pwdMustChange` in the policy the row reads "Unknown", because a
 missing attribute cannot be told from one the user may not read.
+
+The password expires row and the password expiry report (`/password-expiry`) both show what `PasswordExpiryFor` of
+[simple-ldap-go](https://github.com/netresearch/simple-ldap-go) answers. On OpenLDAP that is `pwdChangedTime` plus the
+`pwdMaxAge` of the policy. A `pwdMaxAge` of 0 or a policy that provably has none reads "Never". When the user may not
+read the policy, its `pwdMaxAge` or the reference to it, the row reads "Unknown" and names what is not readable. An
+attribute without a value is provably absent only for an account that may search it.
 
 [ms-adts-computed]: https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/b80798ae-1f8c-4d30-9d80-a1f3281e96e2
 
@@ -235,9 +236,10 @@ The library reads an account as not locked only when every lock attribute withou
 search with the filter `(!(attribute=*))` matches the entry, which needs search access to the attribute, and for
 `pwdAccountLockedTime` the subschema must define it. The same holds for a `pwdLockout` or `pwdLockoutDuration` that
 the policy entry does not show. Where it cannot prove that, or cannot read the policy, the row reads "Unknown" and
-names the recorded stamp and the reason. An unreadable `pwdStartTime`, `pwdEndTime` or `pwdLastSuccess` reads as
-absent. The row also reads "Unknown" when the policy has a `pwdMaxIdle` this page cannot read, or has an idle limit
-and shows this page no `pwdLockout`.
+names the recorded stamp and the reason. The page proves the same for the idle limit: when the user may not read
+`pwdMaxIdle` of the policy, or the time the limit counts from (`pwdLastSuccess`, else `pwdChangedTime`), the row reads
+"Unknown". An entry that provably has neither time is not limited, as in slapd, and neither is one whose directory does
+not define `pwdMaxIdle`. An unreadable `pwdStartTime` or `pwdEndTime` reads as absent.
 
 OpenLDAP returns `pwdPolicySubentry` only when it is stored in the user entry. A user who gets the policy only from
 the overlay's `olcPPolicyDefault` has no policy this page can name, so the lock and expiry rows read "Unknown" for

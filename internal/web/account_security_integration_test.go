@@ -47,6 +47,7 @@ const (
 	secNoDurDN    = "cn=nodur,ou=policies," + secBaseDN
 	secZeroDurDN  = "cn=zerodur,ou=policies," + secBaseDN
 	secMustDN     = "cn=mustchange,ou=policies," + secBaseDN
+	secIdleDN     = "cn=idle,ou=policies," + secBaseDN
 	secHiddenDN   = "cn=hiddenlockout,ou=policies," + secBaseDN
 	permanentLock = "000001010000Z"
 )
@@ -127,7 +128,7 @@ func configurePpolicy(t *testing.T, env *ldapIntegrationEnv) {
 	require.NoError(t, cfg.Add(overlay), "enable the ppolicy overlay")
 
 	const opAttrs = "pwdAccountLockedTime,pwdAccountTmpLockoutEnd,pwdFailureTime,pwdChangedTime,pwdReset,pwdPolicySubentry," +
-		"pwdStartTime,pwdEndTime"
+		"pwdStartTime,pwdEndTime,pwdLastSuccess"
 
 	acl := goldap.NewModifyRequest("olcDatabase={1}mdb,cn=config", nil)
 	acl.Add("olcAccess", []string{
@@ -135,8 +136,10 @@ func configurePpolicy(t *testing.T, env *ldapIntegrationEnv) {
 			" by dn.exact=\"" + secReaderDN + "\" read by * none",
 		"{1}to dn.exact=\"" + secSecretDN + "\" by dn.exact=\"" + secReaderDN + "\" read by * none",
 		"{2}to dn.exact=\"" + secHiddenDN + "\" attrs=pwdLockout by dn.exact=\"" + secReaderDN + "\" read by * none",
-		"{3}to dn.subtree=\"ou=policies," + secBaseDN + "\" by * read",
-		"{4}to attrs=" + opAttrs + " by dn.exact=\"" + secReaderDN + "\" read by users read by * none",
+		"{3}to dn.exact=\"" + secUser("idlehidden") + "\" attrs=pwdLastSuccess,pwdChangedTime" +
+			" by dn.exact=\"" + secReaderDN + "\" read by * none",
+		"{4}to dn.subtree=\"ou=policies," + secBaseDN + "\" by * read",
+		"{5}to attrs=" + opAttrs + " by dn.exact=\"" + secReaderDN + "\" read by users read by * none",
 	})
 	require.NoError(t, cfg.Modify(acl), "install the access rules")
 }
@@ -161,6 +164,7 @@ func seedPpolicyDirectory(t *testing.T, env *ldapIntegrationEnv) {
 		{secZeroDurDN, "zerodur", "TRUE", "0"},
 		{secHiddenDN, "hiddenlockout", "TRUE", "3600"},
 		{secMustDN, "mustchange", "TRUE", "3600"},
+		{secIdleDN, "idle", "TRUE", "3600"},
 	} {
 		add := goldap.NewAddRequest(p.dn, nil)
 		add.Attribute("objectClass", []string{"top", "device", "pwdPolicy"})
@@ -178,6 +182,8 @@ func seedPpolicyDirectory(t *testing.T, env *ldapIntegrationEnv) {
 			add.Attribute("pwdMustChange", []string{"TRUE"})
 		case secPolicyDNIT:
 			add.Attribute("pwdMustChange", []string{"FALSE"})
+		case secIdleDN:
+			add.Attribute("pwdMaxIdle", []string{"86400"})
 		}
 
 		add.Attribute("pwdMaxFailure", []string{"5"})
@@ -188,13 +194,19 @@ func seedPpolicyDirectory(t *testing.T, env *ldapIntegrationEnv) {
 	for _, cn := range []string{
 		"viewer", "locked", "expired", "permanent", "unlocked", "shy", "secretpolicy", "implicit",
 		"future", "futurezero", "nodur", "zerodur", "hiddenflag", "notyet", "ended", "resetyes", "resetoff", "resetabsent",
+		"idlehidden", "idlenever",
 	} {
 		add := goldap.NewAddRequest(secUser(cn), nil)
 		add.Attribute("objectClass", []string{"inetOrgPerson", "organizationalPerson", "person", "top"})
 		add.Attribute("cn", []string{cn})
 		add.Attribute("sn", []string{cn})
 		add.Attribute("uid", []string{cn})
-		add.Attribute("userPassword", []string{"pw-" + cn})
+
+		// An entry without a password gets no pwdChangedTime.
+		if cn != "idlenever" {
+			add.Attribute("userPassword", []string{"pw-" + cn})
+		}
+
 		require.NoError(t, l.Add(add))
 	}
 
@@ -211,6 +223,8 @@ func seedPpolicyDirectory(t *testing.T, env *ldapIntegrationEnv) {
 	setOp(t, l, secUser("hiddenflag"), "pwdPolicySubentry", secHiddenDN)
 	setOp(t, l, secUser("notyet"), "pwdPolicySubentry", secPolicyDNIT)
 	setOp(t, l, secUser("ended"), "pwdPolicySubentry", secPolicyDNIT)
+	setOp(t, l, secUser("idlehidden"), "pwdPolicySubentry", secIdleDN)
+	setOp(t, l, secUser("idlenever"), "pwdPolicySubentry", secIdleDN)
 	setOp(t, l, secUser("resetyes"), "pwdPolicySubentry", secMustDN)
 	setOp(t, l, secUser("resetoff"), "pwdPolicySubentry", secPolicyDNIT)
 	setOp(t, l, secUser("resetabsent"), "pwdPolicySubentry", secNoDurDN)
@@ -344,9 +358,18 @@ func TestAccountSecurity_PpolicyIntegration(t *testing.T) {
 		assert.Contains(t, text, "is not readable with your account")
 	})
 
+	t.Run("idle limit: hidden times are unknown, absent ones are not", func(t *testing.T) {
+		text := section("idlehidden")
+		assert.Contains(t, text, "Locked Unknown")
+		assert.Contains(t, text, "pwdLastSuccess of the entry is not readable with your account")
+
+		assert.Contains(t, section("idlenever"), "Locked No lock recorded")
+	})
+
 	t.Run("unreadable policy reads unknown", func(t *testing.T) {
 		text := section("secretpolicy")
 		assert.Contains(t, text, "Locked Unknown")
+		assert.Contains(t, text, "Password expires Unknown The password policy could not be read with your account.")
 		assert.Contains(t, text, "The password policy could not be read with your account.")
 		assert.NotContains(t, text, "Locked Yes")
 	})

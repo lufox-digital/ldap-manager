@@ -65,13 +65,19 @@ func buildLoginApp(t *testing.T) *App {
 	return app
 }
 
-func TestLoginHandler_InvalidCredentials(t *testing.T) {
-	app := buildLoginApp(t)
+// refusingLoginApp is a login page in front of a directory that knows neither
+// the user names of these tests nor their passwords.
+func refusingLoginApp(t *testing.T) *App {
+	t.Helper()
 
-	// Inject a username containing banned LDAP DN characters so
-	// authenticateViaDirectBind and authenticateViaUPNBind both reject it,
-	// ensuring we land on the "Invalid username or password" branch rather
-	// than the example-server fallback that otherwise succeeds.
+	dir := &signInDirectory{}
+
+	return signInApp(t, newWireDirectoryWithBind(t, dir.bind, dir.search).url(), true)
+}
+
+func TestLoginHandler_InvalidCredentials(t *testing.T) {
+	app := refusingLoginApp(t)
+
 	body := "username=bad%3Dinjected%26test&password=wrong" // pragma: allowlist secret
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/login",
 		strings.NewReader(body))
@@ -144,7 +150,7 @@ func TestLoginHandler_GetHasNoError(t *testing.T) {
 // After a failed attempt the form keeps the username, marks both fields
 // invalid and keeps the version in the footer.
 func TestLoginHandler_FailedAttemptKeepsContext(t *testing.T) {
-	app := buildLoginApp(t)
+	app := refusingLoginApp(t)
 
 	body := "username=bad%3Dinjected%26test&password=wrong" // pragma: allowlist secret
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/login",
@@ -171,7 +177,7 @@ func TestLoginHandler_FailedAttemptKeepsContext(t *testing.T) {
 }
 
 func TestLoginHandler_RateLimitBlock(t *testing.T) {
-	app := buildLoginApp(t)
+	app := refusingLoginApp(t)
 
 	// Override rate limiter with aggressive config: block after 1 failure.
 	app.rateLimiter.Stop()
@@ -184,7 +190,6 @@ func TestLoginHandler_RateLimitBlock(t *testing.T) {
 
 	defer app.rateLimiter.Stop()
 
-	// Use a username with LDAP DN-banned chars so authentication fails.
 	body := "username=bad%3Dinjected&password=wrong" // pragma: allowlist secret
 
 	// The first attempt fails and reaches the limit.

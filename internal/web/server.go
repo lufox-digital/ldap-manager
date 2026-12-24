@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -60,6 +59,8 @@ type App struct {
 	unlockGroupDN string
 	// loginAccess restricts who may use the application; nil restricts nothing.
 	loginAccess *loginAccess
+	// signInTimeout overrides credentialCheckTimeout; tests shorten it.
+	signInTimeout time.Duration
 	// guests is the directory for visitors without a sign-in; nil means that
 	// anonymous browsing is off.
 	guests *guestDirectory
@@ -767,9 +768,9 @@ func (a *App) getUserLDAPWith(c fiber.Ctx, extra ...ldap.Option) (*ldap.LDAP, er
 		return nil, fiber.NewError(fiber.StatusUnauthorized, "session expired or missing credentials")
 	}
 
-	client, err := ldap.New(a.ldapConfig, dn, password, append(slices.Clone(a.ldapOpts), extra...)...)
+	client, err := a.openAsUser(dn, password, extra...)
 	if err != nil {
-		if isRejectedCredentials(err) {
+		if ldap.IsAuthenticationError(err) {
 			return nil, a.endSessionOnRejectedCredentials(sess)
 		}
 

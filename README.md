@@ -227,7 +227,10 @@ without the `memberof` overlay.
 
 The default view shows accounts due within a window (`?days=`, default 30, capped at 366); a **Show all accounts**
 toggle adds the never-expires and unknown accounts with a status badge. On OpenLDAP, expiry needs the `ppolicy` overlay;
-accounts the directory reports nothing about show as `unknown`.
+accounts the directory reports nothing about show as `unknown`. So do accounts whose password policy the admin may not
+read, or not which policy applies. The default view says how many accounts have no known expiry, since it does not list
+them. To resolve those with an unreadable policy, give the admin read and search access to `pwdPolicySubentry` on the
+user entries and to `pwdMaxAge` on the policy entries.
 
 ### Traefik Integration
 

@@ -45,7 +45,7 @@ var (
 		"pwdAccountLockedTime", "pwdFailureTime", "pwdChangedTime", "pwdReset", "pwdPolicySubentry",
 		"pwdStartTime", "pwdEndTime", "pwdAccountTmpLockoutEnd", "pwdLastSuccess",
 	}
-	ppolicyPolicyAttrs = []string{"pwdAttribute", "pwdLockout", "pwdMaxAge", "pwdMaxIdle", "pwdMustChange"}
+	ppolicyPolicyAttrs = []string{"pwdAttribute", "pwdLockout", "pwdMaxIdle", "pwdMustChange"}
 )
 
 // Row labels of the section.
@@ -66,6 +66,7 @@ const (
 	msgDependsOnPolicy  = "Whether the account is locked depends on the password policy. "
 	msgNoLockRecorded   = "No lock recorded"
 	msgNotEnforced      = "The password policy does not enforce lockout."
+	msgPolicyRefHidden  = "The policy reference of the entry (pwdPolicySubentry) is not readable with your account."
 	msgNoPolicy         = "The entry names no password policy. " +
 		"A default policy that only the server configuration names is not visible to this page."
 )
@@ -84,10 +85,9 @@ type securityClient interface {
 // bind or the read fails, every row reads Unknown and says why.
 //
 // The whole read (dial, bind, entry, policy, expiry) runs in one goroutine and
-// the request waits for it once, until the deadline: the steps open connections
-// of their own that ignore a context. A directory that does not answer gives
-// Unknown rows and the rest of the page renders; the goroutine closes its
-// client when it ends.
+// the request waits for it once, until the deadline. A directory that does not
+// answer gives Unknown rows and the rest of the page renders; the goroutine
+// closes its client when it ends.
 func (a *App) accountSecurityFor(c fiber.Ctx, userDN string) *templates.AccountSecurityVM {
 	return a.accountSecurityWithin(c, userDN, 0)
 }
@@ -354,11 +354,9 @@ func (a *App) readAccountSecurity(ctx context.Context, sessionID, dn, password, 
 		dial := a.securityDial
 		if dial == nil {
 			dial = func(dn, password string) (securityClient, func(), error) {
-				// The dial (connect and TLS handshake) ends with the read's deadline.
 				deadline, _ := ctx.Deadline()
-				opts := append(slices.Clone(a.ldapOpts), ldap.WithTimeout(max(time.Until(deadline), time.Millisecond), 0))
 
-				c, err := ldap.New(a.ldapConfig, dn, password, opts...)
+				c, err := a.openAsUser(dn, password, connectWithin(timeLeft(deadline)))
 				if err != nil {
 					return nil, nil, err
 				}
@@ -375,7 +373,7 @@ func (a *App) readAccountSecurity(ctx context.Context, sessionID, dn, password, 
 
 			return securityRead{
 				vm:       unknownSecurity(msgSignInUnusable),
-				rejected: isRejectedCredentials(err),
+				rejected: ldap.IsAuthenticationError(err),
 			}
 		}
 	}
@@ -398,7 +396,7 @@ type rejectionWatch struct {
 }
 
 func (w *rejectionWatch) note(err error) {
-	if err != nil && isRejectedCredentials(err) {
+	if err != nil && ldap.IsAuthenticationError(err) {
 		w.rejected.Store(true)
 	}
 }
@@ -777,17 +775,14 @@ type ppolicyPolicy struct {
 	// only says whether the idle limit applies, which the library does not
 	// evaluate, and words the lock row.
 	lockout bool
-	// maxAge is pwdMaxAge; maxAgeVisible is false when it is absent or hidden,
-	// and maxAgeWhy says so when it has a value this page cannot read.
-	maxAge        time.Duration
-	maxAgeVisible bool
-	maxAgeWhy     string
 	// mustChange is pwdMustChange: "TRUE", "FALSE", or "" when not readable.
 	mustChange string
-	// maxIdle is pwdMaxIdle, 0 when absent; maxIdleWhy says so when it has a
-	// value this page cannot read.
-	maxIdle    time.Duration
-	maxIdleWhy string
+	// maxIdle is pwdMaxIdle, 0 when absent; maxIdleShown is false when the
+	// policy shows none. maxIdleWhy says why the idle limit cannot be checked:
+	// a value this page cannot read, or see idleLimitHidden.
+	maxIdle      time.Duration
+	maxIdleShown bool
+	maxIdleWhy   string
 	// lockoutWhy is set when pwdLockout cannot be established, in words for
 	// the user. The rest of the policy stays usable.
 	lockoutWhy string
@@ -814,23 +809,13 @@ func readPpolicy(ctx context.Context, client securityClient, policyDN string) (p
 		return nil, "The attributes of the password policy are not readable with your account."
 	}
 
-	policy = &ppolicyPolicy{
-		maxAgeVisible: hasValue(entry, "pwdMaxAge"),
-		mustChange:    strings.ToUpper(entry.GetEqualFoldAttributeValue("pwdMustChange")),
-	}
-
-	// An empty value is no integer (INTEGER syntax), so it is unreadable, not 0.
-	if raw := entry.GetEqualFoldAttributeValue("pwdMaxAge"); policy.maxAgeVisible {
-		var ok bool
-		if policy.maxAge, ok = policySeconds(raw); !ok {
-			policy.maxAgeVisible = false
-			policy.maxAgeWhy = "pwdMaxAge of the password policy has a value this page cannot read."
-		}
-	}
+	policy = &ppolicyPolicy{mustChange: strings.ToUpper(entry.GetEqualFoldAttributeValue("pwdMustChange"))}
 
 	policy.lockout, policy.lockoutWhy = lockoutFlag(entry)
 
 	if raw := entry.GetEqualFoldAttributeValue("pwdMaxIdle"); raw != "" {
+		policy.maxIdleShown = true
+
 		var ok bool
 		if policy.maxIdle, ok = policySeconds(raw); !ok {
 			policy.maxIdleWhy = "pwdMaxIdle of the password policy has a value this page cannot read."
@@ -888,9 +873,25 @@ func ppolicySecurity(
 	policyDN := entry.GetEqualFoldAttributeValue("pwdPolicySubentry")
 	policy, policyWhy := readPpolicy(ctx, client, policyDN)
 
+	if policyDN == "" {
+		// The entry shows no reference, which is not the same as having none.
+		if why := hiddenWhy(ctx, client, userDN, "pwdPolicySubentry", msgPolicyRefHidden); why != "" {
+			policyWhy = why
+		}
+	}
+
 	state, stateErr := client.AccountLockStateFor(ctx, userDN)
 	if stateErr != nil {
 		log.Warn().Err(stateErr).Str("dn", userDN).Msg("account security: reading the lock state failed")
+	}
+
+	if policy != nil && policy.maxIdleWhy == "" && state.Status == ldap.AccountNotLocked && !state.LockoutNotEnforced {
+		policy.maxIdleWhy = idleLimitHidden(ctx, client, entry, userDN, policy, policyDN)
+	}
+
+	expiry, expiryErr := ppolicyExpiry(ctx, client, entry, userDN)
+	if expiryErr != nil {
+		log.Warn().Err(expiryErr).Str("dn", userDN).Msg("account security: reading the password expiry failed")
 	}
 
 	if now.IsZero() {
@@ -900,7 +901,7 @@ func ppolicySecurity(
 	locked, kind := ppolicyLockedRow(entry, state, stateErr, policy, policyWhy, now)
 	vm := &templates.AccountSecurityVM{Rows: []templates.AccountSecurityRow{
 		locked, ppolicyFailedRow(entry), ppolicyChangedRow(entry), ppolicyMustChangeRow(entry, policy, policyWhy),
-		ppolicyExpiryRow(entry, policy, policyWhy, now),
+		ppolicyExpiryRow(expiry, expiryErr, policyWhy, now),
 	}}
 	vm.Locked = locked.Level == templates.SecurityAlert
 
@@ -964,6 +965,112 @@ func accountValidityRow(entry *goldap.Entry, now time.Time) (templates.AccountSe
 	}
 
 	return templates.AccountSecurityRow{}, false
+}
+
+// idleLimitHidden is why the idle limit cannot be checked: the policy may have
+// a pwdMaxIdle, or the entry a time that it counts from, which the signed-in
+// user may not read. It is empty when they are readable or provably absent, and
+// when the policy does not lock; slapd applies no limit to an entry without
+// either time.
+func idleLimitHidden(
+	ctx context.Context, client securityClient, entry *goldap.Entry, userDN string, policy *ppolicyPolicy, policyDN string,
+) string {
+	if policy.lockoutWhy == "" && !policy.lockout {
+		return ""
+	}
+
+	if !policy.maxIdleShown {
+		return hiddenWhy(ctx, client, policyDN, "pwdMaxIdle", "pwdMaxIdle of the password policy is not readable with your account.")
+	}
+
+	if policy.maxIdle <= 0 {
+		return ""
+	}
+
+	// In slapd's order: pwdChangedTime counts only without a pwdLastSuccess.
+	for _, attr := range []string{"pwdLastSuccess", "pwdChangedTime"} {
+		if entry.GetEqualFoldAttributeValue(attr) != "" {
+			return ""
+		}
+
+		why := hiddenWhy(ctx, client, userDN, attr,
+			attr+" of the entry is not readable with your account, so its idle limit (pwdMaxIdle) cannot be checked.")
+		if why != "" {
+			return why
+		}
+	}
+
+	return ""
+}
+
+// hiddenWhy is empty when the entry dn provably has no attr, else why, or the
+// reason when the directory could not be read.
+func hiddenWhy(ctx context.Context, client entrySearcher, dn, attr, why string) string {
+	absent, err := provablyAbsent(ctx, client, dn, attr)
+	if err != nil {
+		log.Warn().Err(err).Str("dn", dn).Str("attribute", attr).Msg("account security: checking for a hidden attribute failed")
+
+		return readFailureReason(err)
+	}
+
+	if absent {
+		return ""
+	}
+
+	return why
+}
+
+// provablyAbsent reports whether the entry dn holds no attr. A missing value
+// alone proves nothing: the answer looks the same when the bind may not read
+// it. The filter (!(attr=*)) matches only when the bind may search attr and
+// the entry has none. It never matches for an attribute that the server does
+// not define, which no entry can hold.
+func provablyAbsent(ctx context.Context, client entrySearcher, dn, attr string) (bool, error) {
+	matched, err := readBase(ctx, client, dn, "(!("+attr+"=*))", "1.1")
+	if err != nil || matched != nil {
+		return matched != nil, err
+	}
+
+	root, err := readBase(ctx, client, "", "(objectClass=*)", "subschemaSubentry")
+	if err != nil || root == nil {
+		return false, err
+	}
+
+	schemaDN := root.GetEqualFoldAttributeValue("subschemaSubentry")
+	if schemaDN == "" {
+		return false, nil
+	}
+
+	schema, err := readBase(ctx, client, schemaDN, "(objectClass=subschema)", "attributeTypes")
+	if err != nil || schema == nil {
+		return false, err
+	}
+
+	types := schema.GetEqualFoldAttributeValues("attributeTypes")
+	defined := slices.ContainsFunc(types, func(description string) bool {
+		return strings.Contains(strings.ToLower(description), "'"+strings.ToLower(attr)+"'")
+	})
+
+	return len(types) > 0 && !defined, nil
+}
+
+// readBase returns the entry dn with attr when it matches filter, or nil when
+// it does not or when the bind may not see it.
+func readBase(ctx context.Context, client entrySearcher, dn, filter, attr string) (*goldap.Entry, error) {
+	req := goldap.NewSearchRequest(
+		dn, goldap.ScopeBaseObject, goldap.NeverDerefAliases, 1, int(ownEntryReadTimeout/time.Second), false,
+		filter, []string{attr}, nil,
+	)
+
+	for entry, err := range client.SearchIter(ctx, req) {
+		if err != nil && hidden(err) {
+			return nil, nil //nolint:nilnil // no entry is an answer here
+		}
+
+		return entry, err
+	}
+
+	return nil, ctx.Err()
 }
 
 // idleLimitPassed reports whether the idle limit of the policy (pwdMaxIdle)
@@ -1147,6 +1254,10 @@ func ppolicyUnknownWhy(state ldap.AccountLockState, policy *ppolicyPolicy, polic
 	case ldap.AccountLockEntryNotReadable:
 		return msgEntryNotReadable
 	case ldap.AccountLockAttributeNotReadable:
+		if policyWhy == msgPolicyRefHidden {
+			return msgDependsOnPolicy + policyWhy
+		}
+
 		return "A lock attribute (pwdAccountLockedTime, pwdAccountTmpLockoutEnd) or the policy reference " +
 			"(pwdPolicySubentry) is not readable with your account."
 	case ldap.AccountLockAttributeNotDefined:
@@ -1242,35 +1353,49 @@ func ppolicyMustChangeRow(entry *goldap.Entry, policy *ppolicyPolicy, policyWhy 
 	}
 }
 
-// ppolicyExpiryRow works the expiry out from the pwdMaxAge of the policy this
-// page has read: pwdChangedTime plus pwdMaxAge, and "never" for an explicit 0.
-// A policy without a readable pwdMaxAge reads Unknown, since slapd's absent
-// value (no expiry) cannot be told from one the bind may not read.
+// ppolicyExpiry asks the library when the password expires, with what the
+// entry shows of the attributes that decide it.
+func ppolicyExpiry(ctx context.Context, client securityClient, entry *goldap.Entry, userDN string) (ldap.PasswordExpiry, error) {
+	user := &ldap.User{
+		Object:           ldap.NewObject("", userDN),
+		PasswordPolicyDN: entry.GetEqualFoldAttributeValue("pwdPolicySubentry"),
+	}
+
+	if changed, permanent, ok := parsePpolicyTime(entry.GetEqualFoldAttributeValue("pwdChangedTime")); ok && !permanent {
+		user.PwdChangedAt = changed.Unix()
+	}
+
+	return client.PasswordExpiryFor(ctx, user)
+}
+
+// ppolicyExpiryRow words the library's answer and, when the expiry is unknown,
+// what the signed-in user may not read.
+//
+// policyWhy is why this page could not read the policy either; the other rows
+// say it in these words.
 func ppolicyExpiryRow(
-	entry *goldap.Entry, policy *ppolicyPolicy, policyWhy string, now time.Time,
+	expiry ldap.PasswordExpiry, err error, policyWhy string, now time.Time,
 ) templates.AccountSecurityRow {
-	if policy == nil {
-		return unknownRow(labelExpires, policyWhy)
+	if err != nil {
+		return unknownRow(labelExpires, readFailureReason(err))
 	}
 
-	if !policy.maxAgeVisible {
-		why := policy.maxAgeWhy
+	why := "No expiry is readable with your account."
+
+	switch expiry.Reason {
+	case ldap.PasswordExpiryNotReported:
+		why = "pwdChangedTime is absent or not readable with your account."
+	case ldap.PasswordExpiryNoPolicy:
+		why = msgNoPolicy
+	case ldap.PasswordExpiryPolicyNotReadable:
+		why = policyWhy
 		if why == "" {
-			why = "The password policy shows no maximum age to your account."
+			why = "The maximum age of the password policy (pwdMaxAge) is not readable with your account."
 		}
-
-		return unknownRow(labelExpires, why)
+	case ldap.PasswordExpiryPolicySubentryNotReadable:
+		why = msgPolicyRefHidden
+	case ldap.PasswordExpiryReasonNone:
 	}
 
-	if policy.maxAge == 0 {
-		return templates.AccountSecurityRow{Label: labelExpires, Value: "Never"}
-	}
-
-	changed, permanent, ok := parsePpolicyTime(entry.GetEqualFoldAttributeValue("pwdChangedTime"))
-	if !ok || permanent {
-		return unknownRow(labelExpires, "The time of the last password change is not readable.")
-	}
-
-	return expiryRow(ldap.PasswordExpiry{Status: ldap.PasswordExpires, At: changed.Add(policy.maxAge)}, now,
-		"No expiry is readable with your account.")
+	return expiryRow(expiry, now, why)
 }

@@ -120,10 +120,10 @@ func partialSearch(err error) bool {
 // text, up to directorySearchCap. A base the bind cannot see gives Unreadable.
 //
 // The one page asked for holds directorySearchCap+1 entries: the extra entry
-// shows that more match and ends the read, with no second page to ask for. The
-// iterator drops the page a server limit stops, so a stop on a size limit is
-// Truncated with no matches, and a stop on a time or administrative limit is an
-// error that tells the user to narrow the search.
+// shows that more match and ends the read, with no second page to ask for. A
+// stop on a size limit of the server is Truncated with the matches found until
+// then, and a stop on a time or administrative limit is an error that tells the
+// user to narrow the search.
 func searchDirectory(ctx context.Context, r directoryReader, base, text string) (templates.DirectorySearchVM, error) {
 	vm := templates.DirectorySearchVM{Base: base, Query: text, Cap: directorySearchCap}
 

@@ -48,7 +48,7 @@ func TestLufoxPreset(t *testing.T) {
 		`src="` + static.URL("companion/wizard-login.js") + `"`,
 	}
 
-	login := func(b Brand) string { return renderBrand(t, b, LoginV2(nil, "v1", "tok", "")) }
+	login := func(b Brand) string { return renderBrand(t, b, LoginV2(nil, "v1", "tok", "", false)) }
 	for _, s := range lufoxOnly {
 		if !strings.Contains(login(BrandLufox), s) {
 			t.Errorf("lufox login page lacks %s", s)

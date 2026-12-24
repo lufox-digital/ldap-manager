@@ -24,7 +24,8 @@ the entry you choose. It only reads. It is also available in [read-only mode](co
   and answers "busy" (503) if the first has not ended within 8 seconds. A read ends early when the browser closes the
   connection before the answer, for example because you left the page. Behind a reverse proxy this needs a proxy that
   closes its own connection to LDAP Manager then, and LDAP Manager on Windows does not notice it. An HTTP client that
-  closes only its sending side gets no answer, and one that leaves after sending a second request is not noticed.
+  closes only its sending side gets an empty answer with status 499, and one that leaves after sending a second request
+  is not noticed.
 - **Search.** The search box (shown with JavaScript on) looks below the selected entry, or below the base when none is
   selected. The text must be 2 to 64 characters and is matched as a substring against `cn`, `uid`,
   `sAMAccountName`, `displayName`, `mail` and `ou`; characters such as `*` and `(` are plain characters, not
@@ -117,8 +118,8 @@ find entries. If the directory reports an error after it has listed entries, the
 that it may be incomplete. A lost connection or the 8-second limit still ends the read with an error. On Active
 Directory the `member` column is read as its first range only; a cell with more values ends in "more". On other servers
 a multi-valued column is read in full before the cell shows its first values, so a very large member list can reach the
-8-second limit. A failed follow-up read on the very first entry of a view is reported like an error of the search itself
-([tracked in simple-ldap-go](https://github.com/lufox-digital/simple-ldap-go/issues/305)).
+8-second limit. When the read of the further values of one entry fails, that entry is missing from the table and the
+note says so.
 
 The filter is the operator's own and may be any LDAP filter. The file is trusted; the denylist of secret attributes
 still applies: the file is refused if a filter names one of them (`userPassword`, `unicodePwd` and the others listed

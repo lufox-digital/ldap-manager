@@ -19,6 +19,7 @@ import (
 
 	goldap "github.com/go-ldap/ldap/v3"
 	"github.com/gofiber/fiber/v3"
+	ldap "github.com/netresearch/simple-ldap-go"
 	"go.yaml.in/yaml/v3"
 
 	"github.com/netresearch/ldap-manager/internal/web/templates"
@@ -453,12 +454,12 @@ func directoryViewAttrs(columns []templates.DirectoryViewColumn, isActiveDirecto
 // runDirectoryView reads the entries of a view: up to directoryViewCap, with
 // the columns the view names and nothing else but the classes.
 //
-// Before the first entry, an error is the read's own: an entry the bind cannot
-// see is Unreadable, a size limit is Truncated, anything else fails the read.
-// Later errors may be one entry's failed range follow-up, which the iterator
-// yields before it goes on: the rows read so far stay and the page says that
-// it may be incomplete. Only an error of the context or the connection ends the
-// read then.
+// A failed range follow-up concerns one entry: the read goes on and the page
+// says that it may be incomplete. Any other error before the first entry is the
+// read's own: an entry the bind cannot see is Unreadable, a size limit is
+// Truncated, anything else fails the read. After the first entry the rows read
+// so far stay and the page says that it may be incomplete; only an error of the
+// context or the connection fails the read then.
 func runDirectoryView(
 	ctx context.Context, r directoryReader, view DirectoryView, isActiveDirectory bool,
 ) (templates.DirectoryViewVM, error) {
@@ -518,10 +519,17 @@ func sortViewRows(rows []templates.DirectoryViewRow) {
 }
 
 // applyViewError applies an error the iterator yielded. It reports whether the
-// read ends, and the error that fails it, if any. Before the first entry the
+// read ends, and the error that fails it, if any. An entry whose range
+// follow-up failed is missing, and the read goes on. Before the first entry the
 // error is the read's own; later it only marks the view incomplete, unless the
 // read is gone.
 func applyViewError(ctx context.Context, vm *templates.DirectoryViewVM, err error) (bool, error) {
+	if _, oneEntry := errors.AsType[*ldap.AttributeRangeError](err); oneEntry {
+		vm.Incomplete = true
+
+		return false, nil
+	}
+
 	if len(vm.Rows) == 0 && !vm.Incomplete {
 		if endsViewRead(vm, err) {
 			return true, nil

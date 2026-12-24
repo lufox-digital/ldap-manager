@@ -328,10 +328,7 @@ func (a *App) unlockClientFor(c fiber.Ctx, deadline time.Time) (unlockClient, fu
 		}, nil
 	}
 
-	// The dial (connect and TLS handshake) ends with the time limit of the
-	// request. The bind inside ldap.New has no limit of its own, as in the
-	// section read.
-	client, err := a.getUserLDAPWith(c, ldap.WithTimeout(timeLeft(deadline), 0))
+	client, err := a.getUserLDAPWith(c, connectWithin(timeLeft(deadline)))
 	if err != nil {
 		return nil, nil, err
 	}

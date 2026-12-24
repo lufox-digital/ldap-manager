@@ -26,7 +26,7 @@ func TestAuthenticateViaDirectBind_RejectsInjection(t *testing.T) {
 	}
 
 	for _, username := range badUsernames {
-		_, err := app.authenticateViaDirectBind(username, "password")
+		_, err := app.authenticateViaDirectBind(t.Context(), username, "password")
 		if err == nil {
 			t.Errorf("expected error for username %q, got nil", username)
 		}
@@ -38,7 +38,7 @@ func TestAuthenticateViaDirectBind_ValidUsername(t *testing.T) {
 
 	// Valid username should pass validation.
 	// In test env, ldap.New with test config may succeed (no real server check).
-	dn, err := app.authenticateViaDirectBind("validuser", "password")
+	dn, err := app.authenticateViaDirectBind(t.Context(), "validuser", "password")
 	if err == nil {
 		// Direct bind succeeded — check that a DN was returned
 		assert.NotEmpty(t, dn)
@@ -70,7 +70,7 @@ func TestAuthenticateViaUPNBind_RejectsInjection(t *testing.T) {
 
 	for _, username := range badUsernames {
 		t.Run(username, func(t *testing.T) {
-			_, err := app.authenticateViaUPNBind(username, "password")
+			_, err := app.authenticateViaUPNBind(t.Context(), username, "password")
 			assert.Error(t, err)
 			assert.Contains(t, err.Error(), "invalid characters")
 		})
@@ -82,7 +82,7 @@ func TestAuthenticateViaUPNBind_NoDCComponents(t *testing.T) {
 	// Override baseDN with no DC components
 	app.ldapConfig.BaseDN = "OU=Users,CN=Admin"
 
-	_, err := app.authenticateViaUPNBind("validuser", "password")
+	_, err := app.authenticateViaUPNBind(t.Context(), "validuser", "password")
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "cannot derive domain")
 }
@@ -91,7 +91,7 @@ func TestAuthenticateViaUPNBind_ValidUsername(t *testing.T) {
 	app, _ := setupTestApp()
 	// baseDN has DC components (dc=test,dc=com)
 
-	_, err := app.authenticateViaUPNBind("validuser", "password")
+	_, err := app.authenticateViaUPNBind(t.Context(), "validuser", "password")
 	// In test env, UPN bind may succeed (test LDAP client) but user lookup may fail.
 	// Either way, we just verify no panic and the function completes.
 	if err != nil {
@@ -105,7 +105,7 @@ func TestAuthenticateUser_WithServiceAccount(t *testing.T) {
 
 	t.Run("existing user succeeds", func(t *testing.T) {
 		// Mock has "john.doe" — CheckPasswordForSAMAccountName should find it
-		dn, _, err := app.authenticateUser("john.doe", "password")
+		dn, _, err := app.authenticateUser(t.Context(), "john.doe", "password")
 		// May succeed or fail depending on test LDAP behavior
 		if err == nil {
 			assert.NotEmpty(t, dn)
@@ -114,7 +114,7 @@ func TestAuthenticateUser_WithServiceAccount(t *testing.T) {
 
 	t.Run("nonexistent user falls back to direct bind", func(t *testing.T) {
 		// "nonexistent" not in mock — primary auth fails, tries direct bind
-		dn, _, err := app.authenticateUser("nonexistent", "password")
+		dn, _, err := app.authenticateUser(t.Context(), "nonexistent", "password")
 		// Direct bind may succeed in test env
 		if err != nil {
 			assert.Error(t, err)
@@ -130,7 +130,7 @@ func TestAuthenticateUser_WithoutServiceAccount(t *testing.T) {
 
 	// Without service account, authenticateUser tries UPN bind first.
 	// UPN bind may succeed or fail in test env.
-	dn, _, err := app.authenticateUser("validuser", "password")
+	dn, _, err := app.authenticateUser(t.Context(), "validuser", "password")
 	if err != nil {
 		// Should be a connection/lookup error, not validation
 		assert.NotContains(t, err.Error(), "invalid characters")

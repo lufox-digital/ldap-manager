@@ -18,28 +18,33 @@ import (
 // fakeExpiryResolver stands in for the LDAP client so the collection logic can
 // be tested without a directory.
 type fakeExpiryResolver struct {
-	expiring    []ldap.ExpiringUser
-	expiringErr error
-	users       []ldap.User
-	usersErr    error
-	perUser     map[string]ldap.PasswordExpiry
-	perUserErr  error
-}
-
-func (f *fakeExpiryResolver) UsersWithExpiringPasswords(_ context.Context, _ time.Duration) ([]ldap.ExpiringUser, error) {
-	return f.expiring, f.expiringErr
+	users      []ldap.User
+	usersErr   error
+	perUser    map[string]ldap.PasswordExpiry
+	perUserErr error
+	asked      [][]string // the account names of each PasswordExpiriesFor call
 }
 
 func (f *fakeExpiryResolver) FindUsersContext(_ context.Context) ([]ldap.User, error) {
 	return f.users, f.usersErr
 }
 
-func (f *fakeExpiryResolver) PasswordExpiryFor(_ context.Context, user *ldap.User) (ldap.PasswordExpiry, error) {
-	if f.perUserErr != nil {
-		return ldap.PasswordExpiry{}, f.perUserErr
+func (f *fakeExpiryResolver) PasswordExpiriesFor(_ context.Context, users []ldap.User) ([]ldap.PasswordExpiry, error) {
+	names := make([]string, 0, len(users))
+	expiries := make([]ldap.PasswordExpiry, 0, len(users))
+
+	for i := range users {
+		names = append(names, users[i].SAMAccountName)
+		expiries = append(expiries, f.perUser[users[i].SAMAccountName])
 	}
 
-	return f.perUser[user.SAMAccountName], nil
+	f.asked = append(f.asked, names)
+
+	if f.perUserErr != nil {
+		return nil, f.perUserErr
+	}
+
+	return expiries, nil
 }
 
 func userWith(sam string, enabled bool) ldap.User {
@@ -48,29 +53,45 @@ func userWith(sam string, enabled bool) ldap.User {
 	return u
 }
 
-func TestCollectExpiryRows_DueOnlyUsesTheLibraryFilter(t *testing.T) {
-	soon := ldap.PasswordExpiry{Status: ldap.PasswordExpires, At: time.Now().Add(48 * time.Hour)}
-	must := ldap.PasswordExpiry{Status: ldap.PasswordMustChange}
+// By default the roster shows the accounts that are due, and counts those
+// without a known expiry instead of leaving them out without a word.
+func TestCollectExpiryRows_DueOnly(t *testing.T) {
+	const window = 30 * 24 * time.Hour
 
+	in := func(d time.Duration) ldap.PasswordExpiry {
+		return ldap.PasswordExpiry{Status: ldap.PasswordExpires, At: time.Now().Add(d)}
+	}
 	resolver := &fakeExpiryResolver{
-		expiring: []ldap.ExpiringUser{
-			{User: ptr(userWith("alice", true)), Expiry: soon},
-			{User: ptr(userWith("bob", true)), Expiry: must},
+		users: []ldap.User{
+			userWith("soon", true), userWith("must", true), userWith("past", true), userWith("late", true),
+			userWith("never", true), userWith("hidden", true), userWith("nopolicy", true), userWith("disabled", false),
+		},
+		perUser: map[string]ldap.PasswordExpiry{
+			"soon": in(window - time.Hour), "past": in(-time.Hour), "late": in(window + time.Hour),
+			"must":     {Status: ldap.PasswordMustChange},
+			"never":    {Status: ldap.PasswordNeverExpires},
+			"hidden":   {Reason: ldap.PasswordExpiryPolicyNotReadable},
+			"nopolicy": {Reason: ldap.PasswordExpiryNoPolicy},
+			"disabled": {Reason: ldap.PasswordExpiryNotReported},
 		},
 	}
 
-	rows, err := collectExpiryRows(context.Background(), resolver, 30*24*time.Hour, false)
+	rows, unknown, err := collectExpiryRows(context.Background(), resolver, window, false)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if len(rows) != 2 {
-		t.Fatalf("got %d rows, want 2", len(rows))
+
+	var names []string
+	for _, row := range rows {
+		names = append(names, row.SAMAccountName)
 	}
-	if !rows[0].HasDeadline || rows[0].Status != "expires" {
-		t.Errorf("row0 = %+v, want a dated expires row", rows[0])
+
+	if got := strings.Join(names, " "); got != "soon must past" {
+		t.Errorf("due = %q, want the accounts within the window, past it, or with a change required", got)
 	}
-	if rows[1].HasDeadline || rows[1].Status != "must-change" {
-		t.Errorf("row1 = %+v, want an undated must-change row", rows[1])
+
+	if unknown.accounts != 2 || unknown.unreadable != 1 {
+		t.Errorf("unknown = %+v, want 2 accounts, 1 of them unreadable", unknown)
 	}
 }
 
@@ -87,7 +108,7 @@ func TestCollectExpiryRows_ShowAllEnumeratesAndSkipsDisabled(t *testing.T) {
 		},
 	}
 
-	rows, err := collectExpiryRows(context.Background(), resolver, 30*24*time.Hour, true)
+	rows, _, err := collectExpiryRows(context.Background(), resolver, 30*24*time.Hour, true)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -105,15 +126,15 @@ func TestCollectExpiryRows_ErrorsPropagate(t *testing.T) {
 	sentinel := errors.New("ldap down")
 
 	t.Run("due-only", func(t *testing.T) {
-		_, err := collectExpiryRows(context.Background(),
-			&fakeExpiryResolver{expiringErr: sentinel}, time.Hour, false)
+		_, _, err := collectExpiryRows(context.Background(),
+			&fakeExpiryResolver{usersErr: sentinel}, time.Hour, false)
 		if !errors.Is(err, sentinel) {
 			t.Fatalf("err = %v, want the resolver error", err)
 		}
 	})
 
 	t.Run("show-all enumeration", func(t *testing.T) {
-		_, err := collectExpiryRows(context.Background(),
+		_, _, err := collectExpiryRows(context.Background(),
 			&fakeExpiryResolver{usersErr: sentinel}, time.Hour, true)
 		if !errors.Is(err, sentinel) {
 			t.Fatalf("err = %v, want the resolver error", err)
@@ -121,7 +142,7 @@ func TestCollectExpiryRows_ErrorsPropagate(t *testing.T) {
 	})
 
 	t.Run("show-all per-user", func(t *testing.T) {
-		_, err := collectExpiryRows(context.Background(),
+		_, _, err := collectExpiryRows(context.Background(),
 			&fakeExpiryResolver{users: []ldap.User{userWith("a", true)}, perUserErr: sentinel}, time.Hour, true)
 		if !errors.Is(err, sentinel) {
 			t.Fatalf("err = %v, want the resolver error", err)
@@ -313,7 +334,8 @@ func TestHandlePasswordExpiry_AdminGetsRoster(t *testing.T) {
 	app, cookies := adminApp(t)
 	soon := ldap.PasswordExpiry{Status: ldap.PasswordExpires, At: time.Now().Add(48 * time.Hour)}
 	app.expiryResolver = &fakeExpiryResolver{
-		expiring: []ldap.ExpiringUser{{User: ptr(userWith("alice", true)), Expiry: soon}},
+		users:   []ldap.User{userWith("alice", true)},
+		perUser: map[string]ldap.PasswordExpiry{"alice": soon},
 	}
 
 	resp := getExpiry(t, app, cookies, "/password-expiry?days=14")
@@ -356,7 +378,7 @@ func TestHandlePasswordExpiry_ShowAllIncludesEveryState(t *testing.T) {
 // A resolver error surfaces as a server error, not a blank 200.
 func TestHandlePasswordExpiry_ResolverErrorIsHandled(t *testing.T) {
 	app, cookies := adminApp(t)
-	app.expiryResolver = &fakeExpiryResolver{expiringErr: errors.New("ldap down")}
+	app.expiryResolver = &fakeExpiryResolver{usersErr: errors.New("ldap down")}
 
 	resp := getExpiry(t, app, cookies, "/password-expiry")
 	defer func() { _ = resp.Body.Close() }()

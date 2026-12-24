@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -51,7 +52,7 @@ func (a *App) handlePasswordExpiryV2(c fiber.Ctx) error {
 	ctx := c.Context()
 	window := time.Duration(days) * 24 * time.Hour
 
-	rows, err := collectExpiryRows(ctx, resolver, window, showAll)
+	rows, unknown, err := collectExpiryRows(ctx, resolver, window, showAll)
 	if err != nil {
 		return handle500(c, err)
 	}
@@ -60,10 +61,15 @@ func (a *App) handlePasswordExpiryV2(c fiber.Ctx) error {
 	sortDir := normaliseSortDir(c.Query("dir", "asc"))
 	sortExpiryRows(rows, sortKey, sortDir)
 
+	flashes := a.takeFlash(c)
+	if note := unknown.note(showAll); note != "" {
+		flashes = append(flashes, templates.InfoFlash(note))
+	}
+
 	c.Set(fiber.HeaderContentType, fiber.MIMETextHTMLCharsetUTF8)
 
 	page := templates.PasswordExpiryV2(rows, days, showAll, sortKey, sortDir,
-		a.takeFlash(c), a.paletteContextFor(viewerDirectoryFor(c), viewerDN))
+		flashes, a.paletteContextFor(viewerDirectoryFor(c), viewerDN))
 
 	return page.Render(c.Context(), c.Response().BodyWriter())
 }
@@ -92,59 +98,88 @@ func (a *App) effectiveExpiryResolver(c fiber.Ctx) (expiryResolver, func(), erro
 // due/show-all split, the disabled-skip, error propagation — be tested with a
 // fake instead of a live directory. *ldap.LDAP satisfies it.
 type expiryResolver interface {
-	UsersWithExpiringPasswords(ctx context.Context, within time.Duration) ([]ldap.ExpiringUser, error)
 	FindUsersContext(ctx context.Context) ([]ldap.User, error)
-	PasswordExpiryFor(ctx context.Context, user *ldap.User) (ldap.PasswordExpiry, error)
+	PasswordExpiriesFor(ctx context.Context, users []ldap.User) ([]ldap.PasswordExpiry, error)
 }
 
-// collectExpiryRows resolves the rows to display.
-//
-// The default view asks the library for exactly the due set —
-// UsersWithExpiringPasswords already filters to enabled accounts expiring
-// within the window, must-change included, never/unknown excluded. The
-// show-all view instead enumerates every account and resolves each status, so
-// never-expires and unknown rows can be shown muted.
-func collectExpiryRows(ctx context.Context, resolver expiryResolver, window time.Duration, showAll bool) ([]templates.ExpiryRow, error) {
-	if !showAll {
-		expiring, err := resolver.UsersWithExpiringPasswords(ctx, window)
-		if err != nil {
-			return nil, err
-		}
+// unknownExpiries counts the accounts whose expiry the directory does not tell.
+type unknownExpiries struct {
+	accounts int
+	// unreadable are those of them whose password policy, or which one
+	// applies, the bind may not read.
+	unreadable int
+}
 
-		return toExpiryRows(expiring), nil
+func (u *unknownExpiries) add(reason ldap.PasswordExpiryUnknownReason) {
+	u.accounts++
+
+	if reason == ldap.PasswordExpiryPolicyNotReadable || reason == ldap.PasswordExpiryPolicySubentryNotReadable {
+		u.unreadable++
+	}
+}
+
+// note says which accounts the default view leaves out for want of an expiry,
+// and in both views how many the admin's own rights are the reason for.
+func (u *unknownExpiries) note(showAll bool) string {
+	var sentences []string
+
+	switch {
+	case showAll || u.accounts == 0:
+	case u.accounts == 1:
+		sentences = append(sentences,
+			"1 account has no known expiry and is not in this list. \"Show all accounts\" lists it.")
+	default:
+		sentences = append(sentences, strconv.Itoa(u.accounts)+
+			" accounts have no known expiry and are not in this list. \"Show all accounts\" lists them.")
 	}
 
+	switch u.unreadable {
+	case 0:
+	case 1:
+		sentences = append(sentences, "The password policy that applies to 1 account is not readable with your account, "+
+			"so it is unknown when its password expires.")
+	default:
+		sentences = append(sentences, "The password policy that applies to "+strconv.Itoa(u.unreadable)+
+			" accounts is not readable with your account, so it is unknown when their passwords expire.")
+	}
+
+	return strings.Join(sentences, " ")
+}
+
+// collectExpiryRows resolves the expiry of every enabled account with the
+// library and returns the rows to display: all of them, or by default those
+// that are due. Due is an account that must change its password, and one whose
+// password expires within the window or has expired.
+//
+// An account without a known expiry is never due, so unknown counts them.
+func collectExpiryRows(
+	ctx context.Context, resolver expiryResolver, window time.Duration, showAll bool,
+) (rows []templates.ExpiryRow, unknown unknownExpiries, err error) {
 	users, err := resolver.FindUsersContext(ctx)
 	if err != nil {
-		return nil, err
+		return nil, unknown, err
 	}
 
-	rows := make([]templates.ExpiryRow, 0, len(users))
+	users = slices.DeleteFunc(users, func(user ldap.User) bool { return !user.Enabled })
+
+	expiries, err := resolver.PasswordExpiriesFor(ctx, users)
+	if err != nil {
+		return nil, unknown, err
+	}
+
+	end := time.Now().Add(window)
+
 	for i := range users {
-		user := &users[i]
-		if !user.Enabled {
-			continue
+		if expiries[i].Status == ldap.PasswordExpiryUnknown {
+			unknown.add(expiries[i].Reason)
 		}
 
-		expiry, err := resolver.PasswordExpiryFor(ctx, user)
-		if err != nil {
-			return nil, err
+		if showAll || expiries[i].Expired(end) {
+			rows = append(rows, newExpiryRow(&users[i], expiries[i]))
 		}
-
-		rows = append(rows, newExpiryRow(user, expiry))
 	}
 
-	return rows, nil
-}
-
-// toExpiryRows adapts the library's ExpiringUser slice to the view model.
-func toExpiryRows(expiring []ldap.ExpiringUser) []templates.ExpiryRow {
-	rows := make([]templates.ExpiryRow, 0, len(expiring))
-	for i := range expiring {
-		rows = append(rows, newExpiryRow(expiring[i].User, expiring[i].Expiry))
-	}
-
-	return rows
+	return rows, unknown, nil
 }
 
 // newExpiryRow builds a single view-model row from a user and its resolved
