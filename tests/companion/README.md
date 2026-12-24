@@ -1,7 +1,9 @@
 # Companion browser checks
 
-From the repository root, run `cd tests/companion && npm ci --ignore-scripts && ./node_modules/.bin/playwright install chromium && npm test`.
-The runner serves the repository, opens the fixture in headless Chromium with software WebGL and exits non-zero unless the page ends with `PASS`.
+From the repository root, run `cd tests/companion && npm ci --ignore-scripts &&
+./node_modules/.bin/playwright install chromium && npm test`.
+The runner serves the repository, opens the fixture in headless Chromium with software WebGL and
+exits non-zero unless the page ends with `PASS`.
 The `Companion checks` workflow runs the same command on every pull request. To debug by hand,
 serve the repository root with `python3 -m http.server 8080 --bind 127.0.0.1`
 and open `http://127.0.0.1:8080/tests/companion/` in a WebGL-capable browser.
@@ -16,5 +18,6 @@ This repository tests only the wizard adapter; the other application's adapter
 is intentionally not bundled. Waits use animation progress or observable form
 results with explicit failure deadlines. Gesture settlement allows up to two
 minutes for software-rendered browsers; an unmet condition fails the fixture.
-The stalled-renderer case stops animation frames and verifies that login resumes
-once at the four-second safety deadline and clears the busy state.
+They verify that a slow animation holds the login for at most 1.5 seconds plus the
+frame being drawn. The stalled-renderer case stops animation frames and verifies
+that login resumes once within the same limit and clears the busy state.
