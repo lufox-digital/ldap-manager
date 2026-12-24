@@ -43,6 +43,6 @@ See the [README](README.md) for security-related configuration options:
 
 Failed sign-ins are limited by default, without a setting. 5 failed attempts with one user name from one address block
 that name from that address for 15 minutes, and 20 with any user names block the address for 15 minutes. Failed attempts
-with one user name add up for 15 minutes from the first of them, then they are forgotten. Attempts whose password check
-still runs count, too. Behind a proxy the limits need a correct `TRUSTED_PROXIES`, see
-[Production setup](README.md#production-setup).
+with one user name add up for 15 minutes from the first of them, then they are forgotten. A blocked name keeps them
+until its block ends. Attempts whose password check still runs count, too. Behind a proxy the limits need a correct
+`TRUSTED_PROXIES`, see [Production setup](README.md#production-setup).

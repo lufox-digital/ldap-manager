@@ -501,7 +501,7 @@ server {
 }
 ```
 
-Set `TRUSTED_PROXIES` of LDAP Manager to the address of this proxy only; see
+Name every proxy between the clients and LDAP Manager in `TRUSTED_PROXIES`, by its address, and no client address; see
 [Production setup](../../README.md#production-setup).
 
 ### Apache

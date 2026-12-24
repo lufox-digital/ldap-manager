@@ -278,7 +278,7 @@ server {
 }
 ```
 
-Name only the load balancer as a trusted proxy in the environment of each instance, by its address:
+Name the load balancer, and every proxy in front of it, in the environment of each instance, by its address:
 
 ```bash
 TRUSTED_PROXIES=172.30.0.10  # the address of nginx as LDAP Manager sees it
@@ -514,7 +514,7 @@ location / {
 }
 ```
 
-Name only this nginx as a trusted proxy in the environment of LDAP Manager, by its address:
+Name this nginx, and every proxy in front of it, in the environment of LDAP Manager, by its address:
 
 ```bash
 TRUSTED_PROXIES=172.30.0.10  # the address of nginx as LDAP Manager sees it
