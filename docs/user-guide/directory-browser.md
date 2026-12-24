@@ -24,7 +24,8 @@ the entry you choose. It only reads. It is also available in [read-only mode](co
   and answers "busy" (503) if the first has not ended within 8 seconds. A read ends early when the browser closes the
   connection before the answer, for example because you left the page. Behind a reverse proxy this needs a proxy that
   closes its own connection to LDAP Manager then, and LDAP Manager on Windows does not notice it. An HTTP client that
-  closes only its sending side gets no answer, and one that leaves after sending a second request is not noticed.
+  closes only its sending side gets an empty answer with status 499, and one that leaves after sending a second request
+  is not noticed.
 - **Search.** The search box (shown with JavaScript on) looks below the selected entry, or below the base when none is
   selected. The text must be 2 to 64 characters and is matched as a substring against `cn`, `uid`,
   `sAMAccountName`, `displayName`, `mail` and `ou`; characters such as `*` and `(` are plain characters, not
