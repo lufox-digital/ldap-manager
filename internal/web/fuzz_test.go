@@ -307,7 +307,7 @@ func FuzzRateLimiter(f *testing.F) {
 		// Should never panic
 		recordFailure(rl, ip)
 		rl.IsBlocked(ip)
-		rl.GetRemainingAttempts(ip)
+		rl.GetRemainingAttempts(ip, "alice")
 		recordSuccess(rl, ip)
 	})
 }

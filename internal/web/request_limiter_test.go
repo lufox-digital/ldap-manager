@@ -173,5 +173,5 @@ func TestNewApp_LimitsSearchesApartFromTheSignIn(t *testing.T) {
 	_, ok := app.searchLimiter.Allow(key)
 	assert.False(t, ok)
 	assert.False(t, app.rateLimiter.IsBlocked(key))
-	assert.Equal(t, DefaultRateLimiterConfig().MaxAttempts, app.rateLimiter.GetRemainingAttempts(key))
+	assert.Equal(t, DefaultRateLimiterConfig().MaxAttempts, app.rateLimiter.GetRemainingAttempts(key, "alice"))
 }

@@ -89,7 +89,7 @@ func TestClientAddress(t *testing.T) {
 // The sign-in limiter holds one count for one client, whatever header the
 // client sends to a proxy that appends.
 func TestRateLimiter_CountsTheClientBehindAnAppendingProxy(t *testing.T) {
-	limiter := NewRateLimiter(DefaultRateLimiterConfig())
+	limiter := NewRateLimiter(oneLimitConfig())
 	t.Cleanup(limiter.Stop)
 
 	f := createFiberApp(&options.Opts{TrustedProxies: []string{"127.0.0.0/8"}})

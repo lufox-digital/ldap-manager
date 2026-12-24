@@ -581,10 +581,11 @@ func TestCreateSessionStore(t *testing.T) {
 
 func TestRateLimiter_BlockExpiry(t *testing.T) {
 	config := RateLimiterConfig{
-		MaxAttempts:  2,
-		WindowPeriod: 1 * time.Minute,
-		BlockPeriod:  100 * time.Millisecond,
-		CleanupEvery: 1 * time.Hour,
+		MaxAttempts:        2,
+		MaxAddressAttempts: 2,
+		WindowPeriod:       1 * time.Minute,
+		BlockPeriod:        100 * time.Millisecond,
+		CleanupEvery:       1 * time.Hour,
 	}
 	rl := NewRateLimiter(config)
 	defer rl.Stop()
@@ -642,10 +643,11 @@ func TestRateLimiter_StopIdempotent(_ *testing.T) {
 
 func TestRateLimiter_CleanupBlockedEntries(t *testing.T) {
 	config := RateLimiterConfig{
-		MaxAttempts:  2,
-		WindowPeriod: 50 * time.Millisecond,
-		BlockPeriod:  50 * time.Millisecond,
-		CleanupEvery: 100 * time.Millisecond,
+		MaxAttempts:        2,
+		MaxAddressAttempts: 2,
+		WindowPeriod:       50 * time.Millisecond,
+		BlockPeriod:        50 * time.Millisecond,
+		CleanupEvery:       100 * time.Millisecond,
 	}
 	rl := NewRateLimiter(config)
 	defer rl.Stop()
@@ -661,5 +663,5 @@ func TestRateLimiter_CleanupBlockedEntries(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 
 	// Should be cleaned up
-	assert.Equal(t, config.MaxAttempts, rl.GetRemainingAttempts(ip))
+	assert.Equal(t, config.MaxAttempts, rl.GetRemainingAttempts(ip, "alice"))
 }

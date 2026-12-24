@@ -44,7 +44,7 @@ func overOneConnection(t *testing.T, f *fiber.App, requests ...*http.Request) {
 // Behind a trusted proxy the sign-in limiter counts the failures of each address
 // apart, also when the memory of the address is reused.
 func TestRateLimiter_KeepsItsOwnCopyOfTheAddress(t *testing.T) {
-	limiter := NewRateLimiter(DefaultRateLimiterConfig())
+	limiter := NewRateLimiter(oneLimitConfig())
 	t.Cleanup(limiter.Stop)
 
 	const failing, other = "192.0.2.10", "192.0.2.20"
@@ -71,6 +71,6 @@ func TestRateLimiter_KeepsItsOwnCopyOfTheAddress(t *testing.T) {
 	overOneConnection(t, f, requests...)
 
 	assert.True(t, limiter.IsBlocked(failing))
-	assert.Equal(t, DefaultRateLimiterConfig().MaxAttempts, limiter.GetRemainingAttempts(other), "no failure of this address")
+	assert.Equal(t, DefaultRateLimiterConfig().MaxAttempts, limiter.GetRemainingAttempts(other, "alice"), "no failure of this address")
 	assert.Len(t, limiter.attempts, 1)
 }

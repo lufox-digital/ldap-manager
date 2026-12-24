@@ -23,7 +23,7 @@ func TestRateLimiter_CountsIPv6PerNetwork(t *testing.T) {
 		"no address":                  {"", "unknown", false},
 	} {
 		t.Run(name, func(t *testing.T) {
-			rl := NewRateLimiter(DefaultRateLimiterConfig())
+			rl := NewRateLimiter(oneLimitConfig())
 			t.Cleanup(rl.Stop)
 
 			for range DefaultRateLimiterConfig().MaxAttempts {
@@ -32,8 +32,9 @@ func TestRateLimiter_CountsIPv6PerNetwork(t *testing.T) {
 
 			assert.True(t, rl.IsBlocked(tc.first))
 			assert.Equal(t, tc.same, rl.IsBlocked(tc.second))
-			assert.Equal(t, tc.same, rl.Reserve(tc.second, "bob") == nil)
-			assert.Equal(t, tc.same, rl.GetRemainingAttempts(tc.second) == 0)
+			attempt, _ := rl.Reserve(tc.second, "bob")
+			assert.Equal(t, tc.same, attempt == nil)
+			assert.Equal(t, tc.same, rl.GetRemainingAttempts(tc.second, "bob") == 0)
 		})
 	}
 }

@@ -520,7 +520,7 @@ func TestLoginHandler_RestrictionAndRateLimiter(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			app, _ := setupLDAPTestApp(t, env)
 			app.loginAccess = newLoginAccess(nil, []string{tc.group})
-			before := app.rateLimiter.GetRemainingAttempts("0.0.0.0")
+			before := app.rateLimiter.GetRemainingAttempts("0.0.0.0", "testuser2")
 
 			body, _, _ := postLogin(t, app, "testuser2", "password2")
 			require.Contains(t, body, tc.message)
@@ -530,7 +530,7 @@ func TestLoginHandler_RestrictionAndRateLimiter(t *testing.T) {
 				want--
 			}
 
-			assert.Equal(t, want, app.rateLimiter.GetRemainingAttempts("0.0.0.0"))
+			assert.Equal(t, want, app.rateLimiter.GetRemainingAttempts("0.0.0.0", "testuser2"))
 		})
 	}
 }

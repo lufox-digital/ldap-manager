@@ -105,7 +105,7 @@ func TestAuthenticateUser_WithServiceAccount(t *testing.T) {
 
 	t.Run("existing user succeeds", func(t *testing.T) {
 		// Mock has "john.doe" — CheckPasswordForSAMAccountName should find it
-		dn, err := app.authenticateUser("john.doe", "password")
+		dn, _, err := app.authenticateUser("john.doe", "password")
 		// May succeed or fail depending on test LDAP behavior
 		if err == nil {
 			assert.NotEmpty(t, dn)
@@ -114,7 +114,7 @@ func TestAuthenticateUser_WithServiceAccount(t *testing.T) {
 
 	t.Run("nonexistent user falls back to direct bind", func(t *testing.T) {
 		// "nonexistent" not in mock — primary auth fails, tries direct bind
-		dn, err := app.authenticateUser("nonexistent", "password")
+		dn, _, err := app.authenticateUser("nonexistent", "password")
 		// Direct bind may succeed in test env
 		if err != nil {
 			assert.Error(t, err)
@@ -130,7 +130,7 @@ func TestAuthenticateUser_WithoutServiceAccount(t *testing.T) {
 
 	// Without service account, authenticateUser tries UPN bind first.
 	// UPN bind may succeed or fail in test env.
-	dn, err := app.authenticateUser("validuser", "password")
+	dn, _, err := app.authenticateUser("validuser", "password")
 	if err != nil {
 		// Should be a connection/lookup error, not validation
 		assert.NotContains(t, err.Error(), "invalid characters")
