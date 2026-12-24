@@ -1,6 +1,7 @@
 package web
 
 import (
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -246,4 +247,20 @@ func TestSignInLimit_SignInKeepsTheFailuresOfOthers(t *testing.T) {
 
 	require.Equal(t, http.StatusOK, post(impossible), "the fifth failure")
 	assert.Equal(t, http.StatusTooManyRequests, post("alice"))
+}
+
+// What a client sends as its name does not stay in memory: a form can carry a
+// long one.
+func TestSignInAttempt_KeepsNoLongName(t *testing.T) {
+	rl := NewRateLimiter(DefaultRateLimiterConfig())
+	t.Cleanup(rl.Stop)
+
+	const ip = "192.0.2.1"
+
+	long := strings.Repeat("a", 4000)
+	rl.Reserve(ip, long+"b").Fail()
+	rl.Reserve(ip, long+"c").Fail()
+
+	assert.Len(t, rl.attempts[ip].failures, 2, "names that differ at the end only")
+	assert.NotContains(t, fmt.Sprint(rl.attempts[ip].failures), "aaaa")
 }

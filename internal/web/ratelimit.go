@@ -1,6 +1,7 @@
 package web
 
 import (
+	"crypto/sha256"
 	"net/netip"
 	"strings"
 	"sync"
@@ -26,9 +27,9 @@ type RateLimiter struct {
 
 // rateLimitEntry holds the attempts of one address.
 type rateLimitEntry struct {
-	// failures holds the failed attempts since firstSeen per user name, in
-	// lower case. The limit of attempts limits the number of names, too.
-	failures  map[string]int
+	// failures holds the failed attempts since firstSeen per user name. The
+	// limit of attempts limits the number of names, too.
+	failures  map[nameKey]int
 	pending   int       // attempts whose password check still runs
 	firstSeen time.Time // the first of the failures
 	blockedAt time.Time
@@ -42,6 +43,14 @@ func (e *rateLimitEntry) failed() int {
 	}
 
 	return total
+}
+
+// nameKey stands for a user name in lower case. As a hash it has one size,
+// however long the name is that a client sends.
+type nameKey [sha256.Size]byte
+
+func nameKeyOf(username string) nameKey {
+	return sha256.Sum256([]byte(strings.ToLower(username)))
 }
 
 // ipv6ClientBits is the prefix that counts as one client: a network gives at
@@ -72,7 +81,7 @@ type signInAttempt struct {
 	limiter *RateLimiter
 	key     string // of the entry in the limiter
 	ip      string // for the log
-	name    string
+	name    nameKey
 	entry   *rateLimitEntry
 	settled bool
 }
@@ -125,9 +134,9 @@ func NewRateLimiter(config RateLimiterConfig) *RateLimiter {
 	return rl
 }
 
-// Reserve admits an attempt to sign in as username from ip, or returns nil when the address
-// is blocked or has as many attempts, failed or still running, as the limit
-// allows. The attempt counts from here on, so that attempts at the same moment
+// Reserve admits an attempt to sign in as username from ip, or returns nil when
+// the address is blocked or has as many attempts, failed or still running, as
+// the limit allows. The attempt counts from here on, so that attempts at the same moment
 // cannot exceed the limit together. The caller settles it.
 func (rl *RateLimiter) Reserve(ip, username string) *signInAttempt {
 	rl.mu.Lock()
@@ -139,7 +148,7 @@ func (rl *RateLimiter) Reserve(ip, username string) *signInAttempt {
 
 	entry, exists := rl.attempts[key]
 	if !exists {
-		entry = &rateLimitEntry{failures: map[string]int{}}
+		entry = &rateLimitEntry{failures: map[nameKey]int{}}
 		rl.attempts[key] = entry
 	}
 
@@ -152,7 +161,7 @@ func (rl *RateLimiter) Reserve(ip, username string) *signInAttempt {
 	entry.pending++
 
 	return &signInAttempt{
-		limiter: rl, key: key, ip: strings.Clone(ip), name: strings.Clone(strings.ToLower(username)), entry: entry,
+		limiter: rl, key: key, ip: strings.Clone(ip), name: nameKeyOf(username), entry: entry,
 	}
 }
 
