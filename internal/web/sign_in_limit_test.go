@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"mime/multipart"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -485,24 +486,73 @@ func TestSignInAttempt_KeepsNoLongName(t *testing.T) {
 	assert.NotContains(t, fmt.Sprint(rl.attempts[limitedIP].names), "aaaa")
 }
 
+// multipartForm encodes fields as multipart/form-data.
+func multipartForm(t *testing.T, fields map[string]string) (body, contentType string) {
+	t.Helper()
+
+	var form strings.Builder
+
+	writer := multipart.NewWriter(&form)
+	for name, value := range fields {
+		require.NoError(t, writer.WriteField(name, value))
+	}
+
+	require.NoError(t, writer.Close())
+
+	return form.String(), writer.FormDataContentType()
+}
+
+// The sign-in reads both encodings of a form.
+func TestLoginHandler_ReadsBothFormEncodings(t *testing.T) {
+	multipartBody, multipartType := multipartForm(t, map[string]string{"username": "alice", "password": "x"})
+
+	for name, tc := range map[string]struct{ body, contentType string }{
+		"urlencoded": {signInForm("alice"), "application/x-www-form-urlencoded"},
+		"multipart":  {multipartBody, multipartType},
+	} {
+		t.Run(name, func(t *testing.T) {
+			app := signInDirectoryApp(t)
+
+			// The values of the form count, whatever the address says.
+			req := httptest.NewRequest(http.MethodPost, "/login?username=no%3Dbody", strings.NewReader(tc.body))
+			req.Header.Set("Content-Type", tc.contentType)
+
+			resp, err := app.fiber.Test(req)
+			require.NoError(t, err)
+
+			_ = resp.Body.Close()
+
+			assert.Equal(t, http.StatusSeeOther, resp.StatusCode)
+			assert.Equal(t, "/", resp.Header.Get("Location"))
+		})
+	}
+}
+
 // Any web page can make a browser open an address, so credentials in the
 // address of the sign-in page are no attempt: nothing is checked or counted.
 func TestSignInLimit_CredentialsInTheAddressAreNoAttempt(t *testing.T) {
 	const address = "/login?username=alice&password=x" // pragma: allowlist secret
 
-	app := signInDirectoryApp(t)
+	const urlencoded = "application/x-www-form-urlencoded"
 
-	for name, tc := range map[string]struct{ method, target, form string }{
-		"GET":                 {http.MethodGet, address, ""},
-		"HEAD":                {http.MethodHead, address, ""},
-		"POST without a form": {http.MethodPost, address, ""},
-		"GET that has a form": {http.MethodGet, "/login", signInForm("alice")},
+	app := signInDirectoryApp(t)
+	otherField, otherType := multipartForm(t, map[string]string{"other": "field"})
+	signIn, signInType := multipartForm(t, map[string]string{"username": "alice", "password": "x"})
+
+	for name, tc := range map[string]struct{ method, target, form, contentType string }{
+		"GET":                           {http.MethodGet, address, "", urlencoded},
+		"HEAD":                          {http.MethodHead, address, "", urlencoded},
+		"POST without a form":           {http.MethodPost, address, "", urlencoded},
+		"POST with other fields":        {http.MethodPost, address, "other=field", urlencoded},
+		"multipart with other fields":   {http.MethodPost, address, otherField, otherType},
+		"GET that has a form":           {http.MethodGet, "/login", signInForm("alice"), urlencoded},
+		"GET that has a multipart form": {http.MethodGet, "/login", signIn, signInType},
 	} {
 		t.Run(name, func(t *testing.T) {
 			for range DefaultRateLimiterConfig().MaxAttempts {
 				req := httptest.NewRequest(tc.method, tc.target, strings.NewReader(tc.form))
 				req.Header.Set("Sec-Fetch-Site", "cross-site")
-				req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+				req.Header.Set("Content-Type", tc.contentType)
 
 				resp, err := app.fiber.Test(req)
 				require.NoError(t, err)

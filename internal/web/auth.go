@@ -108,13 +108,25 @@ func (a *App) loginHandler(c fiber.Ctx) error {
 	return renderLogin("")
 }
 
-// postedCredentials returns the user name and the password of a POST form. They
-// are not read from the address of the request: every web page can make a
-// browser open an address, which must not count as an attempt, and a password
-// there ends up in logs.
+// postedCredentials returns the user name and the password of a POST form, in
+// either encoding. They are not read from the address of the request: every web
+// page can make a browser open an address, which must not count as an attempt,
+// and a password there ends up in logs.
 func postedCredentials(c fiber.Ctx) (username, password string) {
 	if c.Method() != fiber.MethodPost {
 		return "", ""
+	}
+
+	if form, err := c.MultipartForm(); err == nil {
+		first := func(name string) string {
+			if values := form.Value[name]; len(values) > 0 {
+				return values[0]
+			}
+
+			return ""
+		}
+
+		return first("username"), first("password")
 	}
 
 	form := c.Request().PostArgs()
