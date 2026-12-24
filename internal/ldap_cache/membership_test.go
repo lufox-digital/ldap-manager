@@ -79,6 +79,33 @@ func TestNewSnapshot_RecordsAMembershipOnBothSides(t *testing.T) {
 	assert.Equal(t, []string{msStaff}, pc.Groups)
 }
 
+// Active Directory returns a computer for the user search as well. Both records
+// of it have the same memberships, whichever of them the directory filled.
+func TestNewSnapshot_BothRecordsOfAComputerAgree(t *testing.T) {
+	for name, tc := range map[string]struct{ asUser, asComputer []string }{
+		"the computer record names the groups": {nil, []string{msStaff, msHidden}},
+		"the user record names the groups":     {[]string{msStaff, msHidden}, nil},
+		"each names one of them":               {[]string{msHidden}, []string{msStaff}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, err := NewSnapshot(&mockLDAPClient{
+				users:     []ldap.User{newUserWithDN(msPC, "pc1", "pc1$", true, tc.asUser)},
+				groups:    []ldap.Group{newChildGroup(msStaff, "staff", nil, nil)},
+				computers: []ldap.Computer{newComputerWithDN(msPC, "pc1", "pc1$", true, tc.asComputer)},
+			})
+			require.NoError(t, err)
+
+			pc, err := m.FindComputerByDN(msPC)
+			require.NoError(t, err)
+
+			assert.ElementsMatch(t, []string{msStaff, msHidden}, pc.Groups)
+			assert.Equal(t, pc.Groups, snapshotUserGroups(t, m, msPC))
+			assert.Equal(t, []string{msPC}, snapshotGroup(t, m, msStaff).Members, "once")
+			assert.True(t, m.OnlyInMemberOf(msPC, msStaff))
+		})
+	}
+}
+
 // A directory may write a DN in a list with other capitals than the entry's
 // own. It is the same entry: it is counted once and found by its DN.
 func TestNewSnapshot_ComparesDNsWithoutCase(t *testing.T) {
