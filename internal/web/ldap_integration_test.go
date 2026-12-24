@@ -626,7 +626,7 @@ func TestLDAPIntegration_DirectBindAuth(t *testing.T) {
 	}
 
 	t.Run("valid user direct bind", func(t *testing.T) {
-		dn, err := app.authenticateViaDirectBind("testuser1", "password1")
+		dn, err := app.authenticateViaDirectBind(t.Context(), "testuser1", "password1")
 		if err != nil {
 			// Direct bind constructs DN as cn=username,baseDN which may not match OU structure
 			t.Logf("Direct bind failed (expected for OU-based layout): %v", err)
@@ -636,7 +636,7 @@ func TestLDAPIntegration_DirectBindAuth(t *testing.T) {
 	})
 
 	t.Run("invalid password fails", func(t *testing.T) {
-		_, err := app.authenticateViaDirectBind("testuser1", "wrongpassword")
+		_, err := app.authenticateViaDirectBind(t.Context(), "testuser1", "wrongpassword")
 		// Direct bind with wrong password should fail (either bind error or connection error)
 		if err == nil {
 			t.Log("Direct bind with wrong password unexpectedly succeeded (server may allow anonymous bind)")
@@ -644,7 +644,7 @@ func TestLDAPIntegration_DirectBindAuth(t *testing.T) {
 	})
 
 	t.Run("LDAP injection rejected", func(t *testing.T) {
-		_, err := app.authenticateViaDirectBind("admin*)(objectClass=*", "password")
+		_, err := app.authenticateViaDirectBind(t.Context(), "admin*)(objectClass=*", "password")
 		assert.Error(t, err)
 		assert.Contains(t, err.Error(), "invalid characters")
 	})

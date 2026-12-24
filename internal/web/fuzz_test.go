@@ -254,14 +254,14 @@ func FuzzAuthUsernameValidation(f *testing.F) {
 		hasBadChars := strings.ContainsAny(username, `\@,=+"<>#;*()`) ||
 			strings.ContainsRune(username, 0)
 
-		_, err := app.authenticateViaDirectBind(username, "password")
+		_, err := app.authenticateViaDirectBind(t.Context(), username, "password")
 		if hasBadChars {
 			if err == nil {
 				t.Errorf("expected error for username with bad chars: %q", username)
 			}
 		}
 
-		_, err = app.authenticateViaUPNBind(username, "password")
+		_, err = app.authenticateViaUPNBind(t.Context(), username, "password")
 		if hasBadChars {
 			if err == nil {
 				t.Errorf("expected error for username with bad chars: %q", username)

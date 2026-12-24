@@ -6,9 +6,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	goldap "github.com/go-ldap/ldap/v3"
 	ldap "github.com/netresearch/simple-ldap-go"
@@ -222,6 +225,89 @@ func TestSignIn_OnlyARefusedPasswordCounts(t *testing.T) {
 
 					break
 				}
+			}
+		})
+	}
+}
+
+// A sign-in ends when the directory stops answering, wherever it does, and the
+// attempt is given back.
+func TestSignIn_EndsWhenTheDirectoryGoesSilent(t *testing.T) {
+	const (
+		aliceUPN    = "alice@test.local"
+		aliceDirect = "cn=alice,dc=test,dc=local"
+	)
+
+	silentFor := func(dns ...string) func(string) bool {
+		return func(dn string) bool { return slices.Contains(dns, dn) }
+	}
+	everywhere := func(string) bool { return true }
+	nowhere := func(string) bool { return false }
+
+	for name, tc := range map[string]struct {
+		noService    bool
+		silentBind   func(dn string) bool
+		silentSearch bool
+		codes        map[string]uint16
+	}{
+		"service account: everywhere":          {silentBind: everywhere, silentSearch: true},
+		"service account: search for the user": {silentBind: nowhere, silentSearch: true},
+		"service account: bind as the user":    {silentBind: silentFor(signInAliceDN)},
+		"own bind: everywhere":                 {noService: true, silentBind: everywhere, silentSearch: true},
+		"own bind: lookup after user@domain": {
+			noService: true, silentBind: nowhere, silentSearch: true,
+			codes: map[string]uint16{aliceUPN: goldap.LDAPResultSuccess},
+		},
+		"own bind: direct bind after user@domain": {
+			noService: true, silentBind: silentFor(aliceDirect),
+			codes: map[string]uint16{aliceUPN: goldap.LDAPResultInvalidDNSyntax},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var silent atomic.Bool
+
+			dir := &signInDirectory{codes: tc.codes}
+			held := make(chan struct{})
+			wire := newWireDirectoryWithBind(t, func(dn, password string) uint16 {
+				if silent.Load() && tc.silentBind(dn) {
+					<-held
+				}
+
+				return dir.bind(dn, password)
+			}, func(req wireSearch) []wireEntry {
+				if silent.Load() && tc.silentSearch {
+					<-held
+				}
+
+				return dir.search(req)
+			})
+
+			t.Cleanup(func() { close(held) })
+
+			app := signInApp(t, wire.url(), !tc.noService)
+			app.signInTimeout = 300 * time.Millisecond
+
+			silent.Store(true)
+
+			type answer struct {
+				status int
+				page   string
+			}
+
+			answered := make(chan answer, 1)
+
+			go func() {
+				status, page := postSignIn(app, "alice")
+				answered <- answer{status, page}
+			}()
+
+			select {
+			case got := <-answered:
+				assert.Equal(t, http.StatusServiceUnavailable, got.status)
+				assert.Contains(t, got.page, signInNoAnswer)
+				assert.Zero(t, counted(app), "the attempt is given back")
+			case <-time.After(5 * time.Second):
+				t.Fatal("the sign-in outlasts its deadline")
 			}
 		})
 	}

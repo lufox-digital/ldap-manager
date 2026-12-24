@@ -3,9 +3,11 @@ package web
 // HTTP handlers and middleware for authentication and session management.
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	goldap "github.com/go-ldap/ldap/v3"
 	"github.com/gofiber/fiber/v3"
@@ -194,7 +196,7 @@ func (a *App) refuseTooManyAttempts(c fiber.Ctx, username string, reached limitR
 func (a *App) checkSignIn(attempt *signInAttempt, username, password string) (dn string, refusal loginAnswer) {
 	defer attempt.Fail()
 
-	dn, direct, err := a.authenticateUser(username, password)
+	dn, direct, err := a.checkPassword(username, password)
 	if err != nil {
 		return "", a.answerFailedLogin(attempt, username, err)
 	}
@@ -276,6 +278,24 @@ func (a *App) refuseLogin(attempt *signInAttempt, dn, username, password string)
 // gave no answer about them.
 var errPasswordRefused = errors.New("user name or password refused")
 
+// credentialCheckTimeout bounds the whole password check of a sign-in, with all
+// its searches and binds. A directory that goes silent would hold the attempt,
+// which counts for the sign-in limit, for longer.
+const credentialCheckTimeout = 30 * time.Second
+
+// checkPassword is authenticateUser within credentialCheckTimeout.
+func (a *App) checkPassword(username, password string) (dn string, direct bool, err error) {
+	timeout := credentialCheckTimeout
+	if a.signInTimeout > 0 {
+		timeout = a.signInTimeout
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+
+	return a.authenticateUser(ctx, username, password)
+}
+
 // authenticateUser verifies credentials and returns the user's DN. The error
 // matches errPasswordRefused when the user name or the password is wrong. direct
 // says that the direct bind signed the account in.
@@ -284,12 +304,12 @@ var errPasswordRefused = errors.New("user name or password refused")
 // checked with a bind as the user. Only after a refusal does the direct bind
 // try accounts without a user entry (e.g. the OpenLDAP admin): while the
 // service account does not work nothing is counted, so no password is checked.
-func (a *App) authenticateUser(username, password string) (dn string, direct bool, err error) {
+func (a *App) authenticateUser(ctx context.Context, username, password string) (dn string, direct bool, err error) {
 	if a.ldapReadonly == nil {
-		return a.authenticateViaOwnBind(username, password)
+		return a.authenticateViaOwnBind(ctx, username, password)
 	}
 
-	user, err := a.ldapReadonly.CheckPasswordForSAMAccountName(username, password)
+	user, err := a.ldapReadonly.CheckPasswordForSAMAccountNameContext(ctx, username, password)
 
 	switch {
 	case err == nil:
@@ -299,7 +319,7 @@ func (a *App) authenticateUser(username, password string) (dn string, direct boo
 		return "", false, err
 	}
 
-	if dn, bindErr := a.authenticateViaDirectBind(username, password); bindErr == nil {
+	if dn, bindErr := a.authenticateViaDirectBind(ctx, username, password); bindErr == nil {
 		return dn, true, nil
 	}
 
@@ -326,8 +346,10 @@ func validateBindName(username string) error {
 
 // authenticateViaOwnBind signs in without a service account: as user@domain,
 // which Active Directory accepts, then as an account right below the base DN.
-func (a *App) authenticateViaOwnBind(username, password string) (dn string, direct bool, err error) {
-	dn, upnErr := a.authenticateViaUPNBind(username, password)
+func (a *App) authenticateViaOwnBind(
+	ctx context.Context, username, password string,
+) (dn string, direct bool, err error) {
+	dn, upnErr := a.authenticateViaUPNBind(ctx, username, password)
 	if upnErr == nil {
 		return dn, false, nil
 	}
@@ -336,7 +358,7 @@ func (a *App) authenticateViaOwnBind(username, password string) (dn string, dire
 		return "", false, upnErr
 	}
 
-	dn, err = a.authenticateViaDirectBind(username, password)
+	dn, err = a.authenticateViaDirectBind(ctx, username, password)
 	if err == nil {
 		return dn, true, nil
 	}
@@ -351,8 +373,15 @@ var errNoSuchBindName = errors.New("the directory takes no bind with this form o
 // bindAsUser opens a client with the credentials of a user. The error matches
 // errPasswordRefused when the directory refuses them, and errNoSuchBindName
 // when it answers with another refusal.
-func (a *App) bindAsUser(name, password string) (*ldap.LDAP, error) {
-	client, err := a.openAsUser(name, password)
+//
+// Opening a client takes no context, so it gets the time that ctx has left.
+func (a *App) bindAsUser(ctx context.Context, name, password string) (*ldap.LDAP, error) {
+	var limit []ldap.Option
+	if deadline, ok := ctx.Deadline(); ok {
+		limit = append(limit, connectWithin(timeLeft(deadline)))
+	}
+
+	client, err := a.openAsUser(name, password, limit...)
 
 	switch code := resultCode(err); {
 	case err == nil:
@@ -369,7 +398,7 @@ func (a *App) bindAsUser(name, password string) (*ldap.LDAP, error) {
 // authenticateViaDirectBind binds with common DN patterns right below the base
 // DN. This signs in accounts without a user entry, such as the OpenLDAP root
 // admin (cn=admin,dc=...). It stops when the directory gives no answer.
-func (a *App) authenticateViaDirectBind(username, password string) (string, error) {
+func (a *App) authenticateViaDirectBind(ctx context.Context, username, password string) (string, error) {
 	if err := validateBindName(username); err != nil {
 		return "", err
 	}
@@ -382,7 +411,7 @@ func (a *App) authenticateViaDirectBind(username, password string) (string, erro
 	var failed []error
 
 	for _, dn := range candidates {
-		client, err := a.bindAsUser(dn, password)
+		client, err := a.bindAsUser(ctx, dn, password)
 		if err != nil {
 			failed = append(failed, err)
 
@@ -407,7 +436,7 @@ func (a *App) authenticateViaDirectBind(username, password string) (string, erro
 
 // authenticateViaUPNBind binds as user@domain and returns the DN of the user.
 // Used when no service account is configured.
-func (a *App) authenticateViaUPNBind(username, password string) (string, error) {
+func (a *App) authenticateViaUPNBind(ctx context.Context, username, password string) (string, error) {
 	if err := validateBindName(username); err != nil {
 		return "", err
 	}
@@ -418,14 +447,14 @@ func (a *App) authenticateViaUPNBind(username, password string) (string, error) 
 			errNoSuchBindName, a.ldapConfig.BaseDN)
 	}
 
-	client, err := a.bindAsUser(username+"@"+domain, password)
+	client, err := a.bindAsUser(ctx, username+"@"+domain, password)
 	if err != nil {
 		return "", err
 	}
 	defer func() { _ = client.Close() }()
 
 	// Look up user details using the user's own connection
-	user, err := client.FindUserBySAMAccountName(username)
+	user, err := client.FindUserBySAMAccountNameContext(ctx, username)
 	if namesNoSingleUser(err) {
 		return "", fmt.Errorf("%w: user lookup after UPN bind: %w", errPasswordRefused, err)
 	}

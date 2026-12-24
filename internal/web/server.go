@@ -59,6 +59,8 @@ type App struct {
 	unlockGroupDN string
 	// loginAccess restricts who may use the application; nil restricts nothing.
 	loginAccess *loginAccess
+	// signInTimeout overrides credentialCheckTimeout; tests shorten it.
+	signInTimeout time.Duration
 	// guests is the directory for visitors without a sign-in; nil means that
 	// anonymous browsing is off.
 	guests *guestDirectory
