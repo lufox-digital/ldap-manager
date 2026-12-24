@@ -155,12 +155,21 @@ func TestSignInLimit_HoldsForAttemptsAtTheSameMoment(t *testing.T) {
 // the password all the same.
 func TestSignInLimit_CancelledAttemptStaysCounted(t *testing.T) {
 	limit := DefaultRateLimiterConfig().MaxAttempts
-	app, reached, _ := heldLoginApp(t)
+	app, reached, release := heldLoginApp(t)
 
 	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 
-	go func() { _ = app.fiber.Listener(listener, fiber.ListenConfig{DisableStartupMessage: true}) }()
+	served := make(chan error, 1)
+
+	go func() { served <- app.fiber.Listener(listener, fiber.ListenConfig{DisableStartupMessage: true}) }()
+
+	t.Cleanup(func() {
+		// The handlers wait for the directory, and the server waits for them.
+		release()
+		assert.NoError(t, app.fiber.ShutdownWithTimeout(10*time.Second))
+		assert.NoError(t, <-served)
+	})
 
 	for range limit {
 		conn, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", listener.Addr().String())
