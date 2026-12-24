@@ -49,6 +49,7 @@
   var selected = null;
   var selectToken = 0;
   var searchToken = 0;
+  var searchAbort = null;
 
   function parse(html, wrap) {
     var doc = new DOMParser().parseFromString(wrap ? "<ul>" + html + "</ul>" : html, "text/html");
@@ -110,7 +111,7 @@
     // Accept names no HTML: a refusal then comes back as its plain-text message
     // and not as a whole error page.
     var opts = { credentials: "same-origin", headers: { Accept: "text/plain, */*;q=0.1" } };
-    if (init) opts.method = init.method, opts.body = init.body;
+    if (init) opts.method = init.method, opts.body = init.body, opts.signal = init.signal;
     return fetch(url, opts).then(function (res) {
       if (res.redirected) {
         // A lapsed session answers with the sign-in page.
@@ -124,6 +125,7 @@
         text = text.trim();
         var e = new Error(text && text.length <= 300 ? text : "status " + res.status);
         e.fromServer = e.message !== "status " + res.status;
+        e.status = res.status;
         throw e;
       });
     });
@@ -178,12 +180,20 @@
     if (focusInside) setCurrent(item);
   }
 
+  // Ends a search that is still running: its late answer neither replaces the
+  // results nor takes focus, and the closed connection tells the server to stop
+  // reading, which frees the session for the next read.
+  function dropSearch() {
+    searchToken++;
+    if (searchAbort) searchAbort.abort();
+    searchAbort = null;
+  }
+
   // The search runs below the selected entry; the form names it.
-  // A search still running for the previous base is dropped, so its late
-  // answer neither replaces the results nor takes focus.
+  // A search still running for the previous base is dropped.
   function setSearchBase(dn) {
     if (!form) return;
-    searchToken++;
+    dropSearch();
     form.querySelector("[data-directory-search-dn]").value = dn;
     form.querySelector("[data-directory-search-base]").textContent = "Searching below " + dn;
   }
@@ -358,11 +368,14 @@
         return;
       }
       var dn = form.querySelector("[data-directory-search-dn]").value;
-      var token = ++searchToken;
+      dropSearch();
+      var token = searchToken;
+      searchAbort = new AbortController();
       setStatus("Searching.");
-      fetchHTML(searchURL + "?dn=" + encodeURIComponent(dn) + "&q=" + encodeURIComponent(text))
+      fetchHTML(searchURL + "?dn=" + encodeURIComponent(dn) + "&q=" + encodeURIComponent(text), { signal: searchAbort.signal })
         .then(function (html) {
           if (token !== searchToken) return;
+          searchAbort = null;
           replaceChildren(results, parse(html, false).childNodes);
           var summary = results.querySelector("[data-dir-summary]");
           if (summary) setStatus(summary.textContent);
@@ -370,10 +383,12 @@
         })
         .catch(function (err) {
           if (token !== searchToken || err.message === "signed out") return;
+          searchAbort = null;
           var p = document.createElement("p");
           p.className = "dir-note";
           p.setAttribute("data-dir-state", "error");
-          p.textContent = "The search could not be run (" + err.message + ").";
+          // The limit per user is no failure: the server's text says when to try again.
+          p.textContent = err.status === 429 && err.fromServer ? err.message : "The search could not be run (" + err.message + ").";
           replaceChildren(results, [p]);
           setStatus(p.textContent);
         });

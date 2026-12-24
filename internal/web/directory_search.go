@@ -30,6 +30,12 @@ const (
 	// directorySearchServerMargin is how much shorter than the time left on the
 	// request the server's own time limit is.
 	directorySearchServerMargin = time.Second
+
+	// directorySearchBurst searches of one user may follow each other at once;
+	// after that one is allowed per directorySearchInterval. Each search is a
+	// subtree scan of up to directoryTimeout.
+	directorySearchBurst    = 5
+	directorySearchInterval = 5 * time.Second
 )
 
 var errDirectorySearchText = errors.New("directory search: text outside the allowed length or with control characters")
@@ -189,6 +195,12 @@ func directorySearchFailure(c fiber.Ctx, err error) error {
 	}
 }
 
+// searchLimitKey is the key of a user in the search limit: all sessions of the
+// user share it.
+func searchLimitKey(userDN string) string {
+	return strings.ToLower(userDN)
+}
+
 func (a *App) handleDirectorySearch(c fiber.Ctx) error {
 	base, err := a.directoryDN(strings.Clone(c.Query("dn")))
 	if err != nil {
@@ -199,6 +211,13 @@ func (a *App) handleDirectorySearch(c fiber.Ctx) error {
 	if err != nil {
 		return sendError(c, fiber.StatusBadRequest, "Not a search text",
 			fmt.Sprintf("Enter %d to %d characters without control characters.", directorySearchMin, directorySearchMax))
+	}
+
+	userDN := GetUserDN(c)
+	if retryAfter, ok := a.searchLimiter.Allow(searchLimitKey(userDN)); !ok {
+		log.Warn().Str("userDN", userDN).Msg("directory browser: search refused by the limit per user")
+
+		return sendTooManyRequests(c, retryAfter, "searches")
 	}
 
 	vm, err := readDirectory(a, c, func(ctx context.Context, r directoryReader) (templates.DirectorySearchVM, error) {
