@@ -139,8 +139,13 @@ func TestGuestLimit_IsOnAndApartFromTheOthers(t *testing.T) {
 	assert.Empty(t, app.rateLimiter.attempts, "a guest request is no attempt to sign in")
 	assert.Empty(t, app.searchLimiter.full, "a guest request is no search of a user")
 
-	// The rate that the user guide names.
-	clock.advance(500 * time.Millisecond)
+	// The rate that the user guide names: not before half a second, and then one.
+	clock.advance(499 * time.Millisecond)
+
+	resp, _ = guestRequest(t, app, visitor, "/guest")
+	assert.Equal(t, http.StatusTooManyRequests, resp.StatusCode, "no request before half a second")
+
+	clock.advance(time.Millisecond)
 
 	for _, status := range []int{http.StatusOK, http.StatusTooManyRequests} {
 		resp, _ = guestRequest(t, app, visitor, "/guest")
