@@ -75,7 +75,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   [#846](https://github.com/lufox-digital/ldap-manager/issues/846)). Behind a proxy, `TRUSTED_PROXIES` has to name every
   proxy, or all visitors behind a missing one share one limit.
 - **A limit for searches in the directory browser**: each user may run five in quick succession, then one every 5
-  seconds. A search ends when the browser no longer waits for it
+  seconds. A search ends when the browser no longer waits for it. When LDAP
+  Manager runs on Windows, it goes on to its time limit
   ([#849](https://github.com/lufox-digital/ldap-manager/pull/849)).
 
 ### Changed
