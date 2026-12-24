@@ -57,7 +57,7 @@ go build ./internal/web
 
 # Test web handlers
 go test ./internal/web/
-go test -v ./internal/web/ -run TestAuthHandler
+go test -v ./internal/web/ -run TestLoginHandler
 
 # Test with coverage
 go test -coverprofile=coverage.out ./internal/web/
@@ -85,12 +85,8 @@ func HandleUsers(c fiber.Ctx) error {
         return c.Status(400).JSON(fiber.Map{"error": "invalid request"})
     }
 
-    // 2. Call business logic (from internal/ldap)
-    users, err := ldapClient.SearchUsers(req.Filter)
-    if err != nil {
-        log.Error().Err(err).Msg("Failed to search users")
-        return c.Status(500).JSON(fiber.Map{"error": "search failed"})
-    }
+    // 2. Read what the signed-in user may read (see House Rules)
+    users := filterUsersByOU(viewerDirectoryFor(c).FindUsers(true), req.OU)
 
     // 3. Return response
     return c.JSON(users)
@@ -111,20 +107,21 @@ func BadHandler(c fiber.Ctx) error {
 
 ```go
 // Good: Logical route grouping in server.go
-func (s *Server) setupRoutes() {
+func (a *App) setupRoutes() {
+    f := a.fiber
+
     // Public routes
-    s.app.Get("/health", s.handleHealth)
-    s.app.Get("/ready", s.handleReady)
+    f.All("/login", a.rateLimiter.Middleware(), a.csrfHandler, a.loginHandler)
+    f.Get("/health", a.healthHandler)
+    f.Get("/health/ready", a.readinessHandler)
+    f.Get("/logout", a.logoutHandler)
 
-    // Auth routes
-    auth := s.app.Group("/auth")
-    auth.Post("/login", s.handleLogin)
-    auth.Post("/logout", s.handleLogout)
+    // Routes that need a session and the user's snapshot
+    protected := f.Group("/", a.RequireAuth(), a.csrfHandler)
+    protected.Get("/users/*", a.handleUserV2)
 
-    // Protected API routes
-    api := s.app.Group("/api", s.authMiddleware)
-    api.Get("/users", s.handleUsers)
-    api.Post("/users", s.handleCreateUser)
+    // Routes that write to the directory
+    protected.Post("/users/*", a.requireDirectoryWrites, a.userModifyHandler)
 }
 ```
 
@@ -154,21 +151,19 @@ templ UserList(users []User) {
 ### Middleware Conventions
 
 ```go
-// Good: Middleware with logging
-func AuthMiddleware(c fiber.Ctx) error {
-    session := c.Locals("session")
-    if session == nil {
-        log.Warn().
-            Str("path", c.Path()).
-            Msg("Unauthorized access attempt")
-        return c.Redirect().To("/auth/login") // v3 builder; defaults to 303 See Other
+// Good: Middleware that refuses or calls the next handler
+func (a *App) requireSomething(c fiber.Ctx) error {
+    if GetUserDN(c) == "" {
+        return c.Redirect().To("/login") // v3 builder; defaults to 303 See Other
     }
+
     return c.Next()
 }
 
-// Register early in chain
-app.Use(LoggingMiddleware)  // First: log all requests
-app.Use(AuthMiddleware)      // Then: check auth
+// Use the existing ones from middleware.go and admin.go:
+// a.RequireAuth()      session and the user's snapshot
+// a.requireSession()   session only, for a route that reads no snapshot
+// a.RequireAdmin()     behind RequireAuth, for administrators
 ```
 
 ### Error Handling
@@ -296,7 +291,7 @@ Templ files in `templates/` compile to `*_templ.go` (excluded from linting).
 ### Web Layer Standards
 
 - Run `make format-all` before commit (Go only)
-- Handlers must be thin - business logic belongs in `internal/ldap/`
+- Handlers must be thin: "Thin handlers" under House Rules says where the logic goes and which cache a page may read
 - All inputs must be validated and sanitized
 - Use `zerolog` for logging, never `console.log` or `fmt.Println()`
 - Templates use Templ syntax (`.templ` files compile to `*_templ.go`)
@@ -316,7 +311,7 @@ Templ files in `templates/` compile to `*_templ.go` (excluded from linting).
 
 - **CSRF**: All POST/PUT/DELETE endpoints require CSRF token validation
 - **Sessions**: Regenerate session ID after authentication
-- **Cookies**: Configure `COOKIE_SECURE=true` for HTTPS (see server.go:45-52)
+- **Cookies**: Configure `COOKIE_SECURE=true` for HTTPS (see `createSessionStore` and `createCSRFConfig` in `server.go`)
 - **Headers**: Set security headers (X-Content-Type-Options, X-Frame-Options, etc.)
 - **Input validation**: Validate all request data before processing
 - **Error handling**: Sanitize error messages to avoid leaking sensitive information
@@ -335,7 +330,7 @@ session.Config{
 
 ## PR & Commit Checklist
 
-- [ ] Handlers are thin (business logic in `internal/ldap`)
+- [ ] Handlers are thin; lists and detail pages read `viewerDirectoryFor(c)`, no page shows data from `a.ldapCache`
 - [ ] All inputs validated and sanitized
 - [ ] Error responses don't leak sensitive data
 - [ ] Tests cover happy path and error cases
@@ -352,13 +347,8 @@ session.Config{
 ### ✅ Good: Clean handler
 
 ```go
-func (s *Server) handleListUsers(c fiber.Ctx) error {
-    filter := c.Query("filter", "")
-
-    users, err := s.ldap.SearchUsers(filter)
-    if err != nil {
-        return s.handleError(c, 500, err)
-    }
+func (a *App) handleListUsers(c fiber.Ctx) error {
+    users := filterUsersByOU(viewerDirectoryFor(c).FindUsers(true), c.Query("ou"))
 
     return c.JSON(fiber.Map{
         "users": users,
@@ -522,7 +512,21 @@ Integration tests use a real OpenLDAP container (`osixia/openldap:2.6.15`):
 
 ## House Rules
 
-- **Thin handlers**: All business logic belongs in `internal/ldap/`, not in handlers
+- **Thin handlers**: A handler parses the request, calls functions and renders the answer. The logic goes elsewhere:
+  - What a directory attribute means (lock state, password expiry, password policy) belongs in simple-ldap-go. Exception:
+    `account_security.go` still evaluates some attributes itself; fix bugs there in place (see `../AGENTS.md`, House Rules)
+  - Logic over the cached users, groups and computers goes into `../ldap_cache/`
+  - All other logic goes into a function in its own file in this directory, such as `membership_cycle.go`
+- **Read as the signed-in user**:
+  - Lists, detail pages, filters, exports and graphs read users, groups and computers from `viewerDirectoryFor(c)`, the
+    snapshot that the user's own bind has read
+  - Live reads (password expiry, directory browser and views, account security, checks before a write) use the user's own
+    bind
+  - Pages without a sign-in read the guest directory (`a.guests`)
+- **Never show data from `a.ldapCache`**: It holds what the service account can read, and the signed-in user may not be
+  allowed to see that. Read it only for the admin check (`admin.go`), the unlock group (`unlock.go`) and the health
+  answers (`health.go`). After a successful write, update it with `applyDirectoryChange` or `RefreshUsers`. The
+  sign-in does not use it: it looks the user up with `a.ldapReadonly`
 - **Security first**: CSRF on POST/PUT/DELETE, session regeneration after auth
 - **Templ templates**: Never manually construct HTML - use `.templ` components
 - **Pico + app.css**: Add styles to `static/app.css`; no preprocessors

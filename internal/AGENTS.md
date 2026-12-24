@@ -9,11 +9,13 @@ Core application logic for LDAP Manager. The LDAP client and the evaluation of d
 
 **Packages:**
 
-- `ldap/` — Package comment only (`doc.go`)
 - `ldap_cache/` — Caching layer for LDAP queries
 - `options/` — Configuration parsing and validation
+- `retry/` — Retries with exponential backoff
 - `version/` — Build version info (injected via ldflags)
 - `web/` — HTTP handlers, templates, middleware (see `./web/AGENTS.md`)
+- `integration/` — Integration tests with OpenLDAP containers (`-tags=integration`)
+- `e2e/` — Browser tests with Playwright (`-tags=e2e`)
 
 **Entry points:**
 

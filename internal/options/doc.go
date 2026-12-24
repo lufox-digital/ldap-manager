@@ -192,7 +192,6 @@
 //
 //   - cmd/ldap-manager/main.go: Initial Parse() call
 //   - internal/web/server.go: Session and pool configuration
-//   - internal/ldap/pool.go: Connection pool settings
 //
 // # Best Practices
 //

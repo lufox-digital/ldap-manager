@@ -48,13 +48,13 @@ make lint-security  # Security vulnerability checks
 
 ## Index of scoped AGENTS.md
 
-| Scope   | Path                                                 | Purpose                                     |
-| ------- | ---------------------------------------------------- | ------------------------------------------- |
-| CLI     | [`cmd/AGENTS.md`](./cmd/AGENTS.md)                   | CLI entry point and main package            |
-| Core    | [`internal/AGENTS.md`](./internal/AGENTS.md)         | Core application logic, LDAP client, config |
-| Web     | [`internal/web/AGENTS.md`](./internal/web/AGENTS.md) | HTTP handlers, templates, middleware        |
-| Scripts | [`scripts/AGENTS.md`](./scripts/AGENTS.md)           | Build scripts and tooling                   |
-| Docs    | [`docs/AGENTS.md`](./docs/AGENTS.md)                 | Documentation standards                     |
+| Scope   | Path                                                 | Purpose                                 |
+| ------- | ---------------------------------------------------- | --------------------------------------- |
+| CLI     | [`cmd/AGENTS.md`](./cmd/AGENTS.md)                   | CLI entry point and main package        |
+| Core    | [`internal/AGENTS.md`](./internal/AGENTS.md)         | Core application logic, caching, config |
+| Web     | [`internal/web/AGENTS.md`](./internal/web/AGENTS.md) | HTTP handlers, templates, middleware    |
+| Scripts | [`scripts/AGENTS.md`](./scripts/AGENTS.md)           | Build scripts and tooling               |
+| Docs    | [`docs/AGENTS.md`](./docs/AGENTS.md)                 | Documentation standards                 |
 
 ## When instructions conflict
 

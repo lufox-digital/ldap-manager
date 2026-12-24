@@ -98,14 +98,14 @@ SESSION_DURATION=30m                  # Session timeout
 
 **How It Works:**
 
-- Credential-aware connection pooling from simple-ldap-go v1.5.0
-- Separate connections maintained per credential set (security requirement)
+- The service account's client has a connection pool from simple-ldap-go, set by the `LDAP_POOL_*` options
+- Signed-in users do not use the pool: a request opens a connection with the user's own bind
 - Configurable pool size, timeouts, health checks
 - Automatic connection recycling and health monitoring
 
 **Documentation:**
 
-- Architecture: [LDAP Connection Pooling](../claudedocs/ldap-connection-pooling.md)
+- Architecture: [LDAP connections](development/architecture-detailed.md#ldap-connections)
 - Configuration: [INDEX.md § Pool Configuration](INDEX.md#configuration-locations)
 - Analysis: [Project Context](../claudedocs/project-context-2025-09-30.md)
 
@@ -300,7 +300,7 @@ make docker-test     # Run tests in container
                ↓
 ┌─────────────────────────────────────────────┐
 │  Data Access Layer (simple-ldap-go v1.5.0)  │
-│  ├─ Connection pool (credential-aware)      │
+│  ├─ Connection pool (service account)       │
 │  ├─ Health monitoring (30s intervals)       │
 │  └─ Timeout management (separate TCP/pool)  │
 └─────────────────────────────────────────────┘

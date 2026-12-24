@@ -65,39 +65,6 @@ version" for dev builds, or formatted version with commit and timestamp.
 
 ---
 
-### internal/ldap
-
-**Package ldap** provides connection pool management for LDAP operations.
-
-#### Types
-
-**type PoolManager struct** - Provides a high-level interface for LDAP connection pool operations. Wraps the connection
-pool and provides convenient methods for common LDAP tasks.
-
-**type PooledLDAPClient struct** - Represents an LDAP client obtained from the connection pool. Automatically returns
-the connection to the pool when closed.
-
-**type ConnectionPool struct** - Manages a pool of LDAP connections for efficient reuse.
-
-**type PoolConfig struct** - Contains configuration options for the LDAP connection pool.
-
-#### Key Methods
-
-**NewPoolManager(baseClient *ldap.LDAP, config *PoolConfig) (\*PoolManager, error)** - Creates a new pool manager with
-the specified base client and configuration.
-
-**WithCredentials(ctx context.Context, dn, password string) (\*PooledLDAPClient, error)** - Gets an authenticated LDAP
-client from the connection pool. Replaces the simple-ldap-go WithCredentials method with pooled connections.
-
-**GetReadOnlyClient(ctx context.Context) (\*PooledLDAPClient, error)** - Gets a read-only LDAP client from the
-connection pool. Useful for operations that don't require specific user credentials.
-
-**GetStats() PoolStats** - Returns connection pool statistics.
-
-**GetHealthStatus() map[string]interface{}** - Returns the health status of the connection pool.
-
----
-
 ### internal/ldap_cache
 
 **Package ldap_cache** provides efficient caching of LDAP directory data with automatic refresh capabilities. Maintains
@@ -144,14 +111,13 @@ configurable refresh interval.
 
 #### Types
 
-**type App struct** - Represents the main web application structure. Encapsulates LDAP client, connection pool, cache
-manager, session store, template cache, and Fiber web framework.
+**type App struct** - Represents the main web application structure. Encapsulates the service account's LDAP client,
+cache manager, session store, template cache, and Fiber web framework.
 
 Fields:
 
-- `ldapClient *ldap.LDAP` - LDAP client instance
-- `ldapPool *ldappool.PoolManager` - Connection pool manager
-- `ldapCache *ldap_cache.Manager` - Cache manager
+- `ldapReadonly *ldap.LDAP` - Service account client with the connection pool (nil without a service account)
+- `ldapCache *ldap_cache.Manager` - Cache manager (nil without a service account)
 - `sessionStore *session.Store` - Session storage
 - `templateCache *TemplateCache` - Template caching system
 - `fiber *fiber.App` - Fiber web framework instance
@@ -308,7 +274,6 @@ This documentation is derived from Go doc comments in the source code. For the m
 # Generate and serve documentation locally
 go doc -all ./cmd/ldap-manager
 go doc -all ./internal/options
-go doc -all ./internal/ldap
 go doc -all ./internal/ldap_cache
 go doc -all ./internal/web
 

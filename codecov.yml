@@ -36,7 +36,6 @@ coverage:
 
 ignore:
   - "cmd/"
-  - "internal/ldap/"
   - "internal/integration/"
   - "internal/web/static/"
   - "**/*_templ.go"

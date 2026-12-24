@@ -155,13 +155,6 @@ during development sessions for knowledge preservation and decision documentatio
 | `manager.go` | Cache manager with auto-refresh         | `New()`, `Refresh()`, `WarmupCache()`                    |
 | `metrics.go` | Performance metrics and health tracking | `RecordCacheHit()`, `GetSummaryStats()`                  |
 
-#### internal/ldap - LDAP Connection Pool Management
-
-| File         | Purpose                                          | Key Functions                                           |
-| ------------ | ------------------------------------------------ | ------------------------------------------------------- |
-| `pool.go`    | Credential-aware connection pool implementation  | `NewConnectionPool()`, `AcquireConnection()`, `Close()` |
-| `manager.go` | High-level pool manager with convenience methods | `NewPoolManager()`, `WithCredentials()`, `GetStats()`   |
-
 #### internal/options - Configuration Management
 
 | File     | Purpose                       | Key Functions                                           |
@@ -178,7 +171,7 @@ during development sessions for knowledge preservation and decision documentatio
 
 | File                | Purpose                               | Key Functions                                                |
 | ------------------- | ------------------------------------- | ------------------------------------------------------------ |
-| `server.go`         | Fiber app initialization and routing  | `NewApp()`, `Listen()`, `createPoolConfig()`                 |
+| `server.go`         | Fiber app initialization and routing  | `NewApp()`, `Listen()`, `serviceAccountLDAPConfig()`         |
 | `auth.go`           | Authentication and session management | `loginHandler()`, `RequireAuth()`                            |
 | `users.go`          | User CRUD operations                  | `usersHandler()`, `userHandler()`, `userModifyHandler()`     |
 | `groups.go`         | Group CRUD operations                 | `groupsHandler()`, `groupHandler()`, `groupModifyHandler()`  |
@@ -258,7 +251,6 @@ LDAP_POOL_HEALTH_CHECK_INTERVAL=30s
 ldap-manager/
 ├── cmd/ldap-manager/        # Application entry point
 ├── internal/                 # Core application code
-│   ├── ldap/                 # LDAP client & connection pool
 │   ├── ldap_cache/           # Caching layer (90% coverage)
 │   ├── options/              # Configuration management
 │   ├── version/              # Build version info
@@ -318,12 +310,12 @@ Current project health indicators:
 
 ### Connection Pool Performance
 
-| Metric                     | Value         | Configuration            |
-| -------------------------- | ------------- | ------------------------ |
-| **Connection Reuse**       | 95%+ hit rate | Credential-aware pooling |
-| **Avg Pool Acquisition**   | <5ms          | GetTimeout: 10s          |
-| **TCP Handshake**          | <100ms        | ConnectionTimeout: 30s   |
-| **Health Check Frequency** | 30s           | Configurable             |
+| Metric                     | Value         | Configuration          |
+| -------------------------- | ------------- | ---------------------- |
+| **Connection Reuse**       | 95%+ hit rate | Service account client |
+| **Avg Pool Acquisition**   | <5ms          | GetTimeout: 10s        |
+| **TCP Handshake**          | <100ms        | ConnectionTimeout: 30s |
+| **Health Check Frequency** | 30s           | Configurable           |
 
 ### Template Cache Performance
 

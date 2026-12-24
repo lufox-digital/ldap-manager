@@ -108,7 +108,6 @@ LDAP Manager follows the **Standard Go Project Layout** for maintainability:
 ldap-manager/
 ├── cmd/ldap-manager/          # Application entrypoint
 ├── internal/                  # Private application code
-│   ├── ldap/                 # LDAP connection pooling
 │   ├── ldap_cache/           # LDAP data caching
 │   ├── options/              # Configuration management
 │   ├── version/              # Version information
@@ -125,8 +124,8 @@ ldap-manager/
 cmd/ldap-manager
     │
     └── internal/options ──┐
-    └── internal/web ──────┼─→ internal/ldap
-                          │     └── Connection Pool
+    └── internal/web ──────┼─→ simple-ldap-go
+                          │     └── Connection Pool (service account)
                           │
                           └─→ internal/ldap_cache
                                └── LDAP Data Cache
@@ -140,11 +139,14 @@ cmd/ldap-manager
 - **Key Types**: `Opts` struct with all configuration options
 - **Features**: Environment variable support, flag parsing, validation
 
-#### internal/ldap
+#### LDAP connections
 
-- **Purpose**: LDAP connection pool management
-- **Key Types**: `PoolManager`, `ConnectionPool`, `PooledLDAPClient`
-- **Features**: Connection pooling, health monitoring, automatic recovery
+- **Purpose**: LDAP connections come from the external module
+  [simple-ldap-go](https://github.com/lufox-digital/simple-ldap-go), not from a package of this repository
+- **Service account**: one long-lived client with a connection pool, set up by `serviceAccountLDAPConfig` in
+  `internal/web/server.go` from the `LDAP_POOL_*` options
+- **Signed-in users**: `getUserLDAP` in the same file opens a client with the user's own bind for the request; it has
+  no pool
 
 #### internal/ldap_cache
 
@@ -453,7 +455,7 @@ LDAP Manager is designed for **high-performance directory operations**:
 ```text
 Connection Pool Architecture:
 ┌─────────────────────────────────────────┐
-│           Pool Manager                  │
+│  Service account pool (simple-ldap-go)  │
 ├─────────────────────────────────────────┤
 │  ┌─────┐ ┌─────┐ ┌─────┐ ┌─────┐       │
 │  │LD.1 │ │LD.2 │ │LD.3 │ │ ... │       │

@@ -67,7 +67,7 @@ make test
 
 Follow this order (higher wins):
 
-1. CLI flags (`-ldap-server`, `-port`, etc.)
+1. CLI flags (`-ldap-server`, `-base-dn`, etc.; the port has no flag, only `PORT`)
 2. Environment variables (`LDAP_SERVER`, `PORT`, etc.)
 3. `.env` file values
 4. Built-in defaults
@@ -120,12 +120,19 @@ fmt.Println("Starting server...") // Use logger instead
 ```go
 // cmd/ldap-manager/main.go
 func main() {
-    cfg := options.Parse()         // Parse config
-    log := setupLogger(cfg)        // Init logger
-    srv := web.NewServer(cfg, log) // Create server
+    opts, err := options.Parse() // Parse config
+    if err != nil {
+        log.Fatal().Err(err).Msg("failed to parse configuration")
+    }
 
-    if err := srv.Start(); err != nil {
-        log.Fatal().Err(err).Msg("Server failed")
+    app, err := web.NewApp(opts) // Create the application
+    if err != nil {
+        log.Fatal().Err(err).Msg("could not initialize web app")
+    }
+
+    // Serve until the context ends; main.go also handles signals and calls app.Shutdown
+    if err := app.Listen(ctx, ":"+port); err != nil {
+        log.Error().Err(err).Msg("Server error")
     }
 }
 ```
@@ -141,7 +148,7 @@ func main() {
     conn, err := ldap.Dial("tcp", cfg.Server)
     // ... complex LDAP logic ...
 
-    // This belongs in internal/ldap/ package
+    // LDAP code belongs in simple-ldap-go; internal/web and internal/ldap_cache call it
 }
 ```
 
