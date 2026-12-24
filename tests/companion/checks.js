@@ -25,6 +25,13 @@ let actions = 0;
 avatar.addEventListener('avatar-action', () => actions++);
 let submissions = 0;
 let replayProgress = 0;
+let replayedAt = 0;
+// The form leaves at most 1500 ms after the submit. A slow animation is cut off
+// up to 400 ms before that. The allowance is for frames of a renderer without a
+// graphics card, which delay every timer.
+const CUT_OFF = 1100;
+const HOLD_LIMIT = 1500;
+const FRAME_ALLOWANCE = 500;
 try {
   const { animationRandom } = await import(ASSETS + '/animation-random.js');
   const originalGetRandomValues = globalThis.crypto.getRandomValues;
@@ -38,7 +45,7 @@ try {
   }
   await import(ASSETS + '/wizard-login.js');
   form.addEventListener('submit', event => {
-    if (!event.defaultPrevented) { replayProgress = avatar.actionElapsed; submissions++; event.preventDefault(); }
+    if (!event.defaultPrevented) { replayProgress = avatar.actionElapsed; replayedAt = performance.now(); submissions++; event.preventDefault(); }
   });
   await waitFor(() => avatar.dataset.renderer && avatar._camera?.aspect > 0 && avatar._renderer?.domElement.width > 0, 'renderer initialization');
   check(THREE.REVISION === '186', 'Pinned Three.js release is loaded');
@@ -61,7 +68,8 @@ try {
     form.requestSubmit();
     check(actions === 1 && submissions === 0, 'Login begins one guard animation and suppresses repeated submits');
     await waitFor(() => submissions === 1, 'first login replay');
-    check(submissions === 1 && (replayProgress >= 1.4 || performance.now() - firstSubmitAt >= 4000), 'Login replays once after animation impact or the safety deadline');
+    check(submissions === 1 && (replayProgress >= 1.4 || replayedAt - firstSubmitAt >= CUT_OFF), 'Login replays once after animation impact or the cut-off');
+    check(replayedAt - firstSubmitAt < HOLD_LIMIT + FRAME_ALLOWANCE, 'A slow animation is cut off at the hold limit');
     check(form.getAttribute('aria-busy') === null, 'Busy state clears after login replay');
     await waitFor(() => avatar._time >= avatar._actionStart + 3.5, 'wizard action settled', 120000);
     const button = form.querySelector('button[type=submit]');
@@ -74,8 +82,9 @@ try {
     cancelAnimationFrame(avatar._frame);
     avatar._frame = 0;
     await waitFor(() => submissions === 3, 'stalled renderer safety replay', 6000);
-    check(performance.now() - stalledAt >= 4000 && avatar.actionElapsed < 1.4,
-      'A stalled renderer releases login at the safety deadline');
+    const stalledFor = replayedAt - stalledAt;
+    check(stalledFor >= CUT_OFF && stalledFor < HOLD_LIMIT && avatar.actionElapsed < 1.4,
+      'A stalled renderer releases login before the hold limit');
     check(form.getAttribute('aria-busy') === null, 'Stalled renderer clears the busy state');
   }
   const image = avatar.querySelector('img');

@@ -16,22 +16,28 @@ guards; the keyholder retains its subtle eye quirks and reduced blink frequency.
 
 Three.js 0.186.1 is bundled under its MIT license (`vendor/THREE-LICENSE.txt`).
 Unused robot geometry and its Netresearch symbol are omitted. The host page
-provides the existing application logo as its fallback; no extra brand asset is bundled. Browser regression checks live in `tests/companion/` at the
+provides the existing application logo as its fallback; no extra brand asset is bundled. Browser
+regression checks live in `tests/companion/` at the
 repository root; their README explains how to run them without real accounts.
 
-The login loads `wizard-login.js`. Clicking the figure plays its guard gesture. On form submit, the native POST waits for 1.4 seconds of animation progress, then replays once with its original submitter and CSRF token. Reduced motion or failed WebGL submits immediately. No credentials are read by this adapter.
+The login loads `wizard-login.js`. Clicking the figure plays its guard gesture. On form submit, the
+native POST waits for 1.4 seconds of animation progress, at most 1.5 seconds, then replays once with
+its original submitter and CSRF token. Reduced motion or failed WebGL submits immediately. No
+credentials are read by this adapter.
 
 ## Updating the renderer
 
 The upstream npm package `three@0.186.1` supplies `build/three.module.js`,
 `build/three.core.js` and `LICENSE`, copied unchanged into `vendor/`.
 Both modules are required and served locally; no CDN or import map is used.
-Source: https://registry.npmjs.org/three/0.186.1 (checked 2026-09-29).
+Source: <https://registry.npmjs.org/three/0.186.1> (checked 2026-09-29).
 The package archive was verified against its registry SHA-512 integrity value.
 When upgrading, copy both modules and the license from the same release, then run
 Go asset tests and `tests/companion/` browser checks. Three.js now requires WebGL 2;
 unsupported browsers retain the host application's original image and form behaviour.
 
-Login replay has a four-second wall-clock safety limit. Hidden, removed, paused or
-failed avatars release the pending login on the next timer check; animation cannot
-block authentication indefinitely.
+The animation holds the login for at most 1.5 seconds. When it is too slow to reach
+the staff strike in that time, as without a graphics card, it is cut off up to 0.4
+seconds earlier, because a frame that is being drawn delays the request. Hidden,
+removed, paused or failed avatars release the pending login on the next timer check;
+animation cannot block authentication indefinitely.

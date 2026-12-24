@@ -5,6 +5,14 @@ const form = avatar?.closest('form');
 let pending = false;
 let releasing = false;
 let timer;
+// The form leaves after the staff strike, at this animation time in seconds.
+const STRIKE_END = 1.4;
+// The longest time in ms that the animation may hold the form. On a machine
+// without a graphics card the animation runs slowly and is cut off.
+const HOLD_LIMIT = 1500;
+// How long before the limit a slow animation is cut off. A frame that is being
+// drawn delays the timer and then the request, each by the time it takes.
+const FRAME_RESERVE = 400;
 
 form?.addEventListener('submit', event => {
   if (releasing || event.defaultPrevented) return;
@@ -14,20 +22,26 @@ form?.addEventListener('submit', event => {
   }
   // Reduced motion and failed WebGL keep the ordinary immediate form POST.
   if (matchMedia('(prefers-reduced-motion: reduce)').matches || avatar.dataset.renderer !== 'webgl') return;
+  // Counted from the submit: performAction already draws a frame.
+  const deadline = performance.now() + HOLD_LIMIT;
   if (!avatar.performAction()) return;
   event.preventDefault();
   pending = true;
   const submitter = event.submitter;
   form.setAttribute('aria-busy', 'true');
-  // Follow animation time so slow frames do not cut off the staff strike.
+  const strikeFits = () => {
+    const left = deadline - performance.now();
+    const missing = (STRIKE_END - avatar.actionElapsed) * 1000;
+    return missing > 0 && left > 0 && (left > FRAME_RESERVE || missing <= left);
+  };
   // A stalled, hidden or failed renderer must never block authentication.
-  const deadline = performance.now() + 4000;
+  const wait = () => setTimeout(release, Math.max(0, Math.min(50, deadline - performance.now())));
   const release = () => {
     if (avatar.isConnected && avatar.dataset.renderer === 'webgl' &&
         !document.hidden && !avatar.paused &&
         !matchMedia('(prefers-reduced-motion: reduce)').matches &&
-        avatar.actionElapsed < 1.4 && performance.now() < deadline) {
-      timer = setTimeout(release, 50);
+        strikeFits()) {
+      timer = wait();
       return;
     }
     pending = false;
@@ -40,7 +54,7 @@ form?.addEventListener('submit', event => {
       releasing = false;
     }
   };
-  timer = setTimeout(release, 50);
+  timer = wait();
 });
 
 window.addEventListener('pagehide', () => clearTimeout(timer));
