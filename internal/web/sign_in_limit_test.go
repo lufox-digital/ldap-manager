@@ -484,3 +484,42 @@ func TestSignInAttempt_KeepsNoLongName(t *testing.T) {
 	assert.Len(t, rl.attempts[limitedIP].names, 2, "names that differ at the end only")
 	assert.NotContains(t, fmt.Sprint(rl.attempts[limitedIP].names), "aaaa")
 }
+
+// Any web page can make a browser open an address, so credentials in the
+// address of the sign-in page are no attempt: nothing is checked or counted.
+func TestSignInLimit_CredentialsInTheAddressAreNoAttempt(t *testing.T) {
+	const address = "/login?username=alice&password=x" // pragma: allowlist secret
+
+	app := signInDirectoryApp(t)
+
+	for name, tc := range map[string]struct{ method, target, form string }{
+		"GET":                 {http.MethodGet, address, ""},
+		"HEAD":                {http.MethodHead, address, ""},
+		"POST without a form": {http.MethodPost, address, ""},
+		"GET that has a form": {http.MethodGet, "/login", signInForm("alice")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for range DefaultRateLimiterConfig().MaxAttempts {
+				req := httptest.NewRequest(tc.method, tc.target, strings.NewReader(tc.form))
+				req.Header.Set("Sec-Fetch-Site", "cross-site")
+				req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+
+				resp, err := app.fiber.Test(req)
+				require.NoError(t, err)
+
+				body, err := io.ReadAll(resp.Body)
+				require.NoError(t, err)
+
+				_ = resp.Body.Close()
+
+				require.Equal(t, http.StatusOK, resp.StatusCode, "the form, not a session")
+				assert.NotContains(t, string(body), "alice")
+			}
+
+			assert.Empty(t, app.rateLimiter.attempts)
+		})
+	}
+
+	status, _ := postSignIn(app, "alice")
+	assert.Equal(t, http.StatusSeeOther, status)
+}

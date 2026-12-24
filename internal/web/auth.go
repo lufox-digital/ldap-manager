@@ -46,8 +46,7 @@ func (a *App) loginHandler(c fiber.Ctx) error {
 	}
 	defer sess.Release()
 
-	username := c.FormValue("username")
-	password := c.FormValue("password")
+	username, password := postedCredentials(c)
 
 	// renderLogin shows the form again with a message, the username kept
 	// and the version in the footer, as on a fresh visit.
@@ -107,6 +106,20 @@ func (a *App) loginHandler(c fiber.Ctx) error {
 	}
 
 	return renderLogin("")
+}
+
+// postedCredentials returns the user name and the password of a POST form. They
+// are not read from the address of the request: every web page can make a
+// browser open an address, which must not count as an attempt, and a password
+// there ends up in logs.
+func postedCredentials(c fiber.Ctx) (username, password string) {
+	if c.Method() != fiber.MethodPost {
+		return "", ""
+	}
+
+	form := c.Request().PostArgs()
+
+	return string(form.Peek("username")), string(form.Peek("password"))
 }
 
 // refuseTooManyAttempts answers an attempt that the limiter does not admit
