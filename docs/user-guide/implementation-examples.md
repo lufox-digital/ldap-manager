@@ -297,6 +297,12 @@ The StatefulSet gives each pod a volume, and so a session file, of its own. The 
 client address to the same pod, which holds the sessions and the counts of the limits for it. When the number of pods
 changes, some clients reach another pod and sign in again.
 
+A cluster that runs LDAP Manager as a Deployment with the same labels keeps it beside the StatefulSet, and the Service
+sends requests to both. Delete the Deployment first (`kubectl delete deployment ldap-manager`). The new volumes are empty:
+pinned items and saved searches stay in the old volume, in the file beside the session file with `.pinned` at the end of
+its name. To keep them, copy this file to `/data/sessions.db.pinned` in the volume of each pod while the pod is stopped.
+After that, each pod keeps its own copy.
+
 ```yaml
 # Complete Kubernetes deployment
 apiVersion: v1

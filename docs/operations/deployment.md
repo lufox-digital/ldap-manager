@@ -599,7 +599,7 @@ services:
       SESSION_PATH: /data/sessions.bbolt
       TRUSTED_PROXIES: 172.30.0.10 # Only the load balancer, by its fixed address
     volumes:
-      - sessions-1:/data
+      - sessions:/data
     networks:
       - ldap-net
 
@@ -626,7 +626,7 @@ services:
       - ldap-manager-2
 
 volumes:
-  sessions-1:
+  sessions:
     driver: local
   sessions-2:
     driver: local
@@ -644,7 +644,8 @@ file waits for the lock and does not start. A session therefore exists only on t
 the load balancer has to keep each client on one instance (sticky sessions). `PERSIST_SESSIONS` does not change that: it
 keeps the sessions over a restart of their instance. When an instance fails, its users sign in again on another one.
 Pinned items and saved searches are kept per instance as well, by default in a file beside the session file
-(`--pinned-path`).
+(`--pinned-path`). Where one volume served all instances, one instance has to keep that volume, or its pinned items and
+saved searches are missing. The other instances start without them, because the files are not copied between instances.
 
 The sign-in limit counts per client only when `TRUSTED_PROXIES` names the load balancer and matches no client address;
 see [Production setup](../../README.md#production-setup). Each instance counts failed sign-ins, directory searches and
@@ -693,14 +694,16 @@ Kubernetes). Later upgrades can be rolled out one instance after the other.
 Instances cannot share sessions: LDAP Manager stores them in memory or in a BBolt file, which one instance locks. A shared
 session store such as Redis or a database requires a custom implementation.
 
-The BBolt file can lie on network storage, so that a replacement instance finds the sessions. Only one instance may use
-it, and the file system has to support file locks:
+With `PERSIST_SESSIONS=true`, the BBolt file can lie on network storage, so that a replacement instance finds the
+sessions. Only one instance may use it, and the file system has to support file locks. Sign in, replace the container and
+check that the session still holds before you rely on it:
 
 ```bash
 # One instance with its session file on NFS
 docker run -d \
   --name ldap-manager \
   -v /nfs/ldap-sessions:/data \
+  -e PERSIST_SESSIONS=true \
   -e SESSION_PATH=/data/sessions.bbolt \
   ghcr.io/lufox-digital/ldap-manager:latest
 ```
