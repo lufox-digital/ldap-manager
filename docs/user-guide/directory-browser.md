@@ -33,8 +33,9 @@ the entry you choose. It only reads. It is also available in [read-only mode](co
   read like any other: with your own sign-in, one at a time, within 8 seconds. A new search, or selecting another entry,
   ends a search that is still running.
 - **Search limit.** Each user may run five searches in quick succession, then one every 5 seconds; all sessions of the user
-  count together. A search above the limit does not reach the directory. The page says when to try again, and the answer
-  is 429 with a `Retry-After` header.
+  on one instance of LDAP Manager count together. Each instance counts for itself, so N instances behind a load balancer
+  allow a user up to N times as many. A search above the limit does not reach the directory. The page says when to try
+  again, and the answer is 429 with a `Retry-After` header.
 - **Saved searches.** Under the search box you can save the current search (its base entry and text) under a name,
   run it again with one click and delete it. Each user keeps up to 25, each name up to 64 characters; saving under an
   existing name replaces it. They are stored per user in the same file as the pinned items (`--pinned-path`), hold the

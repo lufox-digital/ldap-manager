@@ -228,7 +228,7 @@ Production-ready high-availability deployment:
 ```nginx
 # nginx load balancer configuration
 upstream ldap_manager_backend {
-    least_conn;  # Or ip_hash for session affinity, which improves cache performance
+    ip_hash;  # Keeps a client on one instance: each has its own sessions and limits
     server ldap-manager-1:3000 max_fails=3 fail_timeout=30s;
     server ldap-manager-2:3000 max_fails=3 fail_timeout=30s;
     server ldap-manager-3:3000 max_fails=3 fail_timeout=30s;
@@ -285,9 +285,23 @@ TRUSTED_PROXIES=172.30.0.10  # the address of nginx as LDAP Manager sees it
 ```
 
 The sign-in limit counts per client only when no client address matches `TRUSTED_PROXIES`; see
-[Production setup](../../README.md#production-setup).
+[Production setup](../../README.md#production-setup). Each instance counts for itself: without `ip_hash`, three instances
+allow up to three times as many attempts.
+
+Give each instance a session file of its own. A second instance on the same file waits for its lock and does not start;
+see [Load Balanced Deployment](../operations/deployment.md#load-balanced-deployment).
 
 #### Kubernetes Deployment
+
+The StatefulSet gives each pod a volume, and so a session file, of its own. The annotation `upstream-hash-by` sends each
+client address to the same pod, which holds the sessions and the counts of the limits for it. When the number of pods
+changes, some clients reach another pod and sign in again.
+
+A cluster that runs LDAP Manager as a Deployment with the same labels keeps it beside the StatefulSet, and the Service
+sends requests to both. Delete the Deployment first (`kubectl delete deployment ldap-manager`). The new volumes are empty:
+pinned items and saved searches stay in the old volume, in the file beside the session file with `.pinned` at the end of
+its name. To keep them, copy this file to `/data/sessions.db.pinned` in the volume of each pod while the pod is stopped.
+After that, each pod keeps its own copy.
 
 ```yaml
 # Complete Kubernetes deployment
@@ -302,7 +316,7 @@ data:
   LDAP_READONLY_USER: "CN=ldap-manager-service,OU=Service Accounts,DC=example,DC=com"
   LOG_LEVEL: "info"
   PERSIST_SESSIONS: "true"
-  SESSION_PATH: "/shared/sessions.db"
+  SESSION_PATH: "/data/sessions.db"
   SESSION_DURATION: "30m"
   LDAP_POOL_MAX_CONNECTIONS: "15"
   LDAP_POOL_MIN_CONNECTIONS: "5"
@@ -317,25 +331,14 @@ stringData:
   LDAP_READONLY_PASSWORD: "your_service_account_password" # pragma: allowlist secret
 
 ---
-apiVersion: v1
-kind: PersistentVolumeClaim
-metadata:
-  name: ldap-manager-sessions
-spec:
-  accessModes:
-    - ReadWriteMany
-  resources:
-    requests:
-      storage: 1Gi
-
----
 apiVersion: apps/v1
-kind: Deployment
+kind: StatefulSet
 metadata:
   name: ldap-manager
   labels:
     app: ldap-manager
 spec:
+  serviceName: ldap-manager-service
   replicas: 3
   selector:
     matchLabels:
@@ -357,7 +360,7 @@ spec:
                 name: ldap-manager-secret
           volumeMounts:
             - name: sessions
-              mountPath: /shared
+              mountPath: /data
           resources:
             requests:
               cpu: 200m
@@ -381,10 +384,15 @@ spec:
             periodSeconds: 5
             timeoutSeconds: 3
             failureThreshold: 2
-      volumes:
-        - name: sessions
-          persistentVolumeClaim:
-            claimName: ldap-manager-sessions
+  volumeClaimTemplates:
+    - metadata:
+        name: sessions
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
 
 ---
 apiVersion: v1
@@ -409,6 +417,7 @@ metadata:
     cert-manager.io/cluster-issuer: letsencrypt-prod
     nginx.ingress.kubernetes.io/ssl-redirect: "true"
     nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/upstream-hash-by: "$binary_remote_addr"
 spec:
   tls:
     - hosts:

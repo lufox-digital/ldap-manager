@@ -154,6 +154,14 @@ Three settings have to agree, or logins fail with a CSRF error:
   counts together with its whole `/64`. Attempts whose password check still runs
   count, too. A sign-in clears the failed attempts of its own user name only, and
   none after a direct bind, as with `cn=admin`. The limits have no setting.
+
+  Each instance of the app counts in its own memory, and a restart forgets the
+  counts. N instances behind a load balancer therefore allow up to N times as
+  many attempts. The same holds for the limits of the directory search and of
+  the guest pages. A load balancer that sends each client address to the same
+  instance, as nginx does with `ip_hash`, keeps the count of an address in one
+  place while that instance runs. For one limit over all instances, limit the
+  requests at the proxy.
 - **`COOKIE_SECURE=false` belongs to plain-HTTP deployments only.** It stops the
   cookie problem and nothing else: credentials still cross the network in the
   clear. Use it for a local trial, not for a service others log into.
@@ -228,9 +236,9 @@ without the `memberof` overlay.
 The default view shows accounts due within a window (`?days=`, default 30, capped at 366); a **Show all accounts**
 toggle adds the never-expires and unknown accounts with a status badge. On OpenLDAP, expiry needs the `ppolicy` overlay;
 accounts the directory reports nothing about show as `unknown`. So do accounts whose password policy the admin may not
-read, or not which policy applies. The default view says how many accounts have no known expiry, since it does not list
-them. To resolve those with an unreadable policy, give the admin read and search access to `pwdPolicySubentry` on the
-user entries and to `pwdMaxAge` on the policy entries.
+read, or for which the admin cannot tell which policy applies. The default view says how many accounts have no known
+expiry, since it does not list them. To resolve those with an unreadable policy, give the admin read and search access to
+`pwdPolicySubentry` on the user entries and to `pwdMaxAge` on the policy entries.
 
 ### Traefik Integration
 

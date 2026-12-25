@@ -158,8 +158,9 @@ need a sign-in.
   together with its whole `/64`. The address is the one that the sign-in limit uses, so behind a proxy it depends on
   `TRUSTED_PROXIES`: when a proxy is missing there, all visitors behind it share one limit. See
   [Production setup](../../README.md#production-setup). The limit has its own counters: guest requests do not count for
-  the sign-in or for the directory search of signed-in users, and failed sign-ins do not count for the guest pages. It
-  slows down collecting the opened entries and does not prevent it. The limit has no setting.
+  the sign-in or for the directory search of signed-in users, and failed sign-ins do not count for the guest pages. Each
+  instance of LDAP Manager counts for itself. The limit slows down collecting the opened entries and does not prevent
+  it. It has no setting.
 - **Beside a sign-in restriction.** With `LDAP_ALLOWED_USERS` or `LDAP_ALLOWED_GROUPS`, anonymous browsing would show
   directory data to people whom the restriction keeps out. The start stops unless
   `LDAP_ANONYMOUS_WITH_LOGIN_RESTRICTION=true` (`--anonymous-with-login-restriction`) permits both.
@@ -539,10 +540,14 @@ LDAP_IS_AD=true
 # Production optimization
 LOG_LEVEL=error
 PERSIST_SESSIONS=true
+# A file of its own for each instance
 SESSION_PATH=/persistent/sessions.bbolt
 SESSION_DURATION=15m
 LISTEN_ADDR=:8080
 ```
+
+The load balancer has to keep each client on one instance; see
+[Load Balanced Deployment](../operations/deployment.md#load-balanced-deployment).
 
 ## Docker Configuration
 

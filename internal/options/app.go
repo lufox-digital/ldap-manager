@@ -486,7 +486,8 @@ func Parse() (*Opts, error) {
 			"DN of the group whose members may view the password-expiry roster. "+
 				"Members of this group, or accounts with AD adminCount=1, are admins. "+
 				"Required to grant access on OpenLDAP, which has no adminCount. "+
-				"The check needs the service account (--readonly-user): without one, nobody is an admin.")
+				"The check needs the service account (--readonly-user and --readonly-password): "+
+				"without one, nobody is an admin.")
 
 		fUnlockGroup = flag.String("unlock-group", envStringOrDefault("LDAP_UNLOCK_GROUP", ""),
 			"DN of the group whose members may unlock locked accounts. Empty means the directory alone "+

@@ -600,8 +600,7 @@ Connection Pool Architecture:
 
 **Horizontal Scaling**:
 
-- Stateless application design
-- Session storage can be shared (BoltDB or external)
+- Sessions per instance (in memory or in a BoltDB file, which cannot be shared); the load balancer needs session affinity
 - LDAP connection pools per instance
 - No inter-instance coordination required
 

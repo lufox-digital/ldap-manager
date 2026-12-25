@@ -48,6 +48,13 @@ func benchDirectory(users int) *testLDAPClient {
 	return client
 }
 
+// copyDirectory returns a client with slices of its own. NewSnapshot completes
+// the memberships in the slices that it reads, so each snapshot needs a copy
+// that still records them on one side only.
+func copyDirectory(client *testLDAPClient) *testLDAPClient {
+	return &testLDAPClient{users: append([]ldap.User(nil), client.users...), groups: append([]ldap.Group(nil), client.groups...)}
+}
+
 // BenchmarkMembership measures the snapshot and the views that read memberships
 // at three sizes. Time that grows with the square of the size quadruples from one
 // size to the next.
@@ -57,7 +64,7 @@ func BenchmarkMembership(b *testing.B) {
 	for _, size := range []int{2500, 5000, 10000} {
 		client := benchDirectory(size)
 
-		dir, err := ldap_cache.NewSnapshot(client)
+		dir, err := ldap_cache.NewSnapshot(copyDirectory(client))
 		if err != nil {
 			b.Fatal(err)
 		}
@@ -67,9 +74,7 @@ func BenchmarkMembership(b *testing.B) {
 
 		for name, run := range map[string]func(){
 			"snapshot": func() {
-				// The client's own slices are shared with the snapshot.
-				copied := &testLDAPClient{users: append([]ldap.User(nil), client.users...), groups: append([]ldap.Group(nil), client.groups...)}
-				_, _ = ldap_cache.NewSnapshot(copied)
+				_, _ = ldap_cache.NewSnapshot(copyDirectory(client))
 			},
 			"user page":     func() { app.buildUserDrawerVM(dir, user, "") },
 			"group page":    func() { app.buildGroupDrawerVM(dir, group, "") },
