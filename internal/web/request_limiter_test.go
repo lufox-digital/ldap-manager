@@ -159,6 +159,7 @@ func TestSearchLimitKey_IgnoresTheSpellingOfTheDN(t *testing.T) {
 
 	assert.Equal(t, searchLimitKey("cn=john.doe,dc=test"), searchLimitKey("CN = John.Doe , DC=test"), "spaces around the parts")
 	assert.Equal(t, searchLimitKey(`cn=doe\, john,dc=test`), searchLimitKey(`cn=Doe\2C John,dc=test`), "two escapes of one value")
+	assert.Equal(t, searchLimitKey("cn=ägidius,dc=test"), searchLimitKey(`cn=\C3\84gidius,dc=test`), "an escaped capital letter")
 	assert.NotEqual(t, searchLimitKey(`cn=a\,ou=b,dc=test`), searchLimitKey("cn=a,ou=b,dc=test"), "an escaped comma separates nothing")
 	assert.Equal(t, "no dn", searchLimitKey("No DN"))
 }
