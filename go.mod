@@ -11,7 +11,7 @@ require (
 	github.com/go-ldap/ldif v0.0.0-20260814080914-716cb106d6e4
 	github.com/gofiber/fiber/v3 v3.7.0
 	github.com/gofiber/storage/bbolt/v2 v2.2.10
-	github.com/gofiber/storage/memory/v2 v2.1.2
+	github.com/gofiber/storage/memory/v2 v2.2.0
 	github.com/joho/godotenv v1.5.1
 	github.com/mxschmitt/playwright-go v0.6401.0
 	github.com/netresearch/simple-ldap-go v1.23.0
