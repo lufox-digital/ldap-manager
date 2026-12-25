@@ -241,12 +241,12 @@ github.com/gofiber/fiber/v3 v3.7.0 h1:aF+GfB7nP9Dd0wVsv6wmr8675v66OGfjSyoDhPmvKE
 github.com/gofiber/fiber/v3 v3.7.0/go.mod h1:7dlbpUZ789TJg4q/VfdS1UWDtB6Fl/Smk6ZYZusMpAQ=
 github.com/gofiber/schema v1.9.3 h1:KbKui12hYcvv6Ht0iUCOPrFU4KnrxX4D/h74TeE9Q/E=
 github.com/gofiber/schema v1.9.3/go.mod h1:TmN3rIGytK690YcZZ6BSq8OOswWcmRhLYcReauIfC68=
-github.com/gofiber/storage/bbolt/v2 v2.2.9 h1:SWN3rSJDDMjPISad2WvdfYQ82zyMd5zoP3GuM7AjFMA=
-github.com/gofiber/storage/bbolt/v2 v2.2.9/go.mod h1:4DZK0IoaIsjDFZyHsVk7bxIIctAzcjDRko8cs71lnZI=
+github.com/gofiber/storage/bbolt/v2 v2.2.10 h1:YwLbBvt679xLqSovese+cvpG2uHtUbWXOeiokgUa8Vc=
+github.com/gofiber/storage/bbolt/v2 v2.2.10/go.mod h1:50Hzve7o0mehTEuEn54pYrXQUK09i6sam81FtN9qas4=
 github.com/gofiber/storage/memory/v2 v2.1.2 h1:IGOMSgnlCv/Dh1rkXA9G69kHIAywUqPjaGFUR5XATE0=
 github.com/gofiber/storage/memory/v2 v2.1.2/go.mod h1:R3dBncEPAGt83cQleHFXdT/t7Pep6+5ED0rBfJSqjJg=
-github.com/gofiber/utils/v2 v2.6.6 h1:sQh7xRZSzcq6WG/l311J4GTbeJy0AcSf+9MEo8t6350=
-github.com/gofiber/utils/v2 v2.6.6/go.mod h1:AcFb3ONJbN3XKoJbDGJ3+lpZ4TFku9GGehB7cWMeic4=
+github.com/gofiber/utils/v2 v2.6.7 h1:xyc2BijMsPyxFJhNgHuoK7jOXrY1fX6P39I7kgvgi9s=
+github.com/gofiber/utils/v2 v2.6.7/go.mod h1:kdvahNnxsRI6+HkSl6tD1WLfUrGRSAhyvDoGuSb6VKA=
 github.com/gofrs/flock v0.13.2 h1:9o62TArG4T0f8L46kSf8sLtNUGvJEfiCK9md7/ilko0=
 github.com/gofrs/flock v0.13.2/go.mod h1:OEjpF6MC2Plt1fLXTTgXwnZohWbs/Alxf2i1qTne/Vg=
 github.com/golangci/asciicheck v0.5.0 h1:jczN/BorERZwK8oiFBOGvlGPknhvq0bjnysTj4nUfo0=
