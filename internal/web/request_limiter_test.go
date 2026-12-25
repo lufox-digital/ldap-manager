@@ -156,6 +156,11 @@ func TestDirectory_SearchLimitIsPerUser(t *testing.T) {
 func TestSearchLimitKey_IgnoresTheSpellingOfTheDN(t *testing.T) {
 	assert.Equal(t, searchLimitKey("cn=john.doe,ou=users,dc=test,dc=com"), searchLimitKey("CN=John.Doe,OU=Users,DC=test,DC=com"))
 	assert.NotEqual(t, searchLimitKey("cn=john,dc=test"), searchLimitKey("cn=jane,dc=test"))
+
+	assert.Equal(t, searchLimitKey("cn=john.doe,dc=test"), searchLimitKey("CN = John.Doe , DC=test"), "spaces around the parts")
+	assert.Equal(t, searchLimitKey(`cn=doe\, john,dc=test`), searchLimitKey(`cn=Doe\2C John,dc=test`), "two escapes of one value")
+	assert.NotEqual(t, searchLimitKey(`cn=a\,ou=b,dc=test`), searchLimitKey("cn=a,ou=b,dc=test"), "an escaped comma separates nothing")
+	assert.Equal(t, "no dn", searchLimitKey("No DN"))
 }
 
 // The application starts with the limit on, and a used-up search limit does

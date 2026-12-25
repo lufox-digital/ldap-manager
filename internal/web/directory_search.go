@@ -196,9 +196,17 @@ func directorySearchFailure(c fiber.Ctx, err error) error {
 }
 
 // searchLimitKey is the key of a user in the search limit: all sessions of the
-// user share it.
+// user share it, however the DN is spelled in case, in spaces around its parts
+// and in escapes. Text that is no DN is folded in case only.
 func searchLimitKey(userDN string) string {
-	return strings.ToLower(userDN)
+	folded := strings.ToLower(userDN)
+
+	parsed, err := goldap.ParseDN(folded)
+	if err != nil {
+		return folded
+	}
+
+	return parsed.String()
 }
 
 func (a *App) handleDirectorySearch(c fiber.Ctx) error {
