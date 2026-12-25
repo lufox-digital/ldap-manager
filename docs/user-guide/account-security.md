@@ -62,14 +62,14 @@ Three checks of the application come before the directory:
   lists the user (the same two records as the admin check). The cache holds groups of the classes `group` and
   `groupOfNames` and reads their `member` values, so a group that is only a `groupOfUniqueNames` is not in it. A member
   list that Active Directory returns in ranges (more than 1,500 members by default) is read completely. If reading a
-  range fails, the whole refresh of the groups fails and the cache keeps the groups of the last successful refresh:
-  until a refresh succeeds, the cached list still names a member removed outside LDAP Manager and misses one added
-  there. If no refresh has succeeded since the start, the group is not in the cache. If the
-  group is set and neither record names the user, but the group has no readable `member` list (no service account,
-  the group is not in the cache, for example because the DN is mistyped, or its list is empty), the membership cannot be
-  told, and the unlock is refused with the reason "cannot be checked right now". Set `memberOf` (the memberof overlay
-  on OpenLDAP) or use a group with `member` values. A change of the group's members counts after the next refresh of
-  the cache. The button is shown to
+  range still fails after the retries of the refresh, the refresh of the groups fails as a whole and the cache keeps
+  the groups of the last successful refresh: until a refresh succeeds, the cached list still names a member removed
+  outside LDAP Manager and misses one added there. If no refresh has succeeded since the start, the
+  group is not in the cache. If the group is set and neither record names the user, but the group has no readable
+  `member` list (no service account, the group is not in the cache, for example because the DN is mistyped, or its list
+  is empty), the membership cannot be told, and the unlock is refused with the reason "cannot be checked right now". Set
+  `memberOf` (the memberof overlay on OpenLDAP) or use a group with `member` values. A change of the
+  group's members counts after the next refresh of the cache. The button is shown to
   everyone who sees a removable lock; the refusal names the reason.
 - The lock: just before the write, the section is read once more with the acting user's sign-in, and only a lock it
   reads as removable is sent on. An account that does not read as locked, or whose lock state cannot be read, is not
