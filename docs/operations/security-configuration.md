@@ -441,8 +441,8 @@ Configure secure session management:
 
 ```bash
 # Session security settings
-PERSIST_SESSIONS=true                    # Use persistent sessions for load balancing
-SESSION_PATH=/secure/sessions.db        # Secure storage location
+PERSIST_SESSIONS=true                    # Keep sessions over a restart
+SESSION_PATH=/secure/sessions.db        # Secure storage location, one file per instance
 SESSION_DURATION=30m                    # Session timeout (30 minutes recommended)
 
 # Cookie security configuration
@@ -473,7 +473,7 @@ chown ldap-manager:ldap-manager /secure/
 
 #### Memory-Based Session Storage
 
-For in-memory sessions (single instance):
+For in-memory sessions:
 
 ```bash
 # No additional configuration needed
@@ -481,7 +481,7 @@ PERSIST_SESSIONS=false
 
 # Sessions automatically cleared on restart
 # Better security (no persistent session data)
-# Not suitable for load-balanced deployments
+# Behind a load balancer, sticky sessions are needed, as with a session file
 ```
 
 ### Session Management

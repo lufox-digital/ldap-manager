@@ -488,10 +488,14 @@ Set up alerts for critical thresholds:
 
 LDAP Manager supports horizontal scaling with these considerations:
 
-#### Stateless Design
+#### Independent Instances
 
 - **No Inter-Instance Dependencies**: Each instance operates independently
-- **Shared Session Storage**: Use persistent session storage (BoltDB file on shared storage)
+- **Sessions per Instance**: A session exists only on the instance where the user signed in. The load balancer has to keep
+  each client on one instance (sticky sessions), also with `PERSIST_SESSIONS`. Instances cannot share a session file: the
+  second one waits for its lock and does not start
+- **Limits per Instance**: Each instance counts failed sign-ins, directory searches and guest requests for itself, so N
+  instances allow up to N times as many
 - **Cache Independence**: Each instance maintains its own LDAP and template caches
 
 #### Load Balancing Configuration
@@ -499,7 +503,7 @@ LDAP Manager supports horizontal scaling with these considerations:
 ```nginx
 # Nginx load balancer configuration
 upstream ldap-manager {
-    least_conn;                    # Or ip_hash for session affinity and better cache performance
+    ip_hash;                       # Keeps a client on one instance: each has its own sessions and limits
     server ldap-manager-1:3000;
     server ldap-manager-2:3000;
     server ldap-manager-3:3000;
@@ -559,9 +563,7 @@ spec:
             - name: LDAP_POOL_MAX_CONNECTIONS
               value: "15" # Slightly less per instance
             - name: PERSIST_SESSIONS
-              value: "true"
-            - name: SESSION_PATH
-              value: "/shared/sessions.db" # Shared persistent storage
+              value: "false" # Each pod keeps its own sessions; the load balancer needs sticky sessions
           livenessProbe:
             httpGet:
               path: /health/live
@@ -578,7 +580,8 @@ spec:
 
 ### Auto-Scaling
 
-Configure auto-scaling based on performance metrics:
+Configure auto-scaling based on performance metrics. When the number of pods changes, users whose pod is gone, or whom
+the load balancer sends to another pod, sign in again:
 
 #### CPU-Based Scaling
 

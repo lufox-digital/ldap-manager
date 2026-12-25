@@ -154,6 +154,14 @@ Three settings have to agree, or logins fail with a CSRF error:
   counts together with its whole `/64`. Attempts whose password check still runs
   count, too. A sign-in clears the failed attempts of its own user name only, and
   none after a direct bind, as with `cn=admin`. The limits have no setting.
+
+  Each instance of the app counts in its own memory, and a restart forgets the
+  counts. N instances behind a load balancer therefore allow up to N times as
+  many attempts. The same holds for the limits of the directory search and of
+  the guest pages. A load balancer that sends each client address to the same
+  instance, as nginx does with `ip_hash`, keeps the count of an address in one
+  place while that instance runs. For one limit over all instances, limit the
+  requests at the proxy.
 - **`COOKIE_SECURE=false` belongs to plain-HTTP deployments only.** It stops the
   cookie problem and nothing else: credentials still cross the network in the
   clear. Use it for a local trial, not for a service others log into.

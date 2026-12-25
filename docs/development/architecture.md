@@ -623,9 +623,9 @@ CMD ["./ldap-manager"]
 
 **Horizontal Scaling:**
 
-- Stateless application design
-- External session storage (BBolt database)
-- Load balancer session affinity (if using memory sessions)
+- Sessions per instance, in memory or in a BBolt file that only one instance can open
+- Load balancer session affinity, with both kinds of session storage
+- Request limits counted per instance
 
 **Vertical Scaling:**
 
