@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"testing"
@@ -201,7 +202,8 @@ func clickAndWaitForNewDocument(page playwright.Page, target playwright.Locator)
 //
 // The companion on the login page is a WebGL scene. Without a graphics card it
 // takes about 4 seconds per login, so a test that only needs a session logs in
-// without it. The setting of the page is restored afterwards.
+// without it. The setting of the page is restored afterwards, also when the
+// login fails.
 func (tp *TestPage) loginWithoutAnimation(username, password string) error {
 	reduced, err := tp.page.Evaluate("matchMedia('(prefers-reduced-motion: reduce)').matches")
 	if err != nil {
@@ -218,17 +220,16 @@ func (tp *TestPage) loginWithoutAnimation(username, password string) error {
 		return fmt.Errorf("reduce motion: %w", err)
 	}
 
-	if err := tp.Login(username, password); err != nil {
-		return err
-	}
+	loginErr := tp.Login(username, password)
 
-	if err := tp.page.EmulateMedia(playwright.PageEmulateMediaOptions{
+	restoreErr := tp.page.EmulateMedia(playwright.PageEmulateMediaOptions{
 		ReducedMotion: playwright.ReducedMotionNoPreference,
-	}); err != nil {
-		return fmt.Errorf("restore motion: %w", err)
+	})
+	if restoreErr != nil {
+		restoreErr = fmt.Errorf("restore motion: %w", restoreErr)
 	}
 
-	return nil
+	return errors.Join(loginErr, restoreErr)
 }
 
 // LoginAsAdmin logs in with admin credentials
