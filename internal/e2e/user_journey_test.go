@@ -59,7 +59,7 @@ func TestLoginJourney(t *testing.T) {
 	})
 
 	t.Run("login with valid credentials succeeds", func(t *testing.T) {
-		err := tp.LoginAsTestUser()
+		err := tp.Login(config.TestUser, config.TestUserPass)
 		require.NoError(t, err)
 
 		// Should redirect away from login page

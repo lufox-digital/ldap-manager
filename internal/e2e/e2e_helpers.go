@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"testing"
@@ -140,7 +141,8 @@ func (tp *TestPage) Navigate(path string) {
 	}
 }
 
-// Login performs login with given credentials
+// Login performs login with given credentials, with the animation of the login
+// page
 func (tp *TestPage) Login(username, password string) error {
 	tp.Navigate("/login")
 
@@ -196,14 +198,48 @@ func clickAndWaitForNewDocument(page playwright.Page, target playwright.Locator)
 	return page.WaitForLoadState()
 }
 
+// loginWithoutAnimation logs in while the page asks for reduced motion.
+//
+// The companion on the login page is a WebGL scene. Without a graphics card it
+// takes about 4 seconds per login, so a test that only needs a session logs in
+// without it. The setting of the page is restored afterwards, also when the
+// login fails.
+func (tp *TestPage) loginWithoutAnimation(username, password string) error {
+	reduced, err := tp.page.Evaluate("matchMedia('(prefers-reduced-motion: reduce)').matches")
+	if err != nil {
+		return fmt.Errorf("read the motion setting: %w", err)
+	}
+
+	if reduced == true {
+		return tp.Login(username, password)
+	}
+
+	if err := tp.page.EmulateMedia(playwright.PageEmulateMediaOptions{
+		ReducedMotion: playwright.ReducedMotionReduce,
+	}); err != nil {
+		return fmt.Errorf("reduce motion: %w", err)
+	}
+
+	loginErr := tp.Login(username, password)
+
+	restoreErr := tp.page.EmulateMedia(playwright.PageEmulateMediaOptions{
+		ReducedMotion: playwright.ReducedMotionNoPreference,
+	})
+	if restoreErr != nil {
+		restoreErr = fmt.Errorf("restore motion: %w", restoreErr)
+	}
+
+	return errors.Join(loginErr, restoreErr)
+}
+
 // LoginAsAdmin logs in with admin credentials
 func (tp *TestPage) LoginAsAdmin() error {
-	return tp.Login(tp.config.AdminUser, tp.config.AdminPass)
+	return tp.loginWithoutAnimation(tp.config.AdminUser, tp.config.AdminPass)
 }
 
 // LoginAsTestUser logs in with test user credentials
 func (tp *TestPage) LoginAsTestUser() error {
-	return tp.Login(tp.config.TestUser, tp.config.TestUserPass)
+	return tp.loginWithoutAnimation(tp.config.TestUser, tp.config.TestUserPass)
 }
 
 // Logout performs logout
