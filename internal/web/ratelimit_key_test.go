@@ -4,6 +4,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"testing"
 	"time"
 
@@ -29,11 +30,16 @@ func overOneConnection(t *testing.T, f *fiber.App, requests ...*http.Request) {
 
 	client := &http.Client{Transport: &http.Transport{MaxConnsPerHost: 1}, Timeout: 10 * time.Second}
 
-	for _, req := range requests {
+	for i, req := range requests {
 		req.URL.Scheme, req.URL.Host = "http", ln.Addr().String()
 
-		resp, err := client.Do(req)
+		var reused bool
+
+		trace := &httptrace.ClientTrace{GotConn: func(info httptrace.GotConnInfo) { reused = info.Reused }}
+
+		resp, err := client.Do(req.WithContext(httptrace.WithClientTrace(req.Context(), trace)))
 		require.NoError(t, err)
+		require.Equal(t, i > 0, reused, "reuse of the connection by request %d", i+1)
 
 		_, _ = io.Copy(io.Discard, resp.Body)
 		_ = resp.Body.Close()
