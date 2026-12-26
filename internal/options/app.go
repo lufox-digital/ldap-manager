@@ -3,8 +3,10 @@
 package options
 
 import (
+	"errors"
 	"flag"
 	"fmt"
+	"io/fs"
 	"net/netip"
 	"os"
 	"strconv"
@@ -14,7 +16,6 @@ import (
 	"github.com/joho/godotenv"
 	ldap "github.com/netresearch/simple-ldap-go"
 	"github.com/rs/zerolog"
-	"github.com/rs/zerolog/log"
 )
 
 // Opts holds all configuration options for the LDAP Manager application.
@@ -372,12 +373,35 @@ func envIntOrDefault(name string, d int) (int, error) {
 	return v, nil
 }
 
+// loadEnvFiles sets the variables of each file that the environment does not
+// have yet, so the first file with a variable wins. A missing file is skipped.
+// Any other error stops the start: the file can hold a restriction, such as
+// LDAP_ALLOWED_USERS, that would silently not apply. A syntax error is reported
+// without the text of the parser, which quotes the file and so its passwords.
+func loadEnvFiles(names ...string) error {
+	for _, name := range names {
+		err := godotenv.Load(name)
+		if err == nil || errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+
+		var pathErr *fs.PathError
+		if errors.As(err, &pathErr) {
+			return fmt.Errorf("could not load %s: %w", name, err)
+		}
+
+		return fmt.Errorf("could not load %s: a line is not in the form KEY=VALUE, or a quote is not closed", name)
+	}
+
+	return nil
+}
+
 // Parse parses command line flags and environment variables to build application configuration.
 // It loads from .env files, parses flags, and validates required settings.
 // Returns an error if any configuration is invalid or missing required values.
 func Parse() (*Opts, error) {
-	if err := godotenv.Load(".env.local", ".env"); err != nil {
-		log.Warn().Err(err).Msg("could not load .env file")
+	if err := loadEnvFiles(".env.local", ".env"); err != nil {
+		return nil, err
 	}
 
 	// Parse environment variables with error handling

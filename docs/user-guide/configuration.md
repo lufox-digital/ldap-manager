@@ -12,6 +12,9 @@ LDAP Manager supports multiple configuration approaches with the following prece
 4. **`.env` file**
 5. **Default values** (lowest priority)
 
+LDAP Manager reads both files from its working directory and skips a file that does not exist. A file that exists and
+cannot be read, for example because of a syntax error, stops the start.
+
 ## Required Configuration
 
 These settings must be configured for LDAP Manager to function:
