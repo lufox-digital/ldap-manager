@@ -9,6 +9,62 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [v1.11.1] - 2026-12-26
+
+### Upgrade notes
+
+- **Give each instance a session file of its own**
+  ([#864](https://github.com/lufox-digital/ldap-manager/pull/864)). With `PERSIST_SESSIONS=true` an instance locks its
+  session file while it runs, and a second instance on the same file waits for the lock and does not start. The
+  Kubernetes and Compose examples of earlier versions put several instances on one file, which never worked. The
+  application behaves as before; the examples are corrected. If you followed them:
+  - Use one volume per instance, and a load balancer that keeps each client on one instance. The sessions are not
+    shared, so users sign in again when they reach another instance. See
+    [Load Balanced Deployment](docs/operations/deployment.md#load-balanced-deployment).
+  - Pinned items and saved searches are in the file beside the session file with `.pinned` at the end of its name,
+    unless `PINNED_PATH` names another. Let one instance keep the old volume, or its pinned items and saved searches
+    are missing. To have them on every instance, copy this file into each volume while that instance and the one that
+    used the file are stopped. After that, each instance keeps its own copy.
+  - Before you apply the new Kubernetes example with its StatefulSet, delete an old Deployment with the same labels. See
+    [Kubernetes Deployment](docs/user-guide/implementation-examples.md#kubernetes-deployment).
+- **A Kubernetes Deployment with one replica and a session file on a volume needs `strategy: Recreate`**
+  ([#864](https://github.com/lufox-digital/ldap-manager/pull/864)). With the default rolling update, the new pod waits
+  for the file that the old pod still holds, and the old pod stays until the new one is ready.
+
+### Changed
+
+- **simple-ldap-go v1.23.0 → [v1.23.1](https://github.com/lufox-digital/simple-ldap-go/releases/tag/v1.23.1)**, Fiber
+  v3.7.0 → v3.8.0 ([#809](https://github.com/lufox-digital/ldap-manager/pull/809)) and its storage modules for sessions
+  ([#862](https://github.com/lufox-digital/ldap-manager/pull/862),
+  [#863](https://github.com/lufox-digital/ldap-manager/pull/863)).
+
+### Fixed
+
+- **The sign-in form waits for the animation at most 1.5 seconds**, plus the time for a frame that is being drawn
+  ([#860](https://github.com/lufox-digital/ldap-manager/pull/860)). It waited up to about four seconds on a machine
+  without a graphics card.
+- **The limit of directory searches counts an account once when its name is typed with extra spaces**
+  ([#864](https://github.com/lufox-digital/ldap-manager/pull/864)). This concerns accounts that sign in with a direct
+  bind, such as `cn=admin`: a name with a space before or after it had a limit of its own. Each instance still counts
+  for itself.
+- **With a service account, stopping LDAP Manager no longer waits for the check of an idle LDAP connection.** When the
+  directory did not answer, that could take 5 seconds. Requests that still run have up to 30 seconds to finish, as
+  before.
+- **A connection of the service account that the directory has stopped reading holds up the others for at most 100 ms**
+  when it is closed. It can take longer when the directory has closed its side of the connection during the write.
+
+### Internal
+
+- The documentation says that the limits of failed sign-ins, directory searches and guest requests count per instance: N
+  instances allow up to N times as many when a client reaches all of them. The load balancer examples keep a client
+  address on one instance ([#864](https://github.com/lufox-digital/ldap-manager/pull/864)).
+- The help of `--admin-group` names both options of the service account
+  ([#864](https://github.com/lufox-digital/ldap-manager/pull/864)).
+- The end-to-end tests sign in without the animation, except those that test the sign-in
+  ([#861](https://github.com/lufox-digital/ldap-manager/pull/861)).
+
+---
+
 ## [v1.11.0] - 2026-12-24
 
 ### Upgrade notes
