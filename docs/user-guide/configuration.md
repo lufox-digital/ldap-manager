@@ -84,7 +84,8 @@ anyone by itself.
   the DN of the account a member of a group in `LDAP_ALLOWED_GROUPS`.
 - **Groups** are read from the group entry (`member` or `uniqueMember`), not from the user's `memberOf`. Only direct
   members count: nested groups are not followed, and neither are `memberUid` lists or the primary group of an Active
-  Directory user.
+  Directory user. A `uniqueMember` value has to be the plain DN: with the optional identifier after it, as in
+  `cn=ab,dc=example,dc=com#'0101'B`, it does not admit the user.
 - **Quoting:** put the group list in single quotes in a shell and in a `.env` file that LDAP Manager or Docker Compose
   reads. A shell ends the value at an unquoted `;`, and LDAP Manager removes the backslash of an escape inside double
   quotes. `docker run --env-file` keeps quotes as part of the value, so leave them out there: a username or a list
@@ -142,9 +143,11 @@ need a sign-in.
   anonymous browsing is unavailable (HTTP 503). The log names the cause. Active Directory refuses anonymous searches
   unless they are enabled in the forest.
 - **No DNs.** A DN spells out attribute values, so the pages show none and name an entry by a random-looking id. The id
-  changes when LDAP Manager restarts, so a bookmark of an entry does not outlive a restart. The first column holds the
-  name of the entry: its value of the first listed attribute, or of the next one that it has. The value of an attribute
-  such as `member` or `manager` is a DN, and visitors see it when you list that attribute.
+  changes when LDAP Manager restarts, so a bookmark of an entry does not outlive a restart. Each instance has ids of its
+  own, so with several instances the address of an entry opens only on the instance that made it, and the others do not
+  find it. The first column holds the name of the entry: its value of the first listed attribute, or of the next one
+  that it has. The value of an attribute such as `member` or `manager` is a DN, and visitors see it when you list that
+  attribute.
 - **Search** looks only at the values that visitors may see.
 - **Names.** Write each attribute as the directory returns it. A directory may answer an alias such as `streetAddress`
   with its main name `street`, and the column of the alias then stays empty. Write the base DN the same way. The pages
