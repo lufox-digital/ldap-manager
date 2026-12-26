@@ -682,7 +682,8 @@ address of this proxy, and one instance gets all clients, unless the `real_ip` m
 LDAP Manager answers a single request with 500, 502 or 503 when the directory refuses that request, for example when it
 does not allow the anonymous bind of the [guest pages](../user-guide/configuration.md#anonymous-browsing). With
 `http_500`, `http_502` or `http_503` in `proxy_next_upstream`, three such answers within 30 seconds take the instance out
-of the upstream, for signed-in users as well.
+of the upstream, for signed-in users as well. Without them nginx passes such an answer on and does not ask the other
+instance, also when only one instance has lost its connection to the directory.
 
 ### Upgrading Several Instances
 
