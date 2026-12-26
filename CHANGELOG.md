@@ -12,7 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Check for a `.env` file in the working directory before you upgrade**
   ([#866](https://github.com/lufox-digital/ldap-manager/pull/866)). Earlier versions ignored `.env` when there was no
   `.env.local` beside it. It now takes effect for every setting that neither the environment, a flag nor `.env.local`
-  sets. For example, `LDAP_ALLOWED_USERS` in such a file now restricts the sign-in.
+  sets. Read both sign-in lists in such a file. `LDAP_ALLOWED_USERS` restricts the sign-in when no list was set before.
+  Beside an existing `LDAP_ALLOWED_GROUPS` it admits more people, because one of the two lists is enough.
 - **A broken `.env` or `.env.local` stops the start**
   ([#866](https://github.com/lufox-digital/ldap-manager/pull/866)). This applies to a file that cannot be read, a syntax
   error and a link to a missing file. Before, the application logged a warning and could start without the settings of both
