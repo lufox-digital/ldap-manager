@@ -120,7 +120,8 @@ they redirect to `/login`. When the directory does not serve anonymous visitors,
 [request limit](configuration.md#anonymous-browsing) of an address they answer with 429 and a `Retry-After` header.
 
 - `GET /guest?q=<text>`: the list of the open entries, or of those that contain the text
-- `GET /guest/entry/:id`: one entry; the id comes from the list and is valid until the server restarts
+- `GET /guest/entry/:id`: one entry; the id comes from the list and is valid on the instance that made the list, until it
+  restarts
 - `GET /api/guest.json?q=<text>`: the list as JSON
   - `total` counts all matches, and `entries` holds at most the first 200 of them
   - `incomplete` is true when not every entry was read, because the directory or the limit of 10,000 cut the reading

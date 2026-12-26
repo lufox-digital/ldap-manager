@@ -110,7 +110,7 @@ func (a *App) handleGuestEntry(c fiber.Ctx) error {
 
 		return a.renderGuestNotice(c, templates.GuestNoticeVM{
 			Title:   "Entry not found",
-			Text:    "There is no such entry, or it is not open to anonymous visitors. An address of an entry is valid until the server restarts.",
+			Text:    "There is no such entry, or it is not open to anonymous visitors. Addresses of entries change; open the entry from the list.",
 			HasList: true,
 		})
 	}

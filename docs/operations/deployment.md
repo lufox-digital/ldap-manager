@@ -670,14 +670,20 @@ server {
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
 
-        # Health checks
-        proxy_next_upstream error timeout invalid_header http_500 http_502 http_503;
+        # No http_5xx here: nginx would count the answer to one request as a failure of the whole instance
+        proxy_next_upstream error timeout invalid_header;
     }
 }
 ```
 
 `ip_hash` uses the address that connects to nginx, for IPv4 its first three octets. Behind another proxy that is the
 address of this proxy, and one instance gets all clients, unless the `real_ip` module of nginx restores the client address.
+
+LDAP Manager answers a single request with 500, 502 or 503 when the directory refuses that request, for example when it
+does not allow the anonymous bind of the [guest pages](../user-guide/configuration.md#anonymous-browsing). With
+`http_500`, `http_502` or `http_503` in `proxy_next_upstream`, three such answers within 30 seconds take the instance out
+of the upstream, for signed-in users as well. Without them nginx passes such an answer on and does not ask the other
+instance, also when only one instance has lost its connection to the directory.
 
 ### Upgrading Several Instances
 
