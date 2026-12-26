@@ -13,7 +13,7 @@ LDAP Manager supports multiple configuration approaches with the following prece
 5. **Default values** (lowest priority)
 
 LDAP Manager reads both files from its working directory and skips a file that does not exist. A file that exists and
-cannot be read, for example because of a syntax error, stops the start.
+cannot be read, for example because of a syntax error, stops the start, and so does a link to a missing file.
 
 ## Required Configuration
 

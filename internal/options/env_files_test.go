@@ -76,6 +76,27 @@ func TestParse_EnvFiles(t *testing.T) {
 	}
 }
 
+// A link to a missing file is a file that an operator set up, for example on a
+// volume that is not mounted, and not a file that was left out.
+func TestParse_EnvFileLinkToAMissingFileStopsTheStart(t *testing.T) {
+	for _, name := range []string{".env.local", ".env"} {
+		t.Run(name, func(t *testing.T) {
+			resetFlags()
+			t.Chdir(t.TempDir())
+			t.Setenv("LDAP_SERVER", "ldap://directory.example.com")
+			t.Setenv("LDAP_BASE_DN", "dc=example,dc=com")
+
+			if err := os.Symlink("missing/env", name); err != nil {
+				t.Fatal(err)
+			}
+
+			if _, err := Parse(); err == nil || !strings.Contains(err.Error(), "could not load "+name+":") {
+				t.Errorf("Parse = %v, want an error that names %s", err, name)
+			}
+		})
+	}
+}
+
 // A file that exists and cannot be read may hold a restriction, so the
 // application must not start without it. The error goes to the log and must not
 // show the content of the file.

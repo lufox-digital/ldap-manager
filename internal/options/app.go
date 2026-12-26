@@ -380,8 +380,13 @@ func envIntOrDefault(name string, d int) (int, error) {
 // without the text of the parser, which quotes the file and so its passwords.
 func loadEnvFiles(names ...string) error {
 	for _, name := range names {
+		// Lstat does not follow a link, so a link to a missing file is no missing file.
+		if _, err := os.Lstat(name); errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+
 		err := godotenv.Load(name)
-		if err == nil || errors.Is(err, fs.ErrNotExist) {
+		if err == nil {
 			continue
 		}
 
