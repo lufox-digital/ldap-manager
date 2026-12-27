@@ -205,7 +205,7 @@ TRUE and the entry has `pwdReset` TRUE. Without `pwdMustChange` in the policy th
 missing attribute cannot be told from one the user may not read.
 
 The password expires row and the password expiry report (`/password-expiry`) both show what `PasswordExpiryFor` of
-[simple-ldap-go](https://github.com/netresearch/simple-ldap-go) answers. On OpenLDAP that is `pwdChangedTime` plus the
+[simple-ldap-go](https://github.com/lufox-digital/simple-ldap-go) answers. On OpenLDAP that is `pwdChangedTime` plus the
 `pwdMaxAge` of the policy. A `pwdMaxAge` of 0 or a policy that provably has none reads "Never". When the user may not
 read the policy, its `pwdMaxAge` or the reference to it, the row reads "Unknown" and names what is not readable. An
 attribute without a value is provably absent only for an account that may search it.
@@ -213,7 +213,7 @@ attribute without a value is provably absent only for an account that may search
 [ms-adts-computed]: https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/b80798ae-1f8c-4d30-9d80-a1f3281e96e2
 
 OpenLDAP decides whether an account is locked in this order (`account_locked()` in slapd 2.6.15). The section
-reads the lock with `AccountLockStateFor` of [simple-ldap-go](https://github.com/netresearch/simple-ldap-go), which
+reads the lock with `AccountLockStateFor` of [simple-ldap-go](https://github.com/lufox-digital/simple-ldap-go), which
 follows that function for the lock attributes, and adds the checks the library does not make:
 
 - A `pwdStartTime` in the future or that cannot be parsed locks the account, and so does a `pwdEndTime` that has
