@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+---
+
+## [v1.11.2] - 2026-12-28
+
 ### Upgrade notes
 
 - **Check for a `.env` file in the working directory before you upgrade**
@@ -18,6 +22,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ([#866](https://github.com/lufox-digital/ldap-manager/pull/866)). This applies to a file that cannot be read, a syntax
   error and a link to a missing file. Before, the application logged a warning and could start without the settings of both
   files. Correct or remove the file. A file that does not exist is still skipped.
+
+### Changed
+
+- **simple-ldap-go v1.23.1 → [v1.23.2](https://github.com/lufox-digital/simple-ldap-go/releases/tag/v1.23.2)**, and
+  `golang.org/x/crypto` v0.61.0 → v0.62.0 ([#869](https://github.com/lufox-digital/ldap-manager/pull/869)).
+
+### Fixed
+
+- **A refused login of the service account is not repeated by the cache refresh**
+  ([#872](https://github.com/lufox-digital/ldap-manager/pull/872)). The refresh sent the login up to nine times
+  every 30 seconds, so the directory could lock the account. It now sends it once and pauses. It goes on after a sign-in
+  that found the service account working, or after 30 minutes. The pages tell signed-in users about the refused login
+  and from when the administrator rights are.
+- **`.env` is read also when there is no `.env.local`** ([#866](https://github.com/lufox-digital/ldap-manager/pull/866)).
+  A sign-in restriction that was only in `.env` did not apply.
+- **The connection pool of the service account opens lost connections again**, up to `LDAP_POOL_MIN_CONNECTIONS`, and
+  sends no further login for that after a refusal. After an outage of the directory, a request gets the place of a
+  connection that the pool opens in the background after 3 seconds, or later when the directory is always slow.
+
+### Internal
+
+- The nginx example no longer takes an instance out of the load balancer because the directory refused single requests
+  ([#866](https://github.com/lufox-digital/ldap-manager/pull/866)).
 
 ---
 
