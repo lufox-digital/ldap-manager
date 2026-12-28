@@ -7,6 +7,7 @@ package ldap_cache
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -46,6 +47,7 @@ type Manager struct {
 	metrics         *Metrics      // Performance metrics and health monitoring
 	refreshInterval time.Duration // Configurable refresh interval (default 30s)
 	warmupComplete  atomic.Bool   // Tracks if initial cache warming is complete (concurrent-safe)
+	refusedAt       atomic.Int64  // Unix nanoseconds of the last refused login, 0 after a read that worked
 	retryConfig     retry.Config  // Retry configuration for LDAP operations
 
 	Users     Cache[ldap.User]     // Cached user entries with O(1) indexed lookups
@@ -161,7 +163,6 @@ func (m *Manager) WarmupCache() {
 	log.Info().Msg("Starting cache warmup process...")
 	startTime := time.Now()
 
-	// Parallel cache warming for faster startup
 	type warmupResult struct {
 		name  string
 		count int
@@ -170,14 +171,13 @@ func (m *Manager) WarmupCache() {
 
 	results := make(chan warmupResult, 3)
 
-	// Warm up users cache
-	go func() {
-		if err := m.RefreshUsers(); err != nil {
-			results <- warmupResult{"users", 0, err}
-		} else {
-			results <- warmupResult{"users", m.Users.Count(), nil}
-		}
-	}()
+	// Warm up users cache. It runs alone: after a refused login the other two
+	// find the refresh paused and send none.
+	if err := m.RefreshUsers(); err != nil {
+		results <- warmupResult{"users", 0, err}
+	} else {
+		results <- warmupResult{"users", m.Users.Count(), nil}
+	}
 
 	// Warm up groups cache
 	go func() {
@@ -202,11 +202,14 @@ func (m *Manager) WarmupCache() {
 	hasErrors := false
 	for range 3 {
 		result := <-results
-		if result.err != nil {
+		switch {
+		case errors.Is(result.err, errRefreshPaused):
+			hasErrors = true
+		case result.err != nil:
 			log.Error().Err(result.err).Str("cache", result.name).Msg("Failed to warm up cache")
 			m.metrics.RecordRefreshError()
 			hasErrors = true
-		} else {
+		default:
 			log.Debug().Str("cache", result.name).Int("count", result.count).Msg("Cache warmed up successfully")
 			totalEntities += result.count
 		}
@@ -266,12 +269,7 @@ func (m *Manager) refreshContext() (context.Context, context.CancelFunc) {
 // Uses retry logic with exponential backoff for resilience against transient failures.
 // Returns an error if all retry attempts fail, otherwise replaces the entire user cache.
 func (m *Manager) RefreshUsers() error {
-	ctx, cancel := m.refreshContext()
-	defer cancel()
-
-	users, err := retry.DoWithResultConfig(ctx, m.retryConfig, func() ([]ldap.User, error) {
-		return m.client.FindUsers()
-	})
+	users, err := read(m, m.client.FindUsers)
 	if err != nil {
 		return err
 	}
@@ -285,12 +283,7 @@ func (m *Manager) RefreshUsers() error {
 // Uses retry logic with exponential backoff for resilience against transient failures.
 // Returns an error if all retry attempts fail, otherwise replaces the entire group cache.
 func (m *Manager) RefreshGroups() error {
-	ctx, cancel := m.refreshContext()
-	defer cancel()
-
-	groups, err := retry.DoWithResultConfig(ctx, m.retryConfig, func() ([]ldap.Group, error) {
-		return m.client.FindGroups()
-	})
+	groups, err := read(m, m.client.FindGroups)
 	if err != nil {
 		return err
 	}
@@ -304,12 +297,7 @@ func (m *Manager) RefreshGroups() error {
 // Uses retry logic with exponential backoff for resilience against transient failures.
 // Returns an error if all retry attempts fail, otherwise replaces the entire computer cache.
 func (m *Manager) RefreshComputers() error {
-	ctx, cancel := m.refreshContext()
-	defer cancel()
-
-	computers, err := retry.DoWithResultConfig(ctx, m.retryConfig, func() ([]ldap.Computer, error) {
-		return m.client.FindComputers()
-	})
+	computers, err := read(m, m.client.FindComputers)
 	if err != nil {
 		return err
 	}
@@ -321,9 +309,14 @@ func (m *Manager) RefreshComputers() error {
 
 // Refresh updates all caches (users, groups, computers) from LDAP.
 // Individual failures are logged as errors but don't stop other cache updates.
+// A refused login ends the refresh and pauses it; see refreshPaused.
 // This method is called automatically by the background refresh loop.
 // Records comprehensive metrics for monitoring and observability.
 func (m *Manager) Refresh() {
+	if m.refreshPaused() {
+		return
+	}
+
 	startTime := m.metrics.RecordRefreshStart()
 	hasErrors := false
 
@@ -333,10 +326,18 @@ func (m *Manager) Refresh() {
 		hasErrors = true
 	}
 
+	if m.refreshPaused() {
+		return
+	}
+
 	if err := m.RefreshGroups(); err != nil {
 		log.Error().Err(err).Msg("Failed to refresh groups cache")
 		m.metrics.RecordRefreshError()
 		hasErrors = true
+	}
+
+	if m.refreshPaused() {
+		return
 	}
 
 	if err := m.RefreshComputers(); err != nil {
@@ -858,7 +859,7 @@ func (m *Manager) GetHealthCheck() SummaryStats {
 }
 
 // IsHealthy returns true if the cache system is operating normally.
-// Checks for recent successful refreshes and low error rates.
+// Checks for recent successful refreshes, low error rates and a login that the directory refused.
 func (m *Manager) IsHealthy() bool {
-	return m.metrics.GetHealthStatus() == HealthHealthy
+	return m.refusedAt.Load() == 0 && m.metrics.GetHealthStatus() == HealthHealthy
 }

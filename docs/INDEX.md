@@ -247,7 +247,6 @@ Current project health indicators:
 | ------------------------- | ------------------ | ------------------- | --------------------- |
 | **DN Lookup**             | O(n) linear search | O(1) hash index     | **287x faster**       |
 | **SAMAccountName Lookup** | O(n) linear search | O(1) hash index     | **287x faster**       |
-| **Cache Warmup**          | Sequential         | Parallel goroutines | 3x faster             |
 | **Memory Overhead**       | Slice only         | Slice + indexes     | +32 KB per 1000 users |
 
 ### Connection Pool Performance

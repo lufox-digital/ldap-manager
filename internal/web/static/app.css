@@ -2254,6 +2254,13 @@ details.account-security__confirm > summary.drawer__action:not([role]):is(:focus
     margin-top: 0.5rem;
 }
 
+/* Below the navigation on every signed-in page. The body is a flex column
+ * that clips on list pages, so the notice must keep its height. */
+.service-notice {
+    flex-shrink: 0;
+    margin: 0.5rem 1rem;
+}
+
 .list-page__flash--success {
     border-color: #16a34a; /* green-600 */
     background: #f0fdf4; /* green-50 */

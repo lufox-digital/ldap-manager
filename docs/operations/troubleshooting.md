@@ -286,6 +286,15 @@ grep "authentication.*failure" /var/log/ldap-manager/app.log | tail -10
 
 #### Symptom: "Service account authentication failed"
 
+The pages show "The directory refused the login of LDAP Manager's service account" to every signed-in user, and the log
+holds "the cache refresh is paused". Repeated refused logins can lock the account, so the refresh sends one login and
+then waits. When a user signs in after the account works again, the refresh goes on within 30 seconds. Without a sign-in
+it tries again after 30 minutes. Until then administrator rights are as of the last refresh, whereas the lists on the
+pages are current, because they are read as the signed-in user. `GET /health/ready` answers 503 in this state.
+
+Before you change the password of the service account in the directory, stop LDAP Manager. Start it again with the new
+password.
+
 **Diagnosis:**
 
 ```bash
