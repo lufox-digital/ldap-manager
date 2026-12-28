@@ -133,7 +133,7 @@ LDAP_POOL_HEALTH_CHECK_INTERVAL=30s   # Health check frequency
 
 - O(1) hash-based lookups by Distinguished Name (DN) and SAMAccountName
 - Background refresh every 30 seconds (configurable)
-- Parallel cache warmup on startup
+- Cache warmup on startup: the users first, then groups and computers in parallel
 - Concurrent-safe with RWMutex
 
 **Documentation:**
@@ -144,7 +144,6 @@ LDAP_POOL_HEALTH_CHECK_INTERVAL=30s   # Health check frequency
 **Performance (PR #267 Improvements):**
 
 - **287x faster** DN and SAMAccountName lookups (O(1) vs O(n))
-- 3x faster cache warmup with parallel goroutines
 - Memory overhead: +32 KB per 1000 users
 
 **Key Functions:**
@@ -152,7 +151,7 @@ LDAP_POOL_HEALTH_CHECK_INTERVAL=30s   # Health check frequency
 ```go
 FindByDN(dn string)                        // O(1) indexed lookup
 FindBySAMAccountName(samAccountName string) // O(1) indexed lookup
-WarmupCache()                              // Parallel initial population
+WarmupCache()                              // Initial population
 Refresh()                                  // Background update cycle
 ```
 

@@ -15,7 +15,7 @@
 //   - Automatic Refresh: Configurable background refresh cycle (default: 30 seconds)
 //   - Thread-Safe Operations: Concurrent-safe using sync.RWMutex for high-performance concurrent access
 //   - Comprehensive Metrics: Built-in performance tracking and health monitoring
-//   - Cache Warming: Parallel cache initialization for faster application startup
+//   - Cache Warming: Reads the users at startup, then groups and computers in parallel
 //
 // # Performance Characteristics
 //
@@ -23,7 +23,6 @@
 //
 //   - 287x faster DN lookups (O(1) hash index vs O(n) linear search)
 //   - 287x faster SAMAccountName lookups (O(1) hash index vs O(n) linear search)
-//   - 3x faster cache warmup using parallel goroutines
 //   - Memory overhead: +32 KB per 1000 cached users
 //   - Cache hit rate: 95%+ in production environments
 //   - Average lookup time: <100 microseconds

@@ -34,7 +34,8 @@ LDAP Manager supports two operating modes based on whether a service account is 
 
 **Service Account Mode** (both `LDAP_READONLY_USER` and `LDAP_READONLY_PASSWORD` set):
 
-- Background cache refreshes LDAP data every 30 seconds
+- Background cache refreshes LDAP data every 30 seconds. When the directory refuses the login of the service account, the
+  refresh [pauses](../operations/troubleshooting.md#symptom-service-account-authentication-failed)
 - Health checks verify LDAP connectivity
 - Service account used for initial user lookup during authentication and for the admin check, which decides who may open
   the password expiry overview and who may unlock a privileged account

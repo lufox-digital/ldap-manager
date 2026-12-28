@@ -19,6 +19,10 @@ type Config struct {
 	Multiplier      float64       // Backoff multiplier (default: 2.0)
 	JitterFraction  float64       // Jitter fraction 0-1 to prevent thundering herd (default: 0.1)
 	RetryableErrors []error       // If set, only retry these specific errors
+
+	// Permanent, if set, reports whether another attempt cannot help. Such an
+	// error is returned at once.
+	Permanent func(error) bool
 }
 
 // DefaultConfig returns sensible default retry configuration.
@@ -66,6 +70,10 @@ func DoWithConfig(ctx context.Context, config Config, operation func() error) er
 		err := operation()
 		if err == nil {
 			return nil // Success
+		}
+
+		if config.Permanent != nil && config.Permanent(err) {
+			return err
 		}
 
 		lastErr = err

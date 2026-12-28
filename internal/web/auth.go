@@ -317,6 +317,11 @@ func (a *App) authenticateUser(ctx context.Context, username, password string) (
 
 	user, err := a.ldapReadonly.CheckPasswordForSAMAccountNameContext(ctx, username, password)
 
+	// These answers need a search by the service account.
+	if a.ldapCache != nil && (err == nil || namesNoSingleUser(err) || ldap.IsAuthenticationError(err)) {
+		a.ldapCache.LoginWorked()
+	}
+
 	switch {
 	case err == nil:
 		return user.DN(), false, nil

@@ -1,0 +1,13 @@
+package templates
+
+// refusedLoginNotice tells signed-in users that the directory refuses the
+// login of the service account, how old its data is and who can help. The
+// lists on the page are not concerned: they are read as the signed-in user.
+templ refusedLoginNotice() {
+	if lastRefresh, refused := refusedLogin(ctx); refused {
+		<div class="service-notice list-page__flash list-page__flash--error" role="status">
+			<strong>The directory refused the login of LDAP Manager's service account.</strong>
+			{ dataAge(lastRefresh) } New sign-ins can fail. Ask the operator of LDAP Manager to check the account and its password.
+		</div>
+	}
+}
