@@ -33,7 +33,9 @@ func refusedLoginApp(t *testing.T) (*App, *signInDirectory, []*http.Cookie) {
 	app, store := setupFullTestApp(t)
 	app.ldapConfig = config
 	app.ldapReadonly = client
+	app.serviceDN, app.servicePassword = signInServiceDN, "right" // pragma: allowlist secret
 	app.ldapCache = ldap_cache.New(client)
+	app.ldapCache.SetLoginTest(func() error { return app.testServiceAccount(time.Second) })
 
 	return app, dir, createAuthSession(t, app, store)
 }
@@ -62,14 +64,11 @@ func serviceLogins(dir *signInDirectory) int {
 }
 
 func TestRefusedLogin_PausesTheRefreshUntilASignInFindsItWorking(t *testing.T) {
-	for _, tc := range []struct {
-		name, username, password string
-		goesOn                   bool
-	}{
-		{"signed in", "alice", "right", true},
-		{"wrong password", "alice", "wrong", true},
-		{"unknown user", "nobody", "right", true},
-		{"no search for an invalid name", "", "right", false},
+	for _, tc := range []struct{ name, username, password string }{
+		{"signed in", "alice", "right"},
+		{"wrong password", "alice", "wrong"},
+		{"unknown user", "nobody", "right"},
+		{"no search for an invalid name", "", "right"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			app, dir, _ := refusedLoginApp(t)
@@ -80,6 +79,7 @@ func TestRefusedLogin_PausesTheRefreshUntilASignInFindsItWorking(t *testing.T) {
 			}
 			assert.Equal(t, 1, serviceLogins(dir), "three refreshes")
 
+			newMinute(app)
 			_, _, err := app.authenticateUser(t.Context(), "alice", "right")
 			require.ErrorIs(t, err, ldap.ErrClientBindRejected)
 			serviceLogins(dir)
@@ -87,9 +87,10 @@ func TestRefusedLogin_PausesTheRefreshUntilASignInFindsItWorking(t *testing.T) {
 			assert.Zero(t, serviceLogins(dir), "a refresh after a sign-in that found the login refused")
 
 			dir.answerWith(signInServiceDN, goldap.LDAPResultSuccess)
+			newMinute(app)
 			_, _, _ = app.authenticateUser(t.Context(), tc.username, tc.password)
 			_, refused := app.ldapCache.LoginRefused()
-			assert.Equal(t, tc.goesOn, !refused)
+			assert.False(t, refused)
 		})
 	}
 }
@@ -122,6 +123,7 @@ func TestRefusedLogin_IsShownOnThePages(t *testing.T) {
 	assert.NotContains(t, login, refusedLoginText, "a visitor who is not signed in learns nothing about the account")
 
 	dir.answerWith(signInServiceDN, goldap.LDAPResultSuccess)
+	newMinute(app)
 	_, _, err := app.authenticateUser(t.Context(), "alice", "right")
 	require.NoError(t, err)
 	app.ldapCache.Refresh()

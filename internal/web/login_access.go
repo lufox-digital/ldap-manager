@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -163,19 +162,15 @@ func (a *App) checkLoginAccess(dn, username, password string, running *atomic.In
 // account, or the user's own bind when none is configured. The answer decides
 // only about the user's own access and is never shown as directory data.
 func (a *App) openLoginDirectory(dn, password string) (loginDirectory, func(), error) {
-	// Not the shared client: with an empty pool, as after a restart of the
-	// directory, that one waits for LDAP_POOL_ACQUIRE_TIMEOUT before it dials.
-	limit := connectWithin(loginAccessTimeout)
-
 	var (
 		client *ldap.LDAP
 		err    error
 	)
 
 	if a.ldapReadonly != nil {
-		client, err = ldap.New(a.ldapConfig, a.serviceDN, a.servicePassword, append(slices.Clone(a.ldapOpts), limit)...)
+		client, err = a.openServiceAccount(loginAccessTimeout)
 	} else {
-		client, err = a.openAsUser(dn, password, limit)
+		client, err = a.openAsUser(dn, password, connectWithin(loginAccessTimeout))
 	}
 
 	if err != nil {

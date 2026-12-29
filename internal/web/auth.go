@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -315,12 +316,12 @@ func (a *App) authenticateUser(ctx context.Context, username, password string) (
 		return a.authenticateViaOwnBind(ctx, username, password)
 	}
 
-	user, err := a.ldapReadonly.CheckPasswordForSAMAccountNameContext(ctx, username, password)
-
-	// These answers need a search by the service account.
-	if a.ldapCache != nil && (err == nil || namesNoSingleUser(err) || ldap.IsAuthenticationError(err)) {
-		a.ldapCache.LoginWorked()
+	if err := a.checkServiceAccount(ctx); err != nil {
+		return "", false, err
 	}
+
+	user, err := a.ldapReadonly.CheckPasswordForSAMAccountNameContext(ctx, username, password)
+	a.reportRefusedLogin(err)
 
 	switch {
 	case err == nil:
@@ -339,6 +340,83 @@ func (a *App) authenticateUser(ctx context.Context, username, password string) (
 	// direct bind got no answer, or the two would differ while the directory is
 	// busy.
 	return "", false, fmt.Errorf("%w: %w; direct bind: %w", errPasswordRefused, err, bindErr)
+}
+
+// errServiceAccountRefused is the answer to a request that would only repeat a
+// refused login of the service account.
+var errServiceAccountRefused = errors.New(
+	"the directory refused the login of the service account a short time ago; one request per minute tries it again")
+
+// checkServiceAccount returns an error when a request of a user would only
+// repeat a refused login of the service account. After a refusal, one request
+// per minute tests the account with a new connection: one of the pool can be
+// from before the refusal and then says nothing.
+func (a *App) checkServiceAccount(ctx context.Context) error {
+	if a.ldapCache == nil {
+		return nil
+	}
+
+	if _, refused := a.ldapCache.LoginRefused(); !refused {
+		return nil
+	}
+
+	limit := credentialCheckTimeout
+	if deadline, ok := ctx.Deadline(); ok {
+		limit = time.Until(deadline)
+	}
+
+	// The library reads 0 and less as no limit.
+	if limit <= 0 {
+		return context.DeadlineExceeded
+	}
+
+	return a.testServiceAccount(limit)
+}
+
+// testServiceAccount logs in as the service account and tells the cache whether
+// that worked; see openServiceAccount.
+func (a *App) testServiceAccount(limit time.Duration) error {
+	client, err := a.openServiceAccount(limit)
+	if err != nil {
+		return err
+	}
+
+	_ = client.Close()
+
+	return nil
+}
+
+// openServiceAccount logs in as the service account with a new connection,
+// within limit, unless that would only repeat a refused login.
+//
+// Not the shared client: with an empty pool, as after a restart of the
+// directory, that one waits for LDAP_POOL_ACQUIRE_TIMEOUT before it dials.
+func (a *App) openServiceAccount(limit time.Duration) (*ldap.LDAP, error) {
+	if a.ldapCache != nil && !a.ldapCache.TryLogin() {
+		return nil, errServiceAccountRefused
+	}
+
+	client, err := ldap.New(a.ldapConfig, a.serviceDN, a.servicePassword,
+		append(slices.Clone(a.ldapOpts), connectWithin(limit))...)
+	if err != nil {
+		a.reportRefusedLogin(err)
+
+		return nil, err
+	}
+
+	if a.ldapCache != nil {
+		a.ldapCache.LoginWorked()
+	}
+
+	return client, nil
+}
+
+// reportRefusedLogin tells the cache when err is a refused login of the service
+// account.
+func (a *App) reportRefusedLogin(err error) {
+	if a.ldapCache != nil && err != nil {
+		a.ldapCache.LoginFailed(err)
+	}
 }
 
 // namesNoSingleUser reports whether a lookup failed because no entry has the

@@ -32,7 +32,7 @@ type Metrics struct {
 	StartTime     time.Time // Cache manager startup time
 	UptimeSeconds int64     // Total uptime in seconds
 	HealthStatus  int32     // Health status: 0=healthy, 1=degraded, 2=unhealthy
-	ErrorRate     float64   // Recent error rate percentage (0-100)
+	ErrorRate     float64   // Errors per refresh since the start, in percent
 
 	// Internal state protection
 	mu sync.RWMutex // Protects non-atomic fields during updates
@@ -80,7 +80,8 @@ func (m *Metrics) RecordRefreshStart() time.Time {
 }
 
 // RecordRefreshComplete records the successful completion of a cache refresh.
-// Updates the last refresh time, duration, and current entity counts.
+// Updates the last refresh time, duration, and current entity counts. The
+// cache is healthy after it, whatever failed before.
 func (m *Metrics) RecordRefreshComplete(startTime time.Time, userCount, groupCount, computerCount int) {
 	duration := time.Since(startTime)
 
@@ -93,19 +94,20 @@ func (m *Metrics) RecordRefreshComplete(startTime time.Time, userCount, groupCou
 	atomic.StoreInt64(&m.GroupCount, int64(groupCount))
 	atomic.StoreInt64(&m.ComputerCount, int64(computerCount))
 
-	m.updateHealthStatus()
+	m.updateHealthStatus(true)
 }
 
 // RecordRefreshError increments the refresh error counter.
 // Used when a cache refresh operation fails due to LDAP errors.
 func (m *Metrics) RecordRefreshError() {
 	atomic.AddInt64(&m.RefreshErrors, 1)
-	m.updateHealthStatus()
+	m.updateHealthStatus(false)
 }
 
-// updateHealthStatus calculates and updates the overall health status.
-// Uses error rates and refresh success to determine system health.
-func (m *Metrics) updateHealthStatus() {
+// updateHealthStatus updates the error rate and the overall health status.
+// complete says that the last refresh read everything. After an error, the
+// error rate since the start decides between degraded and unhealthy.
+func (m *Metrics) updateHealthStatus(complete bool) {
 	totalRefresh := atomic.LoadInt64(&m.RefreshCount)
 	if totalRefresh == 0 {
 		return
@@ -120,7 +122,7 @@ func (m *Metrics) updateHealthStatus() {
 
 	var newStatus CacheHealth
 	switch {
-	case errorRate == 0:
+	case complete:
 		newStatus = HealthHealthy
 	case errorRate < 10:
 		newStatus = HealthDegraded

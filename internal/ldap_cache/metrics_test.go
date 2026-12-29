@@ -80,16 +80,20 @@ func TestMetrics_HealthStatus_Degraded(t *testing.T) {
 func TestMetrics_HealthStatus_Unhealthy(t *testing.T) {
 	m := NewMetrics()
 
+	start := m.RecordRefreshStart()
+	m.RecordRefreshComplete(start, 10, 5, 2)
 	// Many errors push rate above 10%
 	for range 5 {
 		m.RecordRefreshStart()
 		m.RecordRefreshError()
 	}
-	start := m.RecordRefreshStart()
-	m.RecordRefreshComplete(start, 10, 5, 2)
 
 	// Error rate = 5/6 ≈ 83% → unhealthy
 	assert.Equal(t, HealthUnhealthy, m.GetHealthStatus())
+
+	start = m.RecordRefreshStart()
+	m.RecordRefreshComplete(start, 10, 5, 2)
+	assert.Equal(t, HealthHealthy, m.GetHealthStatus(), "after a complete refresh")
 }
 
 func TestMetrics_GetUptime(t *testing.T) {
@@ -168,7 +172,7 @@ func TestMetrics_GetSummaryStats_Degraded(t *testing.T) {
 func TestMetrics_UpdateHealthStatus_ZeroRefreshes(t *testing.T) {
 	m := NewMetrics()
 	// updateHealthStatus with no refreshes should be a no-op
-	m.updateHealthStatus()
+	m.updateHealthStatus(false)
 	assert.Equal(t, HealthHealthy, m.GetHealthStatus())
 }
 

@@ -693,6 +693,8 @@ func (a *App) requireDirectoryWrites(c fiber.Ctx) error {
 // This method blocks until the server is shutdown or encounters an error.
 func (a *App) Listen(ctx context.Context, addr string) error {
 	if a.ldapCache != nil {
+		a.ldapCache.SetLoginTest(func() error { return a.testServiceAccount(credentialCheckTimeout) })
+
 		go a.ldapCache.Run(ctx)
 	}
 
