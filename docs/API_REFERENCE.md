@@ -131,50 +131,47 @@ Set-Cookie: session_id=; Expires=Thu, 01 Jan 1970 00:00:00 GMT
 
 ### GET /health
 
-Basic health check endpoint.
+State and figures of the cache and of the connection pool of the service account.
 
 **URL:** `/health`
 **Method:** `GET`
 **Auth Required:** ❌ No
 **Cache:** ❌ No
 
-#### Success Response
-
-**Code:** `200 OK`
-**Content:**
+**Code:** `200 OK` or `503 Service Unavailable`
+**Content** (without most of the figures):
 
 ```json
 {
-  "status": "healthy",
-  "version": "1.0.8",
-  "timestamp": "2025-09-30T12:34:56Z"
-}
-```
-
-#### Error Response
-
-**Code:** `503 Service Unavailable`
-**Content:**
-
-```json
-{
-  "status": "unhealthy",
-  "error": "ldap_connection_failed"
+  "cache": {
+    "error_rate": 100,
+    "health_status": "healthy",
+    "last_refresh_age": 5838960150,
+    "refresh_count": 6,
+    "refresh_errors": 6
+  },
+  "connection_pool": {
+    "total_connections": 1,
+    "idle_connections": 1
+  },
+  "overall_healthy": true
 }
 ```
 
 #### Notes
 
-- Use for load balancer health checks
-- Fast response time (<10ms typically)
-- Checks basic application liveness
-- Does not validate LDAP connectivity
+- `health_status` is `healthy` when the last refresh of the cache was complete. After a failed refresh it is
+  `degraded` (200) when there are fewer than 10 errors per 100 refreshes since the start, else `unhealthy` (503).
+- `refresh_errors` and `error_rate` count since the start and do not go back after a complete refresh. One refresh
+  reads three lists, so it can count three errors.
+- Durations are in nanoseconds.
+- Without a service account the answer is always 200, with `"mode": "per-user credentials"`.
 
 ---
 
 ### GET /health/ready
 
-Readiness probe with dependency checks.
+Readiness probe: says whether the instance can serve requests with current data.
 
 **URL:** `/health/ready`
 **Method:** `GET`
@@ -188,13 +185,10 @@ Readiness probe with dependency checks.
 
 ```json
 {
+  "cache": "healthy",
+  "connection_pool": "healthy",
   "status": "ready",
-  "checks": {
-    "ldap": "ok",
-    "cache": "ok",
-    "session_store": "ok"
-  },
-  "timestamp": "2025-09-30T12:34:56Z"
+  "warmed_up": true
 }
 ```
 
@@ -205,22 +199,21 @@ Readiness probe with dependency checks.
 
 ```json
 {
-  "status": "not_ready",
-  "checks": {
-    "ldap": "failed",
-    "cache": "ok",
-    "session_store": "ok"
-  },
-  "error": "LDAP connection timeout"
+  "cache": "cache degraded or unhealthy",
+  "connection_pool": "healthy",
+  "status": "not ready",
+  "warmed_up": true
 }
 ```
 
 #### Notes
 
-- Use for Kubernetes readiness probes
-- Validates all critical dependencies
-- May have slower response time (up to 3s)
-- Application not ready to serve traffic if fails
+- Use for Kubernetes readiness probes and load balancers
+- 503 after the cache refresh failed, until a refresh was complete. The refresh runs every 30 seconds.
+- 503 while the directory refuses the login of the service account; see
+  [Troubleshooting](operations/troubleshooting.md#symptom-service-account-authentication-failed)
+- All instances read the same directory, so during its outage all of them answer 503
+- Without a service account the answer is always 200, with `"mode": "per-user credentials"`
 
 ---
 
@@ -241,16 +234,15 @@ Liveness probe for restart detection.
 ```json
 {
   "status": "alive",
-  "uptime_seconds": 3600
+  "uptime": "3m6.194148417s"
 }
 ```
 
 #### Notes
 
 - Use for Kubernetes liveness probes
-- Simple check - just verifies server responding
-- Never fails unless server completely hung
-- Triggers pod restart if fails repeatedly
+- Answers as long as the application runs, also during an outage of the directory
+- Without a service account the answer has no `uptime`
 
 ---
 
