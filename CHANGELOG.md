@@ -9,6 +9,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [v1.11.3] - 2026-12-29
+
+### Changed
+
+- **simple-ldap-go v1.23.2 → [v1.23.3](https://github.com/lufox-digital/simple-ldap-go/releases/tag/v1.23.3)**
+  ([#874](https://github.com/lufox-digital/ldap-manager/pull/874)). A start with a wrong password of the service account
+  sends one refused login instead of two.
+
+### Fixed
+
+- **The readiness check recovers after a failed refresh**
+  ([#874](https://github.com/lufox-digital/ldap-manager/pull/874)). `GET /health/ready` answered 503 until a
+  restart, and `GET /health` could stay at 503 as well. A complete refresh is enough now, also after a warm-up that
+  failed at the start.
+- **Sign-ins no longer repeat the login of a refused service account**
+  ([#874](https://github.com/lufox-digital/ldap-manager/pull/874)). With `LDAP_ALLOWED_USERS` or
+  `LDAP_ALLOWED_GROUPS`, the check of each open session repeated it too. One request per minute now tests the login, and
+  the others get the same answer as before, without a login.
+- **`GET /health` says "degraded" while the directory refuses the service account**
+  ([#874](https://github.com/lufox-digital/ldap-manager/pull/874)). It could say "healthy".
+
+### Internal
+
+- The API reference shows the real answers of the health addresses
+  ([#874](https://github.com/lufox-digital/ldap-manager/pull/874)).
+
+---
+
 ## [v1.11.2] - 2026-12-28
 
 ### Upgrade notes
