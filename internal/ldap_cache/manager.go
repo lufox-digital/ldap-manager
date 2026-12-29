@@ -232,7 +232,7 @@ func (m *Manager) WarmupCache() {
 	}
 }
 
-// IsWarmedUp returns true if the initial cache warming process has completed successfully.
+// IsWarmedUp returns true once the warm-up or a later refresh has read everything.
 // Used to determine if the cache is ready to serve requests optimally.
 func (m *Manager) IsWarmedUp() bool {
 	return m.warmupComplete.Load()
@@ -348,6 +348,7 @@ func (m *Manager) Refresh() {
 
 	// Record successful completion metrics
 	if !hasErrors {
+		m.warmupComplete.Store(true)
 		m.metrics.RecordRefreshComplete(startTime,
 			m.Users.Count(), m.Groups.Count(), m.Computers.Count())
 	}
@@ -859,7 +860,7 @@ func (m *Manager) GetHealthCheck() SummaryStats {
 }
 
 // IsHealthy returns true if the cache system is operating normally.
-// Checks for recent successful refreshes, low error rates and a login that the directory refused.
+// That is so when the last refresh was complete and the directory has not refused the login since.
 func (m *Manager) IsHealthy() bool {
 	return m.refusedAt.Load() == 0 && m.metrics.GetHealthStatus() == HealthHealthy
 }
