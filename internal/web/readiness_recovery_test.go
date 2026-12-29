@@ -33,6 +33,7 @@ func TestReadiness_RecoversAfterARefusedLogin(t *testing.T) {
 			require.Equal(t, http.StatusServiceUnavailable, ready())
 
 			dir.answerWith(signInServiceDN, goldap.LDAPResultSuccess)
+			newMinute(app)
 			_, _, err := app.authenticateUser(t.Context(), "alice", "right")
 			require.NoError(t, err)
 			app.ldapCache.Refresh()

@@ -288,9 +288,16 @@ grep "authentication.*failure" /var/log/ldap-manager/app.log | tail -10
 
 The pages show "The directory refused the login of LDAP Manager's service account" to every signed-in user, and the log
 holds "the cache refresh is paused". Repeated refused logins can lock the account, so the refresh sends one login and
-then waits. When a user signs in after the account works again, the refresh goes on within 30 seconds. Without a sign-in
-it tries again after 30 minutes. Until then administrator rights are as of the last refresh, whereas the lists on the
-pages are current, because they are read as the signed-in user. `GET /health/ready` answers 503 in this state.
+then waits. Of the requests of users that need the service account, one per minute tests the login again: a sign-in, or
+with `LDAP_ALLOWED_USERS` or `LDAP_ALLOWED_GROUPS` also the check of an open session. The others get the answer for a
+directory that is not available, without a login. When the login works again, this state ends for all, and the refresh
+goes on within 30 seconds. Without such a request the refresh tries again after 30 minutes. Until then administrator
+rights are as of the last refresh, whereas the lists on the pages are current, because they are read as the signed-in
+user. `GET /health/ready` answers 503 in this state.
+
+Restart LDAP Manager after you have unlocked or enabled the account again, when a load balancer or Kubernetes checks
+`/health/ready`. It sends no requests to the instance in this state, so nothing would test the login for up to 30
+minutes. A start tests it at once.
 
 Before you change the password of the service account in the directory, stop LDAP Manager. Start it again with the new
 password.

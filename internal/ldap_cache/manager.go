@@ -47,7 +47,9 @@ type Manager struct {
 	metrics         *Metrics      // Performance metrics and health monitoring
 	refreshInterval time.Duration // Configurable refresh interval (default 30s)
 	warmupComplete  atomic.Bool   // Tracks if initial cache warming is complete (concurrent-safe)
-	refusedAt       atomic.Int64  // Unix nanoseconds of the last refused login, 0 after a read that worked
+	refusedAt       atomic.Int64  // Unix nanoseconds of the last refused login, 0 after a login that worked
+	triedAt         atomic.Int64  // Unix nanoseconds of the last request that TryLogin admitted after a refusal
+	loginTest       func() error  // See SetLoginTest
 	retryConfig     retry.Config  // Retry configuration for LDAP operations
 
 	Users     Cache[ldap.User]     // Cached user entries with O(1) indexed lookups
@@ -855,8 +857,14 @@ func (m *Manager) GetMetrics() *Metrics {
 
 // GetHealthCheck returns a summary of cache health and performance metrics.
 // Useful for health check endpoints and monitoring dashboards.
+// While the login of the client is refused, the cache is degraded at best.
 func (m *Manager) GetHealthCheck() SummaryStats {
-	return m.metrics.GetSummaryStats()
+	stats := m.metrics.GetSummaryStats()
+	if _, refused := m.LoginRefused(); refused && m.metrics.GetHealthStatus() == HealthHealthy {
+		stats.HealthStatus = "degraded"
+	}
+
+	return stats
 }
 
 // IsHealthy returns true if the cache system is operating normally.

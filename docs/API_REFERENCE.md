@@ -162,6 +162,7 @@ State and figures of the cache and of the connection pool of the service account
 
 - `health_status` is `healthy` when the last refresh of the cache was complete. After a failed refresh it is
   `degraded` (200) when there are fewer than 10 errors per 100 refreshes since the start, else `unhealthy` (503).
+- While the directory refuses the login of the service account, `health_status` is `degraded` or `unhealthy`.
 - `refresh_errors` and `error_rate` count since the start and do not go back after a complete refresh. One refresh
   reads three lists, so it can count three errors.
 - Durations are in nanoseconds.

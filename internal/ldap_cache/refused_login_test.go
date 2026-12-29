@@ -3,6 +3,8 @@ package ldap_cache
 import (
 	"errors"
 	"fmt"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -155,4 +157,83 @@ func TestIsHealthy_AfterARefusalOutsideTheLoop(t *testing.T) {
 
 	m.LoginWorked()
 	assert.True(t, m.IsHealthy())
+}
+
+// The answer to the first request can take seconds.
+func TestTryLogin_AdmitsOneOfManyRequests(t *testing.T) {
+	m := refusedManager(&refusingClient{err: bindError(goldap.LDAPResultInvalidCredentials)})
+	require.True(t, m.TryLogin(), "nothing is refused")
+	m.Refresh()
+	require.False(t, m.TryLogin(), "just refused")
+
+	for range 2 {
+		m.AgeRefusedLoginForTesting(time.Minute)
+
+		var (
+			wg       sync.WaitGroup
+			admitted atomic.Int32
+		)
+		for range 20 {
+			wg.Go(func() {
+				if m.TryLogin() {
+					admitted.Add(1)
+				}
+			})
+		}
+		wg.Wait()
+		assert.EqualValues(t, 1, admitted.Load())
+	}
+}
+
+// A request can find the refusal after a refresh that was complete.
+func TestGetHealthCheck_IsDegradedWhileTheLoginIsRefused(t *testing.T) {
+	m := refusedManager(&refusingClient{})
+	m.Refresh()
+	require.Equal(t, "healthy", m.GetHealthCheck().HealthStatus)
+
+	m.LoginFailed(bindError(goldap.LDAPResultInvalidCredentials))
+	assert.Equal(t, "degraded", m.GetHealthCheck().HealthStatus)
+
+	m.LoginWorked()
+	assert.Equal(t, "healthy", m.GetHealthCheck().HealthStatus)
+
+	m.metrics.RecordRefreshStart()
+	m.metrics.RecordRefreshError()
+	m.LoginFailed(bindError(goldap.LDAPResultInvalidCredentials))
+	assert.Equal(t, "unhealthy", m.GetHealthCheck().HealthStatus)
+}
+
+// refusedMeanwhile reads the users over an old connection while another request
+// finds the login refused.
+type refusedMeanwhile struct {
+	refusingClient
+	m *Manager
+}
+
+func (c *refusedMeanwhile) FindUsers() ([]ldap.User, error) {
+	c.m.LoginFailed(bindError(goldap.LDAPResultInvalidCredentials))
+
+	return nil, nil
+}
+
+func TestRefresh_KeepsARefusalThatIsNewerThanTheRead(t *testing.T) {
+	client := &refusedMeanwhile{}
+	client.m = refusedManager(client)
+	require.NoError(t, client.m.RefreshUsers())
+
+	_, refused := client.m.LoginRefused()
+	assert.True(t, refused)
+}
+
+// The directory can have received and counted the login all the same.
+func TestTryLogin_AfterATestWithoutAnAnswer(t *testing.T) {
+	m := refusedManager(&refusingClient{})
+	m.LoginFailed(bindError(goldap.LDAPResultInvalidCredentials))
+	m.AgeRefusedLoginForTesting(time.Minute)
+
+	require.True(t, m.TryLogin())
+	m.LoginFailed(goldap.NewError(goldap.ErrorNetwork, errors.New("i/o timeout")))
+	assert.False(t, m.TryLogin())
+	m.AgeRefusedLoginForTesting(time.Minute)
+	assert.True(t, m.TryLogin())
 }
