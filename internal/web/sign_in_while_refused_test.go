@@ -9,6 +9,7 @@ import (
 	"time"
 
 	goldap "github.com/go-ldap/ldap/v3"
+	"github.com/gofiber/fiber/v3"
 	ldap "github.com/netresearch/simple-ldap-go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -153,10 +154,18 @@ func TestListen_LetsTheRefreshTestTheLogin(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 
+	listening := make(chan struct{})
+	app.fiber.Hooks().OnListen(func(fiber.ListenData) error {
+		close(listening)
+
+		return nil
+	})
+
 	ended := make(chan error, 1)
 	go func() { ended <- app.Listen(ctx, "127.0.0.1:0") }()
 
 	require.Eventually(t, func() bool { return serviceLogins(dir) == 1 }, 5*time.Second, 10*time.Millisecond)
+	<-listening // before that, Shutdown has nothing to end
 	_, refused := app.ldapCache.LoginRefused()
 	assert.True(t, refused)
 	require.NoError(t, app.fiber.Shutdown())

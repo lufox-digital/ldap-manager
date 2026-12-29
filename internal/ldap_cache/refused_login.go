@@ -29,15 +29,19 @@ func read[T any](m *Manager, find func() ([]T, error)) ([]T, error) {
 		return nil, errRefreshPaused
 	}
 
+	ctx, cancel := m.refreshContext()
+	defer cancel()
+
 	refusedAt := m.refusedAt.Load()
 	if refusedAt != 0 && m.loginTest != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+
 		if err := m.loginTest(); err != nil {
 			return nil, err
 		}
 	}
-
-	ctx, cancel := m.refreshContext()
-	defer cancel()
 
 	config := m.retryConfig
 	config.Permanent = isRefusedLogin

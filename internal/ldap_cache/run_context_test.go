@@ -86,3 +86,28 @@ func TestRefresh_AfterRunContextCancelledMakesNoAttempt(t *testing.T) {
 		t.Errorf("FindUsers called %d times after cancel, want 0", got)
 	}
 }
+
+// The test of the login after a refusal is an attempt too.
+func TestRefresh_AfterRunContextCancelledTestsNoLogin(t *testing.T) {
+	m := New(&mockLDAPClient{})
+
+	tests := 0
+	m.SetLoginTest(func() error {
+		tests++
+
+		return errors.New("refused")
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	m.Run(ctx)
+	m.refusedAt.Store(time.Now().Add(-time.Hour).UnixNano())
+
+	if err := m.RefreshUsers(); !errors.Is(err, context.Canceled) {
+		t.Fatalf("RefreshUsers() error = %v, want context.Canceled", err)
+	}
+
+	if tests != 0 {
+		t.Errorf("the login was tested %d times after cancel, want 0", tests)
+	}
+}
