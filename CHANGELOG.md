@@ -27,8 +27,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ([#874](https://github.com/lufox-digital/ldap-manager/pull/874)). With `LDAP_ALLOWED_USERS` or
   `LDAP_ALLOWED_GROUPS`, the check of each open session repeated it too. One request per minute now tests the login, and
   the others get the same answer as before, without a login.
-- **`GET /health` says "degraded" while the directory refuses the service account**
-  ([#874](https://github.com/lufox-digital/ldap-manager/pull/874)). It could say "healthy".
+- **`GET /health` no longer says "healthy" while the directory refuses the service account**
+  ([#874](https://github.com/lufox-digital/ldap-manager/pull/874)). It says "degraded", or "unhealthy" after failed
+  refreshes.
 
 ### Internal
 
